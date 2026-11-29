@@ -127,6 +127,44 @@ export const addFamilyMember = async (req, res) => {
 };
 export const getFamilyTree = async (req, res) => {
     try {
+        const authenticatedUser = getAuthenticatedUser(req);
+        if (!authenticatedUser) {
+            return res.status(401).json({
+                success: false,
+                message: "Unauthorized",
+            });
+        }
+        // Customer-facing unified family tree API.
+        if (authenticatedUser.role === Role.USER && !req.params.ownerId) {
+            const actorId = authenticatedUser.userId;
+            if (!Types.ObjectId.isValid(actorId)) {
+                return res.status(401).json({
+                    success: false,
+                    message: "Unauthorized",
+                });
+            }
+            const actor = await User.findOne({
+                _id: new Types.ObjectId(actorId),
+                isActive: true,
+                isOtpVerified: true,
+            })
+                .select("_id")
+                .lean();
+            if (!actor) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Verified active account required"
+                });
+            }
+            const result = await FamilyTreeService.getUnifiedFamilyTree(actorId);
+            return res.status(200).json({
+                success: true,
+                message: result.access.hasFamilyTree ? "Family tree fetched successfully" : "No family members found",
+                access: result.access,
+                familyTree: result.familyTree,
+            });
+        }
+        // Preserve the existing admin and coordinator access workflow.
         const { access } = await resolveTreeAccess(req);
         const familyTree = await FamilyTreeService.getFamilyTree(access.ownerId);
         return res.status(200).json({

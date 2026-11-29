@@ -993,6 +993,53 @@ class FamilyTreeService {
     }
   }
 
+  static async getUnifiedFamilyTree(actorId: string) {
+    if (!Types.ObjectId.isValid(actorId)) {
+      throw new Error("Invalid authenticated user ID");
+    }
+
+    const actorObjectId = new Types.ObjectId(actorId);
+
+    // First check whether the user belongs to another owner's family tree.
+    const linkedMember = await FamilyMember.findOne({
+      linkedUserId: actorObjectId,
+      isDeleted: false,
+    })
+      .select("_id ownerId")
+      .lean();
+
+    if (linkedMember) {
+      const ownerId = linkedMember.ownerId.toString();
+      const familyTree = await this.getSharedFamilyTree(actorId);
+
+      return {
+        access: {
+          type: "MEMBER" as const,
+          hasFamilyTree: true,
+          ownerId,
+          selfMemberId: familyTree.selfMember.id,
+          canManageAllMembers: false,
+        },
+        familyTree,
+      };
+    }
+
+    // No linked member found. Fetch the user's own family tree.
+    const familyTree = await this.getFamilyTree(actorId);
+    const hasFamilyTree = familyTree.totalMembers > 0;
+
+    return {
+      access: {
+        type: hasFamilyTree ? ("OWNER" as const) : ("NONE" as const),
+        hasFamilyTree,
+        ownerId: hasFamilyTree ? actorId : null,
+        selfMemberId: familyTree.selfMember?.id ?? null,
+        canManageAllMembers: hasFamilyTree,
+      },
+      familyTree,
+    };
+  }
+
   static async getFamilyTree(ownerId: string) {
     if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
 
@@ -1245,9 +1292,33 @@ class FamilyTreeService {
     }
 
     // Only load records belonging to the linked member's original tree. Do not use a client-supplied owner ID.
-    const allMembers = await FamilyMember.find({ ownerId: self.ownerId })
+    const allMembers = await FamilyMember.find({
+      ownerId: self.ownerId,
+    })
       .select(
-        ["_id", "fullName", "relation", "gender", "lifeStatus", "fatherId", "motherId", "spouseIds", "isDeleted",].join(" "))
+        [
+          "_id",
+          "fullName",
+          "relation",
+          "gender",
+          "dob",
+          "lifeStatus",
+          "dateOfDeath",
+          "fatherId",
+          "motherId",
+          "spouseIds",
+          "nativeVillage",
+          "state",
+          "district",
+          "caste",
+          "gotra",
+          "designatedPandit",
+          "visitors",
+          "profileImage",
+          "notes",
+          "isDeleted",
+        ].join(" "),
+      )
       .lean();
 
     const memberMap = new Map(allMembers.map((member) => [member._id.toString(), member]));
@@ -1313,33 +1384,42 @@ class FamilyTreeService {
     const nodes = graphMembers.map((member) => {
       const id = member._id.toString();
 
+      // Deleted members remain structural connectors.
+      // Their personal information must not be exposed.
       if (member.isDeleted) {
         return {
           id,
           hidden: true,
-          data: { hidden: true },
+          data: {
+            hidden: true,
+          },
         };
       }
 
       return {
         id,
         hidden: false,
+
         data: {
           fullName: member.fullName,
           relation: member.relation,
           gender: member.gender,
+          dob: member.dob ?? null,
           lifeStatus: member.lifeStatus,
-          fatherId: member.fatherId &&
-            graphIds.has(member.fatherId.toString())
-            ? member.fatherId.toString()
-            : null,
-          motherId: member.motherId &&
-            graphIds.has(member.motherId.toString())
-            ? member.motherId.toString()
-            : null,
-          spouseIds: (member.spouseIds ?? [])
-            .map((id) => id.toString())
-            .filter((id) => graphIds.has(id)),
+          dateOfDeath: member.dateOfDeath ?? null,
+          fatherId: member.fatherId && graphIds.has(member.fatherId.toString()) ? member.fatherId.toString() : null,
+          motherId: member.motherId && graphIds.has(member.motherId.toString()) ? member.motherId.toString() : null,
+          spouseIds: (member.spouseIds ?? []).map((id) => id.toString()).filter((id) => graphIds.has(id)),
+          nativeVillage: member.nativeVillage ?? null,
+          state: member.state ?? null,
+          district: member.district ?? null,
+          caste: member.caste ?? null,
+          gotra: member.gotra ?? null,
+          designatedPandit: member.designatedPandit ?? null,
+          visitors: member.visitors ?? [],
+          profileImage: member.profileImage ?? null,
+          notes: member.notes ?? null,
+          audit: null,
         },
       };
     });
@@ -1390,6 +1470,42 @@ class FamilyTreeService {
       }
     }
 
+    const rootMembers = visibleMembers.filter((member) => {
+      const hasValidFather = Boolean(member.fatherId && graphIds.has(member.fatherId.toString()),);
+      const hasValidMother = Boolean(member.motherId && graphIds.has(member.motherId.toString()),);
+      return !hasValidFather && !hasValidMother;
+    })
+      .map((member) => ({
+        id: member._id.toString(),
+        fullName: member.fullName,
+        relation: member.relation,
+      }));
+
+    const derivedRelationships = deriveRelationships(allMembers.map((member) => ({
+      id: member._id.toString(),
+      fatherId: member.fatherId?.toString() ?? null,
+      motherId: member.motherId?.toString() ?? null,
+      gender: member.gender ?? null,
+    })),
+      self._id.toString()).filter((relationship) => visibleIds.has(relationship.memberId));
+
+    const integrityIssues = checkFamilyTreeIntegrity(
+      visibleMembers.map((member) => ({
+        id: member._id.toString(),
+        relation: member.relation,
+        gender: member.gender ?? null,
+        fatherId: member.fatherId?.toString() ?? null,
+        motherId: member.motherId?.toString() ?? null,
+        spouseIds: (member.spouseIds ?? []).map((id) => id.toString())
+      })),
+    );
+
+    const integrity = {
+      isValid: !integrityIssues.some((issue) => issue.severity === "ERROR"),
+      errorCount: integrityIssues.filter((issue) => issue.severity === "ERROR").length,
+      warningCount: integrityIssues.filter((issue) => issue.severity === "WARNING").length,
+      issues: integrityIssues,
+    };
     return {
       nodes,
       edges,
@@ -1398,7 +1514,10 @@ class FamilyTreeService {
         fullName: self.fullName,
         relation: FamilyRelation.SELF,
       },
+      rootMembers,
       totalMembers: visibleMembers.length,
+      derivedRelationships,
+      integrity,
     };
   }
 
