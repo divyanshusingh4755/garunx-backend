@@ -1,14 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Types, type QueryFilter } from "mongoose";
 import { FamilyMember } from "../models/family-member.model.js";
-import {
-    FamilyTreeAccessRequest,
-    type IFamilyTreeAccessRequest,
-} from "../models/family-tree-access-request.model.js";
+import { FamilyTreeAccessRequest, type IFamilyTreeAccessRequest } from "../models/family-tree-access-request.model.js";
 import { User } from "../models/user.model.js";
 import mongoose from "mongoose";
 import type { ClientSession } from "mongoose";
 import { FamilyTreeDiscoveryToken } from "../models/family-tree-discovery-token.model.js";
+
+interface JoinRequestHistoryQuery {
+    direction?: string;
+    status?: string;
+    page?: number;
+    limit?: number;
+}
 
 const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -50,6 +54,94 @@ export class FamilyTreeAccessRequestService {
         }
 
         return member;
+    }
+
+    private static async formatJoinRequests(
+        actorId: string,
+        requests: Array<{
+            _id: Types.ObjectId;
+            treeOwnerId: Types.ObjectId;
+            familyMemberId?: Types.ObjectId | null;
+            requesterId?: Types.ObjectId | null;
+            type: string;
+            status: string;
+            decidedBy?: Types.ObjectId | null;
+            decidedAt?: Date | null;
+            createdAt?: Date;
+            updatedAt?: Date;
+        }>,
+    ) {
+        const requesterIds = requests.flatMap((request) => request.requesterId ? [request.requesterId] : []);
+        const memberIds = requests.flatMap((request) => request.familyMemberId ? [request.familyMemberId] : []);
+        const [requesters, members] = await Promise.all([
+            User.find({ _id: { $in: requesterIds } })
+                .select("_id fullName isActive isOtpVerified")
+                .lean(),
+
+            FamilyMember.find({ _id: { $in: memberIds }, isDeleted: false })
+                .select("_id ownerId fullName relation linkedUserId")
+                .lean(),
+        ]);
+
+        const requesterMap = new Map(requesters.map((requester) => [requester._id.toString(), requester]));
+        const memberMap = new Map(members.map((member) => [member._id.toString(), member]));
+
+        return requests.map((request) => {
+            const isIncoming = request.treeOwnerId.toString() === actorId;
+            const isPending = request.status === "PENDING";
+            const requester = request.requesterId ? requesterMap.get(request.requesterId.toString()) : undefined;
+            const member = request.familyMemberId ? memberMap.get(request.familyMemberId.toString()) : undefined;
+            const memberBelongsToTree = Boolean(member && member.ownerId.toString() === request.treeOwnerId.toString());
+            const memberAvailable = Boolean(memberBelongsToTree && member && !member.linkedUserId);
+            const accessEnabled = Boolean(request.status === "APPROVED" && memberBelongsToTree && request.requesterId && member?.linkedUserId?.toString() === request.requesterId.toString());
+            const requesterEligible = Boolean(requester?.isActive && requester?.isOtpVerified);
+            // Before approval, only the tree owner may view the target member's profile.
+            const canViewMember = memberBelongsToTree && (isIncoming || accessEnabled);
+
+            return {
+                _id: request._id,
+                treeOwnerId: request.treeOwnerId,
+                familyMemberId: request.familyMemberId ?? null,
+                requesterId: request.requesterId ?? null,
+                type: request.type,
+                status: request.status,
+                direction: isIncoming ? "INCOMING" : "OUTGOING",
+                requester: requester
+                    ? {
+                        _id: requester._id,
+                        fullName: requester.fullName,
+                    }
+                    : null,
+
+                familyMember: canViewMember && member
+                    ? {
+                        _id: member._id,
+                        fullName: member.fullName,
+                        relation: member.relation,
+                    }
+                    : null,
+
+                requiresMemberSelection: Boolean(isPending && !request.familyMemberId),
+                canApprove: Boolean(
+                    isIncoming &&
+                    isPending &&
+                    requesterEligible &&
+                    request.requesterId?.toString() !==
+                    actorId &&
+                    (
+                        !request.familyMemberId ||
+                        memberAvailable
+                    ),
+                ),
+
+                canReject: Boolean(isIncoming && isPending),
+                accessEnabled,
+                decidedBy: request.decidedBy ?? null,
+                decidedAt: request.decidedAt ?? null,
+                createdAt: request.createdAt,
+                updatedAt: request.updatedAt,
+            };
+        });
     }
 
     static async createInvitation(actorId: string, familyMemberId: string, recipient: { email?: string; phoneNumber?: string; }) {
@@ -246,8 +338,113 @@ export class FamilyTreeAccessRequestService {
         };
     }
 
+    static async getJoinRequestHistory(actorId: string, query: JoinRequestHistoryQuery = {}) {
+        const userId = objectId(actorId, "authenticated user ID");
+        const direction = query.direction ?? "ALL";
+        const status = query.status ?? "ALL";
+        const page = query.page ?? 1;
+        const limit = query.limit ?? 20;
+
+        if (!["ALL", "INCOMING", "OUTGOING"].includes(direction)) {
+            throw new Error("Invalid direction");
+        }
+
+        if (!["ALL", "PENDING", "APPROVED", "REJECTED"].includes(status)) {
+            throw new Error("Invalid status");
+        }
+
+        if (!Number.isSafeInteger(page) || page < 1) {
+            throw new Error("Invalid page");
+        }
+
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+            throw new Error("Invalid limit");
+        }
+
+        const skip = (page - 1) * limit;
+
+        if (!Number.isSafeInteger(skip)) {
+            throw new Error("Invalid pagination");
+        }
+
+        const actor = await User.exists({ _id: userId, isActive: true, isOtpVerified: true });
+        if (!actor) {
+            throw new Error("Verified active account required");
+        }
+
+        const directionFilter = direction === "INCOMING"
+            ? {
+                treeOwnerId: userId,
+            }
+            : direction === "OUTGOING"
+                ? {
+                    requesterId: userId,
+                }
+                : {
+                    $or: [
+                        { treeOwnerId: userId },
+                        { requesterId: userId },
+                    ],
+                };
+
+        const statusFilter = status === "ALL" ? {} : { status };
+        const filter = {
+            type: "JOIN_REQUEST",
+            ...directionFilter,
+            ...statusFilter,
+        };
+
+        const [requests, totalRequests] = await Promise.all([
+            FamilyTreeAccessRequest.find(filter)
+                .select(
+                    [
+                        "_id",
+                        "treeOwnerId",
+                        "familyMemberId",
+                        "requesterId",
+                        "type",
+                        "status",
+                        "decidedBy",
+                        "decidedAt",
+                        "createdAt",
+                        "updatedAt",
+                    ].join(" "),
+                )
+                .sort({
+                    createdAt: -1,
+                    _id: -1,
+                })
+                .skip(skip)
+                .limit(limit)
+                .lean(),
+
+            FamilyTreeAccessRequest.countDocuments(filter),
+        ]);
+
+        const data = await this.formatJoinRequests(userId.toString(), requests);
+        const totalPages = Math.ceil(totalRequests / limit);
+
+        return {
+            data,
+            pagination: {
+                currentPage: page,
+                totalPages,
+                totalRequests,
+                limit,
+                hasNextPage: page < totalPages,
+                hasPreviousPage: page > 1,
+            },
+        };
+    }
+
     static async getPendingRequests(actorId: string) {
         const userId = objectId(actorId, "authenticated user ID");
+        const actor = await User.exists({ _id: userId, isActive: true, isOtpVerified: true });
+
+        if (!actor) {
+            throw new Error("Verified active account required");
+        }
+
         const requests = await FamilyTreeAccessRequest.find({
             type: "JOIN_REQUEST",
             status: "PENDING",
@@ -256,20 +453,27 @@ export class FamilyTreeAccessRequestService {
                 { requesterId: userId },
             ],
         })
-            .select("-invitationTokenHash")
-            .sort({ createdAt: -1 })
+            .select(
+                [
+                    "_id",
+                    "treeOwnerId",
+                    "familyMemberId",
+                    "requesterId",
+                    "type",
+                    "status",
+                    "decidedBy",
+                    "decidedAt",
+                    "createdAt",
+                    "updatedAt",
+                ].join(" "),
+            )
+            .sort({
+                createdAt: -1,
+                _id: -1,
+            })
             .lean();
 
-        return requests.map((request) => {
-            const isIncoming = request.treeOwnerId.toString() === userId.toString();
-
-            return {
-                ...request,
-                direction: isIncoming ? "INCOMING" : "OUTGOING",
-                canApprove: isIncoming,
-                canReject: isIncoming,
-            };
-        });
+        return this.formatJoinRequests(userId.toString(), requests);
     }
 
     static async decideJoinRequest(ownerId: string, requestId: string, decision: "APPROVED" | "REJECTED", confirmedFamilyMemberId?: string) {

@@ -8,7 +8,7 @@ import { Caste, FamilyLinkRelation, FamilyRelation, Gender, Gotra, MemberLifeSta
 import { Role } from "../types/rbac.js";
 import { requireAdminPermission } from "../middleware/requireAdminPermission.js";
 import { requirePermission } from "../middleware/rbac.js";
-import { acceptFamilyTreeInvitation, activateFamilyTreeJoinRequest, createFamilyTreeInvitation, decideFamilyTreeJoinRequest, getFamilyTreeInvitationHistory, getPendingFamilyTreeInvitations, getPendingFamilyTreeJoinRequests, rejectFamilyTreeInvitation, requestDiscoveredFamilyTreeJoin, requestFamilyTreeJoin, validateFamilyTreeInvitation } from "../controllers/family-tree-access-request.controller.js";
+import { acceptFamilyTreeInvitation, activateFamilyTreeJoinRequest, createFamilyTreeInvitation, decideFamilyTreeJoinRequest, getFamilyTreeInvitationHistory, getFamilyTreeJoinRequestHistory, getPendingFamilyTreeInvitations, getPendingFamilyTreeJoinRequests, rejectFamilyTreeInvitation, requestDiscoveredFamilyTreeJoin, requestFamilyTreeJoin, validateFamilyTreeInvitation } from "../controllers/family-tree-access-request.controller.js";
 const router = Router();
 const FAMILY_TREE_ACTIVITY_ACTIONS = ["MEMBER_ADDED", "MEMBER_UPDATED", "MEMBER_DELETED", "MEMBER_RESTORED", "RELATIONSHIP_LINKED", "RELATIONSHIP_UNLINKED"];
 const addFamilyMemberValidation = [
@@ -234,6 +234,13 @@ const discoveredJoinRequestValidation = [
     body("discoveryToken").isString().matches(/^[a-f0-9]{64}$/).withMessage("Invalid discovery token"),
     validate,
 ];
+const joinRequestHistoryValidation = [
+    query("direction").optional().isString().isIn(["ALL", "INCOMING", "OUTGOING"]).withMessage("Invalid direction"),
+    query("status").optional().isString().isIn(["ALL", "PENDING", "APPROVED", "REJECTED"]).withMessage("Invalid status"),
+    query("page").optional().isString().isInt({ min: 1 }).withMessage("Invalid page"),
+    query("limit").optional().isString().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100"),
+    validate,
+];
 router.use(authenticate);
 router.post("/discover", authorizeRoles(Role.USER), discoverFamilyTreeValidation, discoverExistingFamilyTrees);
 router.post("/join-requests/discovered", authorizeRoles(Role.USER), discoveredJoinRequestValidation, requestDiscoveredFamilyTreeJoin);
@@ -247,6 +254,7 @@ router.get("/invitations/history", authorizeRoles(Role.USER), invitationHistoryV
 // FAMILY TREE JOIN REQUESTS
 router.post("/join-requests", authorizeRoles(Role.USER), requestJoinValidation, requestFamilyTreeJoin);
 router.get("/join-requests/pending", authorizeRoles(Role.USER), getPendingFamilyTreeJoinRequests);
+router.get("/join-requests/history", authorizeRoles(Role.USER), joinRequestHistoryValidation, getFamilyTreeJoinRequestHistory);
 router.patch("/join-requests/:requestId/decision", authorizeRoles(Role.USER), decideJoinValidation, decideFamilyTreeJoinRequest);
 router.post("/join-requests/:requestId/activate", authorizeRoles(Role.USER), joinRequestIdValidation, activateFamilyTreeJoinRequest);
 // AUTHENTICATED USER - OWN FAMILY TREE

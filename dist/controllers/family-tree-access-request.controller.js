@@ -90,10 +90,31 @@ export const requestFamilyTreeJoin = async (req, res) => {
 };
 export const getPendingFamilyTreeJoinRequests = async (req, res) => {
     try {
-        const result = await FamilyTreeAccessRequestService.getPendingRequests(authenticatedId(req));
+        const actorId = authenticatedId(req);
+        const data = await FamilyTreeAccessRequestService.getPendingRequests(actorId);
         return res.status(200).json({
             success: true,
-            data: result,
+            data,
+        });
+    }
+    catch (error) {
+        return sendError(res, error);
+    }
+};
+export const getFamilyTreeJoinRequestHistory = async (req, res) => {
+    try {
+        const actorId = authenticatedId(req);
+        const { direction, status, page, limit } = req.query;
+        const result = await FamilyTreeAccessRequestService
+            .getJoinRequestHistory(actorId, {
+            direction: typeof direction === "string" ? direction : "ALL",
+            status: typeof status === "string" ? status : "ALL",
+            page: page !== undefined ? Number(page) : 1,
+            limit: limit !== undefined ? Number(limit) : 20,
+        });
+        return res.status(200).json({
+            success: true,
+            ...result,
         });
     }
     catch (error) {
