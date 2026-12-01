@@ -8,6 +8,8 @@ interface JoinRequestHistoryQuery {
 export declare class FamilyTreeAccessRequestService {
     private static getVerifiedInvitationContacts;
     private static requireMember;
+    private static getRequestUserMap;
+    private static formatRequestUser;
     private static formatJoinRequests;
     static createInvitation(actorId: string, familyMemberId: string, recipient: {
         email?: string;
@@ -19,12 +21,22 @@ export declare class FamilyTreeAccessRequestService {
     }>;
     static getPendingInvitations(actorId: string): Promise<{
         _id: Types.ObjectId;
+        requestId: string;
         treeOwnerId: Types.ObjectId;
+        createdBy: Types.ObjectId;
         familyMemberId: Types.ObjectId | null;
         requesterId: Types.ObjectId | null;
         type: import("../models/family-tree-access-request.model.js").FamilyTreeAccessRequestType;
         status: import("../models/family-tree-access-request.model.js").FamilyTreeAccessRequestStatus;
         direction: string;
+        sender: {
+            _id: Types.ObjectId;
+            fullName: string | null;
+        } | null;
+        receiver: {
+            _id: Types.ObjectId;
+            fullName: string | null;
+        } | null;
         familyMember: {
             _id: Types.ObjectId;
             fullName: string;
@@ -33,6 +45,7 @@ export declare class FamilyTreeAccessRequestService {
         invitedEmail: string | null;
         invitedPhoneNumber: string | null;
         canAccept: boolean;
+        canApprove: boolean;
         canReject: boolean;
         expiresAt: Date | null | undefined;
         createdAt: Date;
@@ -45,15 +58,25 @@ export declare class FamilyTreeAccessRequestService {
     static getJoinRequestHistory(actorId: string, query?: JoinRequestHistoryQuery): Promise<{
         data: {
             _id: Types.ObjectId;
+            requestId: string;
             treeOwnerId: Types.ObjectId;
+            createdBy: Types.ObjectId | null;
             familyMemberId: Types.ObjectId | null;
             requesterId: Types.ObjectId | null;
             type: string;
             status: string;
             direction: string;
+            sender: {
+                _id: Types.ObjectId;
+                fullName: string | null;
+            } | null;
+            receiver: {
+                _id: Types.ObjectId;
+                fullName: string | null;
+            } | null;
             requester: {
                 _id: Types.ObjectId;
-                fullName: string | undefined;
+                fullName: string | null;
             } | null;
             familyMember: {
                 _id: Types.ObjectId;
@@ -61,6 +84,7 @@ export declare class FamilyTreeAccessRequestService {
                 relation: import("../types/enums.js").FamilyRelation;
             } | null;
             requiresMemberSelection: boolean;
+            canAccept: boolean;
             canApprove: boolean;
             canReject: boolean;
             accessEnabled: boolean;
@@ -80,15 +104,25 @@ export declare class FamilyTreeAccessRequestService {
     }>;
     static getPendingRequests(actorId: string): Promise<{
         _id: Types.ObjectId;
+        requestId: string;
         treeOwnerId: Types.ObjectId;
+        createdBy: Types.ObjectId | null;
         familyMemberId: Types.ObjectId | null;
         requesterId: Types.ObjectId | null;
         type: string;
         status: string;
         direction: string;
+        sender: {
+            _id: Types.ObjectId;
+            fullName: string | null;
+        } | null;
+        receiver: {
+            _id: Types.ObjectId;
+            fullName: string | null;
+        } | null;
         requester: {
             _id: Types.ObjectId;
-            fullName: string | undefined;
+            fullName: string | null;
         } | null;
         familyMember: {
             _id: Types.ObjectId;
@@ -96,6 +130,7 @@ export declare class FamilyTreeAccessRequestService {
             relation: import("../types/enums.js").FamilyRelation;
         } | null;
         requiresMemberSelection: boolean;
+        canAccept: boolean;
         canApprove: boolean;
         canReject: boolean;
         accessEnabled: boolean;
@@ -150,12 +185,22 @@ export declare class FamilyTreeAccessRequestService {
     }): Promise<{
         data: {
             _id: Types.ObjectId;
+            requestId: string;
             treeOwnerId: Types.ObjectId;
+            createdBy: Types.ObjectId;
             familyMemberId: Types.ObjectId | null;
             requesterId: Types.ObjectId | null;
             type: import("../models/family-tree-access-request.model.js").FamilyTreeAccessRequestType;
             status: string;
             direction: string;
+            sender: {
+                _id: Types.ObjectId;
+                fullName: string | null;
+            } | null;
+            receiver: {
+                _id: Types.ObjectId;
+                fullName: string | null;
+            } | null;
             familyMember: {
                 _id: Types.ObjectId;
                 fullName: string;
@@ -164,8 +209,10 @@ export declare class FamilyTreeAccessRequestService {
             invitedEmail: string | null;
             invitedPhoneNumber: string | null;
             canAccept: boolean;
+            canApprove: boolean;
             canReject: boolean;
             expiresAt: Date | null | undefined;
+            decidedBy: Types.ObjectId | null;
             decidedAt: Date | null;
             createdAt: Date;
             updatedAt: Date;
