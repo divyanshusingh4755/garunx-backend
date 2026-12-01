@@ -10,6 +10,8 @@ import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { deriveRelationships } from "../utils/family-relationships.js";
 import { checkFamilyTreeIntegrity } from "../utils/family-tree-integrity.js";
 import { FamilyTreeMemberAccessService } from "./family-tree-member-access.service.js";
+import { resolveCustomerFamilyTreeAccess } from "./resolve-customer-family-tree-access.service.js";
+import { FamilyTreePermissionsService } from "./family-tree-permissions.service.js";
 
 export interface GetFamilyTreeActivitiesQuery {
   action?: string;
@@ -720,88 +722,29 @@ class FamilyTreeService {
   static async linkRelationship(context: FamilyTreeActorContext, familyMemberId: string, payload: LinkFamilyRelationshipPayload) {
     FamilyTreeService.validateContext(context);
 
-    if (context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId) {
-      throw new Error("Not authorized to link shared family relationships");
-    }
-
-    await FamilyTreeMemberAccessService.assertOwnerOnly(context);
-
-    if (!Types.ObjectId.isValid(familyMemberId)) {
-      throw new Error("Invalid family member ID")
-    }
-
-    if (!Types.ObjectId.isValid(payload.relatedToMemberId)) {
-      throw new Error("Invalid related family member ID")
-    }
-
-    if (familyMemberId === payload.relatedToMemberId) {
-      throw new Error("A family member cannot be related to themselves")
-    }
-
-    const session = await mongoose.startSession();
-    session.startTransaction();
-
-    try {
-      const ownerId = new Types.ObjectId(context.ownerId);
-      const familyMember = await FamilyMember.findOne({
-        _id: new Types.ObjectId(familyMemberId),
-        ownerId,
-        isDeleted: false
-      }).session(session);
-
-      if (!familyMember) {
-        throw new Error("Family member not found")
-      }
-
-      const relatedMember = await FamilyMember.findOne({
-        _id: new Types.ObjectId(payload.relatedToMemberId),
-        ownerId,
-        isDeleted: false
-      }).session(session)
-
-      if (!relatedMember) {
-        throw new Error("Related family member not found")
-      }
-
-      await FamilyTreeService.linkFamilyRelationship(context, familyMember, relatedMember, payload.relationshipToMember, session);
-      await FamilyTreeService.createRelationshipLinkedActivity(context, familyMember, relatedMember, payload.relationshipToMember, session);
-      await session.commitTransaction();
-      await FamilyTreeService.invalidateFamilyTreeCache(context.ownerId);
-
-      return FamilyTreeService.populateMember(context.ownerId, familyMember._id);
-    } catch (error) {
-      await session.abortTransaction();
-      throw error
-    } finally {
-      await session.endSession();
-    }
-  }
-
-  static async unlinkRelationship(context: FamilyTreeActorContext, familyMemberId: string, relatedMemberId: string, payload: UnlinkFamilyRelationshipPayload) {
-    FamilyTreeService.validateContext(context);
-
-    if (context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId) {
-      throw new Error("Not authorized to unlink shared family relationships");
-    }
-
-    await FamilyTreeMemberAccessService.assertOwnerOnly(context);
-
     if (!Types.ObjectId.isValid(familyMemberId)) {
       throw new Error("Invalid family member ID");
     }
 
-    if (!Types.ObjectId.isValid(relatedMemberId)) {
-      throw new Error("Invalid related member ID")
+    if (!Types.ObjectId.isValid(payload.relatedToMemberId,)) {
+      throw new Error("Invalid related family member ID");
     }
 
-    if (familyMemberId === relatedMemberId) {
-      throw new Error("A family cannot be related to themselves")
+    if (
+      new Types.ObjectId(familyMemberId).equals(
+        new Types.ObjectId(payload.relatedToMemberId),
+      )
+    ) {
+      throw new Error("A family member cannot be related to themselves");
     }
 
     const session = await mongoose.startSession();
+
     session.startTransaction();
+
     try {
       const ownerId = new Types.ObjectId(context.ownerId);
+
       const familyMember = await FamilyMember.findOne({
         _id: new Types.ObjectId(familyMemberId),
         ownerId,
@@ -809,21 +752,95 @@ class FamilyTreeService {
       }).session(session);
 
       if (!familyMember) {
-        throw new Error("Family member not found")
+        throw new Error("Family member not found");
       }
 
       const relatedMember = await FamilyMember.findOne({
-        _id: new Types.ObjectId(relatedMemberId),
+        _id: new Types.ObjectId(payload.relatedToMemberId),
         ownerId,
-        isDeleted: false
+        isDeleted: false,
       }).session(session);
 
       if (!relatedMember) {
         throw new Error("Related family member not found");
       }
 
-      await FamilyTreeService.unlinkFamilyRelationship(context, familyMember, relatedMember, payload.relationshipToMember, session)
-      await FamilyTreeService.createActivity(context, familyMember._id, "RELATIONSHIP_UNLINKED",
+      // Unified relationship authorization.
+      await FamilyTreeMemberAccessService.assertCanManageRelationship(context, familyMember, relatedMember, payload.relationshipToMember, "LINK", session);
+
+      // Existing relationship business logic.
+      await FamilyTreeService.linkFamilyRelationship(context, familyMember, relatedMember, payload.relationshipToMember, session);
+
+      // Existing activity logging.
+      await FamilyTreeService.createRelationshipLinkedActivity(context, familyMember, relatedMember, payload.relationshipToMember, session);
+
+      await session.commitTransaction();
+
+      await FamilyTreeService.invalidateFamilyTreeCache(context.ownerId);
+      return FamilyTreeService.populateMember(context.ownerId, familyMember._id);
+    } catch (error) {
+      if (session.inTransaction()) {
+        await session.abortTransaction();
+      }
+      throw error;
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  static async unlinkRelationship(context: FamilyTreeActorContext, familyMemberId: string, relatedMemberId: string, payload: UnlinkFamilyRelationshipPayload,) {
+    FamilyTreeService.validateContext(context);
+
+    if (!Types.ObjectId.isValid(familyMemberId)) {
+      throw new Error("Invalid family member ID");
+    }
+
+    if (!Types.ObjectId.isValid(relatedMemberId)) {
+      throw new Error("Invalid related member ID");
+    }
+
+    if (new Types.ObjectId(familyMemberId).equals(new Types.ObjectId(relatedMemberId))) {
+      throw new Error("A family member cannot be related to themselves");
+    }
+
+    const session = await mongoose.startSession();
+
+    session.startTransaction();
+
+    try {
+      const ownerId = new Types.ObjectId(context.ownerId);
+
+      const familyMember = await FamilyMember.findOne({
+        _id: new Types.ObjectId(familyMemberId),
+        ownerId,
+        isDeleted: false,
+      }).session(session);
+
+      if (!familyMember) {
+        throw new Error("Family member not found");
+      }
+
+      const relatedMember = await FamilyMember.findOne({
+        _id: new Types.ObjectId(relatedMemberId),
+        ownerId,
+        isDeleted: false,
+      }).session(session);
+
+      if (!relatedMember) {
+        throw new Error("Related family member not found");
+      }
+
+      // Unified relationship authorization.
+      await FamilyTreeMemberAccessService.assertCanManageRelationship(context, familyMember, relatedMember, payload.relationshipToMember, "UNLINK", session);
+
+      // Existing unlink business logic.
+      await FamilyTreeService.unlinkFamilyRelationship(context, familyMember, relatedMember, payload.relationshipToMember, session);
+
+      // Existing activity logging.
+      await FamilyTreeService.createActivity(
+        context,
+        familyMember._id,
+        "RELATIONSHIP_UNLINKED",
         [
           {
             field: "relationship",
@@ -833,15 +850,20 @@ class FamilyTreeService {
               relationshipToMember: payload.relationshipToMember,
             },
             newValue: null,
-          }
+          },
         ],
-        session
+        session,
       );
+
       await session.commitTransaction();
+
       await FamilyTreeService.invalidateFamilyTreeCache(context.ownerId);
       return FamilyTreeService.populateMember(context.ownerId, familyMember._id);
     } catch (error) {
-      await session.abortTransaction();
+      if (session.inTransaction()) {
+        await session.abortTransaction();
+      }
+
       throw error;
     } finally {
       await session.endSession();
@@ -870,6 +892,9 @@ class FamilyTreeService {
         }
 
         await FamilyTreeMemberAccessService.assertCanAddRelative(context, relatedToMemberId, relationshipToMember, session);
+        if (String(relation) !== String(relationshipToMember)) {
+          throw new Error("Family relation must match the relationship to your member");
+        }
       }
 
       if (isJoinedUser && relation === FamilyRelation.SELF) {
@@ -994,49 +1019,41 @@ class FamilyTreeService {
   }
 
   static async getUnifiedFamilyTree(actorId: string) {
-    if (!Types.ObjectId.isValid(actorId)) {
-      throw new Error("Invalid authenticated user ID");
-    }
 
-    const actorObjectId = new Types.ObjectId(actorId);
+    const access = await resolveCustomerFamilyTreeAccess(actorId);
+    const familyTree = access.type === "MEMBER" ? await this.getSharedFamilyTree(access.actorId) : await this.getFamilyTree(access.ownerId);
+    const permissionsMap = await FamilyTreePermissionsService.getNodePermissions({
+      type: access.type,
+      actorId: access.actorId,
+      ownerId: access.ownerId,
+      selfMemberId: access.selfMemberId,
+    });
 
-    // First check whether the user belongs to another owner's family tree.
-    const linkedMember = await FamilyMember.findOne({
-      linkedUserId: actorObjectId,
-      isDeleted: false,
-    })
-      .select("_id ownerId")
-      .lean();
+    const nodes = familyTree.nodes.map((node) => {
 
-    if (linkedMember) {
-      const ownerId = linkedMember.ownerId.toString();
-      const familyTree = await this.getSharedFamilyTree(actorId);
+      // Preserve hidden structural connectors. Do not expose their profile or permissions.
+      if (node.hidden) {
+        return node;
+      }
 
       return {
-        access: {
-          type: "MEMBER" as const,
-          hasFamilyTree: true,
-          ownerId,
-          selfMemberId: familyTree.selfMember.id,
-          canManageAllMembers: false,
+        ...node,
+        data: {
+          ...node.data,
+          permissions: permissionsMap.get(node.id) ?? FamilyTreePermissionsService.emptyPermissions(),
         },
-        familyTree,
       };
-    }
-
-    // No linked member found. Fetch the user's own family tree.
-    const familyTree = await this.getFamilyTree(actorId);
-    const hasFamilyTree = familyTree.totalMembers > 0;
+    });
 
     return {
       access: {
-        type: hasFamilyTree ? ("OWNER" as const) : ("NONE" as const),
-        hasFamilyTree,
-        ownerId: hasFamilyTree ? actorId : null,
+        type: access.type,
+        hasFamilyTree: access.hasFamilyTree,
+        ownerId: access.hasFamilyTree ? access.ownerId : null,
         selfMemberId: familyTree.selfMember?.id ?? null,
-        canManageAllMembers: hasFamilyTree,
+        canManageAllMembers: access.canManageAllMembers,
       },
-      familyTree,
+      familyTree: { ...familyTree, nodes },
     };
   }
 
@@ -1574,7 +1591,7 @@ class FamilyTreeService {
     });
   }
 
-  static async getDeletedFamilyMembers(ownerId: string, query: GetFamilyMembersQuery) {
+  static async getDeletedFamilyMembers(ownerId: string, query: GetFamilyMembersQuery, context?: FamilyTreeActorContext) {
     if (!Types.ObjectId.isValid(ownerId)) {
       throw new Error("Invalid family tree owner ID");
     }
@@ -1601,6 +1618,43 @@ class FamilyTreeService {
 
     if (lifeStatus) {
       filter.lifeStatus = lifeStatus;
+    }
+
+    if (context && context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId) {
+      if (context.ownerId !== ownerId) {
+        throw new Error("Not authorized to access this family tree");
+      }
+
+      const self = await FamilyMember.findOne({
+        ownerId: new Types.ObjectId(context.ownerId),
+        linkedUserId: new Types.ObjectId(context.actorId),
+        isDeleted: false,
+      })
+        .select("_id")
+        .lean();
+
+      if (!self) {
+        throw new Error("Not authorized to access this family tree");
+      }
+
+      const branchRestriction = {
+        deletedBy: new Types.ObjectId(context.actorId),
+        linkedUserId: null,
+        relation: { $ne: FamilyRelation.SELF },
+        _id: { $ne: self._id },
+        $or: [
+          { fatherId: self._id },
+          { motherId: self._id },
+        ],
+      };
+
+      filter.$and = [
+        ...(Array.isArray(filter.$and)
+          ? filter.$and
+          : []),
+
+        branchRestriction,
+      ];
     }
 
     const [familyMembers, totalMembers] = await Promise.all([
@@ -2210,11 +2264,11 @@ class FamilyTreeService {
     const { ownerId, actorId } = context;
     FamilyTreeService.validateContext(context);
 
-    if (context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId) {
-      throw new Error("Not authorized to restore shared family relationships");
+    const isJoinedUser = context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId;
+    if (!isJoinedUser) {
+      await FamilyTreeMemberAccessService.assertOwnerOnly(context);
     }
 
-    await FamilyTreeMemberAccessService.assertOwnerOnly(context);
     if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
 
     const session = await mongoose.startSession();
@@ -2225,6 +2279,10 @@ class FamilyTreeService {
       await session.withTransaction(async () => {
         const member = await FamilyMember.findOne({ _id: new Types.ObjectId(familyMemberId), ownerId: new Types.ObjectId(ownerId) }).session(session);
         if (!member) { throw new Error("Family member not found"); }
+
+        if (isJoinedUser) {
+          await FamilyTreeMemberAccessService.assertCanRestoreBranchMember(context, member, session);
+        }
 
         await FamilyTreeService.assertCanRestoreFamilyMember(context, member, session);
         const previousDeletionState = { isDeleted: member.isDeleted, deletedAt: member.deletedAt ?? null, deletedBy: member.deletedBy ?? null, deletionReason: member.deletionReason ?? null };

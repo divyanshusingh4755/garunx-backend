@@ -118,10 +118,10 @@ declare class FamilyTreeService {
     }) | null>;
     static getUnifiedFamilyTree(actorId: string): Promise<{
         access: {
-            type: "MEMBER";
+            type: "OWNER" | "MEMBER" | "NONE";
             hasFamilyTree: boolean;
-            ownerId: string;
-            selfMemberId: string;
+            ownerId: string | null;
+            selfMemberId: string | null;
             canManageAllMembers: boolean;
         };
         familyTree: {
@@ -175,6 +175,139 @@ declare class FamilyTreeService {
                     audit: null;
                     hidden?: never;
                 };
+            } | {
+                id: string;
+                hidden: boolean;
+                data: {
+                    fullName: string;
+                    relation: FamilyRelation;
+                    gender: Gender | undefined;
+                    dob: Date | undefined;
+                    lifeStatus: MemberLifeStatus;
+                    dateOfDeath: Date | null | undefined;
+                    fatherId: string | null;
+                    motherId: string | null;
+                    spouseIds: string[];
+                    nativeVillage: string | undefined;
+                    state: string | undefined;
+                    district: string | undefined;
+                    caste: import("../types/enums.js").Caste | undefined;
+                    gotra: import("../types/enums.js").Gotra | undefined;
+                    designatedPandit: string | undefined;
+                    visitors: string[];
+                    profileImage: string | null | undefined;
+                    notes: string | undefined;
+                    audit: {
+                        createdAt: Date;
+                        createdBy: Types.ObjectId;
+                        updatedAt: Date;
+                        updatedBy: Types.ObjectId | null | undefined;
+                        source: import("../types/enums.js").FamilyMemberSource;
+                        bookingId: Types.ObjectId | null | undefined;
+                        bookingReference: string | null | undefined;
+                    };
+                    hidden?: never;
+                };
+            } | {
+                data: {
+                    permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
+                    hidden: boolean;
+                    fullName?: never;
+                    relation?: never;
+                    gender?: never;
+                    dob?: never;
+                    lifeStatus?: never;
+                    dateOfDeath?: never;
+                    fatherId?: never;
+                    motherId?: never;
+                    spouseIds?: never;
+                    nativeVillage?: never;
+                    state?: never;
+                    district?: never;
+                    caste?: never;
+                    gotra?: never;
+                    designatedPandit?: never;
+                    visitors?: never;
+                    profileImage?: never;
+                    notes?: never;
+                    audit?: never;
+                } | {
+                    permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
+                    fullName: string;
+                    relation: FamilyRelation;
+                    gender: Gender | undefined;
+                    dob: Date | null;
+                    lifeStatus: MemberLifeStatus;
+                    dateOfDeath: Date | null;
+                    fatherId: string | null;
+                    motherId: string | null;
+                    spouseIds: string[];
+                    nativeVillage: string | null;
+                    state: string | null;
+                    district: string | null;
+                    caste: import("../types/enums.js").Caste | null;
+                    gotra: import("../types/enums.js").Gotra | null;
+                    designatedPandit: string | null;
+                    visitors: string[];
+                    profileImage: string | null;
+                    notes: string | null;
+                    audit: null;
+                    hidden?: never;
+                } | {
+                    permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
+                    hidden: boolean;
+                    fullName?: never;
+                    relation?: never;
+                    gender?: never;
+                    dob?: never;
+                    lifeStatus?: never;
+                    dateOfDeath?: never;
+                    fatherId?: never;
+                    motherId?: never;
+                    spouseIds?: never;
+                    nativeVillage?: never;
+                    state?: never;
+                    district?: never;
+                    caste?: never;
+                    gotra?: never;
+                    designatedPandit?: never;
+                    visitors?: never;
+                    profileImage?: never;
+                    notes?: never;
+                    audit?: never;
+                } | {
+                    permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
+                    fullName: string;
+                    relation: FamilyRelation;
+                    gender: Gender | undefined;
+                    dob: Date | undefined;
+                    lifeStatus: MemberLifeStatus;
+                    dateOfDeath: Date | null | undefined;
+                    fatherId: string | null;
+                    motherId: string | null;
+                    spouseIds: string[];
+                    nativeVillage: string | undefined;
+                    state: string | undefined;
+                    district: string | undefined;
+                    caste: import("../types/enums.js").Caste | undefined;
+                    gotra: import("../types/enums.js").Gotra | undefined;
+                    designatedPandit: string | undefined;
+                    visitors: string[];
+                    profileImage: string | null | undefined;
+                    notes: string | undefined;
+                    audit: {
+                        createdAt: Date;
+                        createdBy: Types.ObjectId;
+                        updatedAt: Date;
+                        updatedBy: Types.ObjectId | null | undefined;
+                        source: import("../types/enums.js").FamilyMemberSource;
+                        bookingId: Types.ObjectId | null | undefined;
+                        bookingReference: string | null | undefined;
+                    };
+                    hidden?: never;
+                };
+                id: string;
+                hidden: boolean;
             })[];
             edges: FamilyTreeEdge[];
             selfMember: {
@@ -195,16 +328,7 @@ declare class FamilyTreeService {
                 warningCount: number;
                 issues: import("../utils/family-tree-integrity.js").IntegrityIssue[];
             };
-        };
-    } | {
-        access: {
-            type: "OWNER" | "NONE";
-            hasFamilyTree: boolean;
-            ownerId: string | null;
-            selfMemberId: string | null;
-            canManageAllMembers: boolean;
-        };
-        familyTree: {
+        } | {
             nodes: ({
                 id: string;
                 hidden: boolean;
@@ -229,6 +353,31 @@ declare class FamilyTreeService {
                     profileImage?: never;
                     notes?: never;
                     audit?: never;
+                };
+            } | {
+                id: string;
+                hidden: boolean;
+                data: {
+                    fullName: string;
+                    relation: FamilyRelation;
+                    gender: Gender | undefined;
+                    dob: Date | null;
+                    lifeStatus: MemberLifeStatus;
+                    dateOfDeath: Date | null;
+                    fatherId: string | null;
+                    motherId: string | null;
+                    spouseIds: string[];
+                    nativeVillage: string | null;
+                    state: string | null;
+                    district: string | null;
+                    caste: import("../types/enums.js").Caste | null;
+                    gotra: import("../types/enums.js").Gotra | null;
+                    designatedPandit: string | null;
+                    visitors: string[];
+                    profileImage: string | null;
+                    notes: string | null;
+                    audit: null;
+                    hidden?: never;
                 };
             } | {
                 id: string;
@@ -263,6 +412,106 @@ declare class FamilyTreeService {
                     };
                     hidden?: never;
                 };
+            } | {
+                data: {
+                    permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
+                    hidden: boolean;
+                    fullName?: never;
+                    relation?: never;
+                    gender?: never;
+                    dob?: never;
+                    lifeStatus?: never;
+                    dateOfDeath?: never;
+                    fatherId?: never;
+                    motherId?: never;
+                    spouseIds?: never;
+                    nativeVillage?: never;
+                    state?: never;
+                    district?: never;
+                    caste?: never;
+                    gotra?: never;
+                    designatedPandit?: never;
+                    visitors?: never;
+                    profileImage?: never;
+                    notes?: never;
+                    audit?: never;
+                } | {
+                    permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
+                    fullName: string;
+                    relation: FamilyRelation;
+                    gender: Gender | undefined;
+                    dob: Date | null;
+                    lifeStatus: MemberLifeStatus;
+                    dateOfDeath: Date | null;
+                    fatherId: string | null;
+                    motherId: string | null;
+                    spouseIds: string[];
+                    nativeVillage: string | null;
+                    state: string | null;
+                    district: string | null;
+                    caste: import("../types/enums.js").Caste | null;
+                    gotra: import("../types/enums.js").Gotra | null;
+                    designatedPandit: string | null;
+                    visitors: string[];
+                    profileImage: string | null;
+                    notes: string | null;
+                    audit: null;
+                    hidden?: never;
+                } | {
+                    permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
+                    hidden: boolean;
+                    fullName?: never;
+                    relation?: never;
+                    gender?: never;
+                    dob?: never;
+                    lifeStatus?: never;
+                    dateOfDeath?: never;
+                    fatherId?: never;
+                    motherId?: never;
+                    spouseIds?: never;
+                    nativeVillage?: never;
+                    state?: never;
+                    district?: never;
+                    caste?: never;
+                    gotra?: never;
+                    designatedPandit?: never;
+                    visitors?: never;
+                    profileImage?: never;
+                    notes?: never;
+                    audit?: never;
+                } | {
+                    permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
+                    fullName: string;
+                    relation: FamilyRelation;
+                    gender: Gender | undefined;
+                    dob: Date | undefined;
+                    lifeStatus: MemberLifeStatus;
+                    dateOfDeath: Date | null | undefined;
+                    fatherId: string | null;
+                    motherId: string | null;
+                    spouseIds: string[];
+                    nativeVillage: string | undefined;
+                    state: string | undefined;
+                    district: string | undefined;
+                    caste: import("../types/enums.js").Caste | undefined;
+                    gotra: import("../types/enums.js").Gotra | undefined;
+                    designatedPandit: string | undefined;
+                    visitors: string[];
+                    profileImage: string | null | undefined;
+                    notes: string | undefined;
+                    audit: {
+                        createdAt: Date;
+                        createdBy: Types.ObjectId;
+                        updatedAt: Date;
+                        updatedBy: Types.ObjectId | null | undefined;
+                        source: import("../types/enums.js").FamilyMemberSource;
+                        bookingId: Types.ObjectId | null | undefined;
+                        bookingReference: string | null | undefined;
+                    };
+                    hidden?: never;
+                };
+                id: string;
+                hidden: boolean;
             })[];
             edges: FamilyTreeEdge[];
             selfMember: {
@@ -452,7 +701,7 @@ declare class FamilyTreeService {
             hasPreviousPage: boolean;
         };
     }>;
-    static getDeletedFamilyMembers(ownerId: string, query: GetFamilyMembersQuery): Promise<{
+    static getDeletedFamilyMembers(ownerId: string, query: GetFamilyMembersQuery, context?: FamilyTreeActorContext): Promise<{
         familyMembers: (IFamilyMember & Required<{
             _id: Types.ObjectId;
         }> & {

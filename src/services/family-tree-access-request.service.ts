@@ -27,13 +27,18 @@ const objectId = (value: string, field: string): Types.ObjectId => {
 const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
 export class FamilyTreeAccessRequestService {
-    private static getVerifiedInvitationContacts(user: { email?: string | null; phoneNumber?: string | null; verifiedPhoneNumber?: string | null; }) {
-        const email = user.email?.trim().toLowerCase();
+    private static getVerifiedInvitationContacts(
+        user: {
+            email?: string | null;
+            phoneNumber?: string | null;
+            verifiedPhoneNumber?: string | null;
+        },
+    ) {
         const phoneNumber = user.phoneNumber?.trim();
         const verifiedPhoneNumber = user.verifiedPhoneNumber?.trim();
 
         return {
-            email: email ? email : null,
+            email: null,
             phoneNumber: phoneNumber && verifiedPhoneNumber && phoneNumber === verifiedPhoneNumber ? phoneNumber : null,
         };
     }
@@ -56,6 +61,31 @@ export class FamilyTreeAccessRequestService {
         return member;
     }
 
+    private static async getRequestUserMap(userIds: Array<Types.ObjectId | null | undefined>) {
+        const uniqueIds = [...new Set(userIds.filter((id): id is Types.ObjectId => id !== null && id !== undefined).map((id) => id.toString()))];
+
+        const users = await User.find({
+            _id: { $in: uniqueIds.map((id) => new Types.ObjectId(id)) },
+        })
+            .select("_id fullName isActive isOtpVerified")
+            .lean();
+
+        return new Map(users.map((user) => [user._id.toString(), user]));
+    }
+
+    private static formatRequestUser(
+        user?: { _id: Types.ObjectId; fullName?: string | null; } | null,
+    ) {
+        if (!user) {
+            return null;
+        }
+
+        return {
+            _id: user._id,
+            fullName: user.fullName ?? null,
+        };
+    }
+
     private static async formatJoinRequests(
         actorId: string,
         requests: Array<{
@@ -63,6 +93,7 @@ export class FamilyTreeAccessRequestService {
             treeOwnerId: Types.ObjectId;
             familyMemberId?: Types.ObjectId | null;
             requesterId?: Types.ObjectId | null;
+            createdBy?: Types.ObjectId | null;
             type: string;
             status: string;
             decidedBy?: Types.ObjectId | null;
@@ -71,48 +102,53 @@ export class FamilyTreeAccessRequestService {
             updatedAt?: Date;
         }>,
     ) {
-        const requesterIds = requests.flatMap((request) => request.requesterId ? [request.requesterId] : []);
         const memberIds = requests.flatMap((request) => request.familyMemberId ? [request.familyMemberId] : []);
-        const [requesters, members] = await Promise.all([
-            User.find({ _id: { $in: requesterIds } })
-                .select("_id fullName isActive isOtpVerified")
-                .lean(),
 
-            FamilyMember.find({ _id: { $in: memberIds }, isDeleted: false })
-                .select("_id ownerId fullName relation linkedUserId")
+        const [userMap, members] = await Promise.all([
+            this.getRequestUserMap(requests.flatMap((request) => [request.createdBy, request.requesterId, request.treeOwnerId])),
+            FamilyMember.find({
+                _id: { $in: memberIds },
+                isDeleted: false,
+            })
+                .select(
+                    "_id ownerId fullName relation linkedUserId",
+                )
                 .lean(),
         ]);
 
-        const requesterMap = new Map(requesters.map((requester) => [requester._id.toString(), requester]));
         const memberMap = new Map(members.map((member) => [member._id.toString(), member]));
 
         return requests.map((request) => {
             const isIncoming = request.treeOwnerId.toString() === actorId;
             const isPending = request.status === "PENDING";
-            const requester = request.requesterId ? requesterMap.get(request.requesterId.toString()) : undefined;
+            const requester = request.requesterId ? userMap.get(request.requesterId.toString()) : undefined;
             const member = request.familyMemberId ? memberMap.get(request.familyMemberId.toString()) : undefined;
             const memberBelongsToTree = Boolean(member && member.ownerId.toString() === request.treeOwnerId.toString());
             const memberAvailable = Boolean(memberBelongsToTree && member && !member.linkedUserId);
             const accessEnabled = Boolean(request.status === "APPROVED" && memberBelongsToTree && request.requesterId && member?.linkedUserId?.toString() === request.requesterId.toString());
             const requesterEligible = Boolean(requester?.isActive && requester?.isOtpVerified);
-            // Before approval, only the tree owner may view the target member's profile.
             const canViewMember = memberBelongsToTree && (isIncoming || accessEnabled);
+            const senderId = request.createdBy ?? request.requesterId ?? null;
+            const sender = senderId ? this.formatRequestUser(userMap.get(senderId.toString())) : null;
+
+            // Preserve discovery privacy. The outgoing requester cannot view the tree owner's profile before approval.
+            const canViewReceiver = isIncoming || accessEnabled;
+            const receiver = canViewReceiver ? this.formatRequestUser(userMap.get(request.treeOwnerId.toString())) : null;
 
             return {
                 _id: request._id,
+                requestId: request._id.toString(),
                 treeOwnerId: request.treeOwnerId,
+                createdBy: senderId,
                 familyMemberId: request.familyMemberId ?? null,
                 requesterId: request.requesterId ?? null,
                 type: request.type,
                 status: request.status,
                 direction: isIncoming ? "INCOMING" : "OUTGOING",
-                requester: requester
-                    ? {
-                        _id: requester._id,
-                        fullName: requester.fullName,
-                    }
-                    : null,
-
+                sender,
+                receiver,
+                // Retained for backward compatibility.
+                requester: this.formatRequestUser(requester),
                 familyMember: canViewMember && member
                     ? {
                         _id: member._id,
@@ -122,6 +158,7 @@ export class FamilyTreeAccessRequestService {
                     : null,
 
                 requiresMemberSelection: Boolean(isPending && !request.familyMemberId),
+                canAccept: false,
                 canApprove: Boolean(
                     isIncoming &&
                     isPending &&
@@ -207,7 +244,9 @@ export class FamilyTreeAccessRequestService {
             isActive: true,
             isOtpVerified: true,
         })
-            .select("_id email phoneNumber verifiedEmail verifiedPhoneNumber")
+            .select(
+                "_id treeOwnerId familyMemberId requesterId createdBy type status invitedEmail invitedPhoneNumber invitationExpiresAt createdAt updatedAt",
+            )
             .lean();
 
         if (!user) {
@@ -253,6 +292,10 @@ export class FamilyTreeAccessRequestService {
             .lean();
 
         const memberMap = new Map(members.map((member) => [member._id.toString(), member]));
+        const userMap = await this.getRequestUserMap([
+            userId,
+            ...invitations.flatMap((invitation) => [invitation.createdBy, invitation.treeOwnerId, invitation.requesterId]),
+        ]);
 
         return invitations.flatMap((invitation) => {
             const isOutgoing = invitation.treeOwnerId.toString() === userId.toString();
@@ -261,31 +304,41 @@ export class FamilyTreeAccessRequestService {
             const emailMatches = Boolean(contacts.email && invitation.invitedEmail === contacts.email);
             const phoneMatches = Boolean(contacts.phoneNumber && invitation.invitedPhoneNumber === contacts.phoneNumber);
             const isIncoming = !isOutgoing && (emailMatches || phoneMatches);
-
             if (!isOutgoing && !isIncoming) {
                 return [];
             }
 
+            const senderId = invitation.createdBy ?? invitation.treeOwnerId;
+            const receiverId = invitation.requesterId ?? (isIncoming ? userId : null);
+            const sender = this.formatRequestUser(userMap.get(senderId.toString()));
+            const receiver = receiverId ? this.formatRequestUser(userMap.get(receiverId.toString())) : null;
+
             return [
                 {
                     _id: invitation._id,
+                    requestId: invitation._id.toString(),
                     treeOwnerId: invitation.treeOwnerId,
+                    createdBy: senderId,
                     familyMemberId: invitation.familyMemberId ?? null,
                     requesterId: invitation.requesterId ?? null,
                     type: invitation.type,
                     status: invitation.status,
                     direction: isOutgoing ? "OUTGOING" : "INCOMING",
-                    familyMember: memberAvailable && member
-                        ? {
-                            _id: member._id,
-                            fullName: member.fullName,
-                            relation: member.relation,
-                        }
-                        : null,
+                    sender,
+                    receiver,
+                    familyMember:
+                        memberAvailable && member
+                            ? {
+                                _id: member._id,
+                                fullName: member.fullName,
+                                relation: member.relation,
+                            }
+                            : null,
 
                     invitedEmail: isOutgoing || emailMatches ? invitation.invitedEmail ?? null : null,
                     invitedPhoneNumber: isOutgoing || phoneMatches ? invitation.invitedPhoneNumber ?? null : null,
                     canAccept: Boolean(isIncoming && memberAvailable && !existingTree && !existingLink),
+                    canApprove: false,
                     canReject: isIncoming,
                     expiresAt: invitation.invitationExpiresAt,
                     createdAt: invitation.createdAt,
@@ -402,6 +455,7 @@ export class FamilyTreeAccessRequestService {
                         "treeOwnerId",
                         "familyMemberId",
                         "requesterId",
+                        "createdBy",
                         "type",
                         "status",
                         "decidedBy",
@@ -459,6 +513,7 @@ export class FamilyTreeAccessRequestService {
                     "treeOwnerId",
                     "familyMemberId",
                     "requesterId",
+                    "createdBy",
                     "type",
                     "status",
                     "decidedBy",
@@ -1094,7 +1149,7 @@ export class FamilyTreeAccessRequestService {
         const [invitations, totalInvitations, existingTree, existingLink] = await Promise.all([
             FamilyTreeAccessRequest.find(filter)
                 .select(
-                    "_id treeOwnerId familyMemberId requesterId type status invitedEmail invitedPhoneNumber invitationExpiresAt decidedAt createdAt updatedAt",
+                    "_id treeOwnerId familyMemberId requesterId createdBy type status invitedEmail invitedPhoneNumber invitationExpiresAt decidedBy decidedAt createdAt updatedAt",
                 )
                 .sort({ createdAt: -1, _id: -1 })
                 .skip(skip)
@@ -1113,6 +1168,10 @@ export class FamilyTreeAccessRequestService {
             .lean();
 
         const memberMap = new Map(members.map((member) => [member._id.toString(), member]));
+        const userMap = await this.getRequestUserMap([
+            userId,
+            ...invitations.flatMap((invitation) => [invitation.createdBy, invitation.treeOwnerId, invitation.requesterId]),
+        ]);
 
         const data = invitations.map((invitation) => {
             const isOutgoing = invitation.treeOwnerId.toString() === userId.toString();
@@ -1125,17 +1184,32 @@ export class FamilyTreeAccessRequestService {
             const phoneMatches = Boolean(contacts.phoneNumber && contacts.phoneNumber === invitation.invitedPhoneNumber);
             const isPending = effectiveStatus === "PENDING" && Boolean(invitation.invitationExpiresAt && invitation.invitationExpiresAt > now);
             const canDecide = Boolean(!isOutgoing && isPending && (emailMatches || phoneMatches));
+            const senderId = invitation.createdBy ?? invitation.treeOwnerId;
+            const receiverId = invitation.requesterId ?? (!isOutgoing && (emailMatches || phoneMatches) ? userId : null);
+            const sender = this.formatRequestUser(userMap.get(senderId.toString()));
+            const receiver = receiverId ? this.formatRequestUser(userMap.get(receiverId.toString())) : null;
 
             return {
                 _id: invitation._id,
+                requestId: invitation._id.toString(),
                 treeOwnerId: invitation.treeOwnerId,
+                createdBy: senderId,
                 familyMemberId: invitation.familyMemberId ?? null,
                 requesterId: invitation.requesterId ?? null,
                 type: invitation.type,
                 status: effectiveStatus,
                 direction: isOutgoing ? "OUTGOING" : "INCOMING",
-                familyMember: memberBelongsToTree && member &&
-                    (isOutgoing || memberAvailable || (invitation.status === "APPROVED" && member.linkedUserId?.toString() === userId.toString()))
+                sender,
+                receiver,
+                familyMember: memberBelongsToTree &&
+                    member &&
+                    (isOutgoing || memberAvailable ||
+                        (
+                            invitation.status === "APPROVED" &&
+                            member.linkedUserId?.toString() ===
+                            userId.toString()
+                        )
+                    )
                     ? {
                         _id: member._id,
                         fullName: member.fullName,
@@ -1146,8 +1220,10 @@ export class FamilyTreeAccessRequestService {
                 invitedEmail: isOutgoing || emailMatches ? invitation.invitedEmail ?? null : null,
                 invitedPhoneNumber: isOutgoing || phoneMatches ? invitation.invitedPhoneNumber ?? null : null,
                 canAccept: Boolean(canDecide && memberAvailable && !existingTree && !existingLink),
+                canApprove: false,
                 canReject: canDecide,
                 expiresAt: invitation.invitationExpiresAt,
+                decidedBy: invitation.decidedBy ?? null,
                 decidedAt: invitation.decidedAt ?? null,
                 createdAt: invitation.createdAt,
                 updatedAt: invitation.updatedAt,
