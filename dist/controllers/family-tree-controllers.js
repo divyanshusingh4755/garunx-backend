@@ -145,7 +145,8 @@ export const addFamilyMember = async (req, res) => {
             if (typeof restoreMemberId !== "string" || !restoreMemberId.trim()) {
                 throw new Error("Invalid restore member ID");
             }
-            if (authenticatedUser.role !== Role.USER || context.actorId !== context.ownerId || context.source !== "CUSTOMER_SELF") {
+            // Allow both owner and invited member.
+            if (authenticatedUser.role !== Role.USER || context.source !== "CUSTOMER_SELF" || !customerAccess || !["OWNER", "MEMBER"].includes(customerAccess.type)) {
                 throw new Error("Not authorized to restore members through add-member API");
             }
             const unsupportedFields = Object.keys(req.body).filter((key) => key !== "restoreMemberId");
