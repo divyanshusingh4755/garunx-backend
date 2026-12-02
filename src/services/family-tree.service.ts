@@ -1630,31 +1630,32 @@ class FamilyTreeService {
         linkedUserId: new Types.ObjectId(context.actorId),
         isDeleted: false,
       })
-        .select("_id")
+        .select("_id spouseIds")
         .lean();
 
       if (!self) {
         throw new Error("Not authorized to access this family tree");
       }
 
-      const branchRestriction = {
+      const branchRestriction: QueryFilter<IFamilyMember> = {
         deletedBy: new Types.ObjectId(context.actorId),
         linkedUserId: null,
         relation: { $ne: FamilyRelation.SELF },
         _id: { $ne: self._id },
         $or: [
+          // Own direct children.
           { fatherId: self._id },
           { motherId: self._id },
+
+          // Own reciprocal spouses.
+          {
+            _id: { $in: self.spouseIds ?? [] },
+            spouseIds: self._id,
+          },
         ],
       };
 
-      filter.$and = [
-        ...(Array.isArray(filter.$and)
-          ? filter.$and
-          : []),
-
-        branchRestriction,
-      ];
+      filter.$and = [...(Array.isArray(filter.$and) ? filter.$and : []), branchRestriction];
     }
 
     const [familyMembers, totalMembers] = await Promise.all([

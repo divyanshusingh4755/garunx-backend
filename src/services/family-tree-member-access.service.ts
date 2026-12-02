@@ -52,9 +52,14 @@ export class FamilyTreeMemberAccessService {
             return;
         }
 
-        // Never allow a joined user to edit another registered person's claimed record.
+        // Protect the original tree owner's SELF node.
+        if (target.relation === "SELF") {
+            throw new Error("Not authorized to modify the tree owner's member");
+        }
+
+        // Protect another registered user's linked member.
         if (target.linkedUserId) {
-            throw new Error("You cannot edit another user's linked member");
+            throw new Error("Not authorized to modify another user's linked member");
         }
 
         // Existing spouse directly connected to SELF.
@@ -109,13 +114,23 @@ export class FamilyTreeMemberAccessService {
             throw new Error("Not authorized to access this family tree");
         }
 
-        if (!target.ownerId.equals(self.ownerId) || target.isDeleted || target._id.equals(self._id) || target.linkedUserId) {
+        // Protect SELF, registered users and other trees.
+        if (
+            !target.ownerId.equals(self.ownerId) ||
+            target.isDeleted ||
+            target._id.equals(self._id) ||
+            target.relation === "SELF" ||
+            target.linkedUserId
+        ) {
             throw new Error("Not authorized to delete this member");
         }
 
-        const isOwnChild = Boolean(target.fatherId?.equals(self._id)) || Boolean(target.motherId?.equals(self._id));
-        if (!isOwnChild) {
-            throw new Error("Not authorized to delete this member");
+        const isOwnChild = this.isDirectChild(self, target);
+        const isOwnSpouse = this.isDirectSpouse(self, target);
+
+        // Only own spouse or direct children.
+        if (!isOwnChild && !isOwnSpouse) {
+            throw new Error("Not authorized to delete members outside your permitted branch");
         }
 
         const hasDescendants = await FamilyMember.exists({
@@ -128,20 +143,30 @@ export class FamilyTreeMemberAccessService {
         }).session(session);
 
         if (hasDescendants) {
-            throw new Error("Cannot delete a child with surviving descendants");
+            throw new Error("Cannot delete a member with surviving descendants");
         }
 
-        const hasSpouseLinks = target.spouseIds.length > 0 ||
-            Boolean(
-                await FamilyMember.exists({
-                    ownerId: self.ownerId,
-                    isDeleted: false,
-                    spouseIds: target._id,
-                }).session(session),
-            );
+        // A spouse may only be connected to the linked SELF. A child must not have spouse relationships.
+        const hasRestrictedSpouseLinks = target.spouseIds.some((spouseId) => { return (!isOwnSpouse || !spouseId.equals(self._id)); });
 
-        if (hasSpouseLinks) {
-            throw new Error("Cannot delete a child with spouse relationships");
+        const incomingSpouseFilter = {
+            ownerId: self.ownerId,
+            isDeleted: false,
+            spouseIds: target._id,
+
+            ...(isOwnSpouse
+                ? { _id: { $ne: self._id } }
+                : {}),
+        };
+
+        const hasRestrictedIncomingSpouseLinks = await FamilyMember.exists(incomingSpouseFilter).session(session);
+        if (hasRestrictedSpouseLinks || hasRestrictedIncomingSpouseLinks) {
+            throw new Error("Cannot delete a member with other spouse relationships");
+        }
+
+        // Do not allow deletion of a spouse who is also connected to another ancestral branch.
+        if (isOwnSpouse && (target.fatherId || target.motherId)) {
+            throw new Error("Cannot delete a spouse connected to another ancestral branch");
         }
     }
 
@@ -157,15 +182,8 @@ export class FamilyTreeMemberAccessService {
         return (Boolean(target.fatherId?.equals(self._id)) || Boolean(target.motherId?.equals(self._id)));
     }
 
-    static async assertCanManageRelationship(
-        context: FamilyTreeActorContext,
-        familyMember: IFamilyMember,
-        relatedMember: IFamilyMember,
-        relationship: FamilyLinkRelation,
-        operation: "LINK" | "UNLINK",
-        session: ClientSession,
-    ): Promise<void> {
-        // Preserve existing owner, admin and coordinator authorization.
+    static async assertCanManageRelationship(context: FamilyTreeActorContext, familyMember: IFamilyMember, relatedMember: IFamilyMember, relationship: FamilyLinkRelation, operation: "LINK" | "UNLINK", session: ClientSession): Promise<void> {
+        // Preserve owner, admin and coordinator authorization.
         if (!this.isJoinedUser(context)) {
             await this.assertOwnerOnly(context);
             return;
@@ -173,21 +191,22 @@ export class FamilyTreeMemberAccessService {
 
         const self = await this.getLinkedMember(context, session);
 
-        // Both members must belong to the same tree.
-        if (familyMember.ownerId.toString() !== context.ownerId || relatedMember.ownerId.toString() !== context.ownerId) {
+        // Both members must belong to the same family tree.
+        if (!familyMember.ownerId.equals(self.ownerId) || !relatedMember.ownerId.equals(self.ownerId)) {
             throw new Error("Not authorized to manage members outside your family tree");
         }
 
-        // Deleted members cannot participate in relationship operations.
+        // Deleted members cannot participate.
         if (familyMember.isDeleted || relatedMember.isDeleted) {
             throw new Error("Not authorized to manage deleted family members");
         }
 
+        // Prevent self-referencing relationships.
         if (familyMember._id.equals(relatedMember._id)) {
             throw new Error("A family member cannot be related to themselves");
         }
 
-        // Both nodes must pass existing edit permissions.
+        // Both participating members must belong to the authenticated user's approved branch.
         await this.assertCanEditMember(context, familyMember, session);
         await this.assertCanEditMember(context, relatedMember, session);
 
@@ -198,21 +217,34 @@ export class FamilyTreeMemberAccessService {
             case FamilyLinkRelation.DAUGHTER: {
                 const isParentRelationship = relationship === FamilyLinkRelation.FATHER || relationship === FamilyLinkRelation.MOTHER;
 
-                // Normalize relationship direction.
+                // Normalize the relationship direction.
                 const parent = isParentRelationship ? familyMember : relatedMember;
                 const child = isParentRelationship ? relatedMember : familyMember;
                 const parentIsSelf = parent._id.equals(self._id);
                 const parentIsSpouse = this.isDirectSpouse(self, parent);
                 const childIsOwnChild = this.isDirectChild(self, child);
 
-                if (!childIsOwnChild || (!parentIsSelf && !parentIsSpouse)) {
+                // Never modify the linked user's own ancestral relationships.
+                if (child._id.equals(self._id)) {
+                    throw new Error("Not authorized to modify your own ancestral relationships");
+                }
+
+                // Protect the original tree owner's node.
+                if (child.relation === "SELF") {
+                    throw new Error("Not authorized to modify the tree owner's relationships");
+                }
+
+                // Only manage own children.
+                if (!childIsOwnChild) {
+                    throw new Error("Not authorized to manage children outside your permitted branch");
+                }
+
+                // Parent must be SELF or own spouse.
+                if (!parentIsSelf && !parentIsSpouse) {
                     throw new Error("Not authorized to manage parent-child relationships outside your permitted branch");
                 }
 
-                // Prevent loss of access to the child.
-                if (operation === "UNLINK" && parentIsSelf) {
-                    throw new Error("Not authorized to remove your own parent-child relationship");
-                }
+                // Both LINK and UNLINK are permitted. Existing relationship integrity checks will execute in FamilyTreeService.
 
                 return;
             }
@@ -222,20 +254,22 @@ export class FamilyTreeMemberAccessService {
                 const firstIsSelf = familyMember._id.equals(self._id);
                 const secondIsSelf = relatedMember._id.equals(self._id);
 
+                // One participating node must be the authenticated user's linked node.
                 if (!firstIsSelf && !secondIsSelf) {
                     throw new Error("Not authorized to manage spouse relationships of other members");
                 }
 
                 const spouse = firstIsSelf ? relatedMember : familyMember;
+                if (spouse.linkedUserId || spouse.relation === "SELF") {
+                    throw new Error("Not authorized to modify this spouse relationship");
+                }
 
+                // Existing reciprocal spouse only. Do not allow claiming unrelated nodes.
                 if (!this.isDirectSpouse(self, spouse)) {
                     throw new Error("Not authorized to manage this spouse relationship");
                 }
 
-                // Unlinking would remove the shared member's access to the spouse.
-                if (operation === "UNLINK") {
-                    throw new Error("Not authorized to remove your own spouse relationship");
-                }
+                // Allow removal of the existing spouse link. Access will be recalculated after unlinking.
 
                 return;
             }
@@ -246,6 +280,7 @@ export class FamilyTreeMemberAccessService {
             }
 
             default: {
+
                 throw new Error("Not authorized to manage this relationship");
             }
         }
@@ -258,7 +293,7 @@ export class FamilyTreeMemberAccessService {
 
         const self = await this.getLinkedMember(context, session);
 
-        // Target must belong to the same tree.
+        // Target must belong to the same family tree.
         if (!target.ownerId.equals(self.ownerId)) {
             throw new Error("Not authorized to restore this member");
         }
@@ -268,18 +303,21 @@ export class FamilyTreeMemberAccessService {
             throw new Error("Family member is not deleted");
         }
 
-        // Never restore SELF or another claimed member.
+        // Protect SELF and other registered users.
         if (target._id.equals(self._id) || target.relation === "SELF" || target.linkedUserId) {
             throw new Error("Not authorized to restore this member");
         }
 
-        // Only direct children of the linked member.
         const isOwnChild = Boolean(target.fatherId?.equals(self._id)) || Boolean(target.motherId?.equals(self._id));
-        if (!isOwnChild) {
+        // Verify preserved reciprocal spouse references.
+        const isOwnSpouse = self.spouseIds.some((id) => id.equals(target._id)) && target.spouseIds.some((id) => id.equals(self._id));
+
+        // Only own spouse or direct children.
+        if (!isOwnChild && !isOwnSpouse) {
             throw new Error("Not authorized to restore members outside your permitted branch");
         }
 
-        // Shared members can only restore children that they personally deleted.
+        // Only restore members personally deleted by the authenticated invited user.
         if (!target.deletedBy || !target.deletedBy.equals(new Types.ObjectId(context.actorId))) {
             throw new Error("Not authorized to restore a member deleted by another user");
         }
