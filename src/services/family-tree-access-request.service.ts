@@ -34,11 +34,12 @@ export class FamilyTreeAccessRequestService {
             verifiedPhoneNumber?: string | null;
         },
     ) {
+        const email = user.email?.trim().toLowerCase();
         const phoneNumber = user.phoneNumber?.trim();
         const verifiedPhoneNumber = user.verifiedPhoneNumber?.trim();
 
         return {
-            email: null,
+            email: email || null,
             phoneNumber: phoneNumber && verifiedPhoneNumber && phoneNumber === verifiedPhoneNumber ? phoneNumber : null,
         };
     }
@@ -244,9 +245,7 @@ export class FamilyTreeAccessRequestService {
             isActive: true,
             isOtpVerified: true,
         })
-            .select(
-                "_id treeOwnerId familyMemberId requesterId createdBy type status invitedEmail invitedPhoneNumber invitationExpiresAt createdAt updatedAt",
-            )
+            .select("_id email phoneNumber verifiedPhoneNumber")
             .lean();
 
         if (!user) {
@@ -274,7 +273,7 @@ export class FamilyTreeAccessRequestService {
             $or: conditions,
         })
             .select(
-                "_id treeOwnerId familyMemberId requesterId type status invitedEmail invitedPhoneNumber invitationExpiresAt createdAt updatedAt",
+                "_id treeOwnerId familyMemberId requesterId createdBy type status invitedEmail invitedPhoneNumber invitationExpiresAt createdAt updatedAt",
             )
             .sort({ createdAt: -1 })
             .lean();

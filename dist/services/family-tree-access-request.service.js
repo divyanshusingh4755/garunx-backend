@@ -15,10 +15,11 @@ const objectId = (value, field) => {
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 export class FamilyTreeAccessRequestService {
     static getVerifiedInvitationContacts(user) {
+        const email = user.email?.trim().toLowerCase();
         const phoneNumber = user.phoneNumber?.trim();
         const verifiedPhoneNumber = user.verifiedPhoneNumber?.trim();
         return {
-            email: null,
+            email: email || null,
             phoneNumber: phoneNumber && verifiedPhoneNumber && phoneNumber === verifiedPhoneNumber ? phoneNumber : null,
         };
     }
@@ -172,7 +173,7 @@ export class FamilyTreeAccessRequestService {
             isActive: true,
             isOtpVerified: true,
         })
-            .select("_id treeOwnerId familyMemberId requesterId createdBy type status invitedEmail invitedPhoneNumber invitationExpiresAt createdAt updatedAt")
+            .select("_id email phoneNumber verifiedPhoneNumber")
             .lean();
         if (!user) {
             throw new Error("Verified active account required");
@@ -192,7 +193,7 @@ export class FamilyTreeAccessRequestService {
             invitationExpiresAt: { $gt: new Date() },
             $or: conditions,
         })
-            .select("_id treeOwnerId familyMemberId requesterId type status invitedEmail invitedPhoneNumber invitationExpiresAt createdAt updatedAt")
+            .select("_id treeOwnerId familyMemberId requesterId createdBy type status invitedEmail invitedPhoneNumber invitationExpiresAt createdAt updatedAt")
             .sort({ createdAt: -1 })
             .lean();
         const existingTree = await FamilyMember.exists({ ownerId: userId, isDeleted: false });
