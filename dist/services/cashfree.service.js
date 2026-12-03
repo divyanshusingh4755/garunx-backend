@@ -229,5 +229,17 @@ export class CashfreeService {
             throw this.getProviderError(error, "Failed to process refund");
         }
     }
+    static async terminateOrder(orderId) {
+        const normalizedOrderId = this.validateOrderId(orderId);
+        try {
+            const response = await axios.patch(`${this.baseUrl}/orders/${encodeURIComponent(normalizedOrderId)}`, {
+                order_status: "TERMINATED",
+            }, this.getRequestConfig(true));
+            return response.data;
+        }
+        catch (error) {
+            throw this.getProviderError(error, "Failed to terminate Cashfree order");
+        }
+    }
 }
 //# sourceMappingURL=cashfree.service.js.map

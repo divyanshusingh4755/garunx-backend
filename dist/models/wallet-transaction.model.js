@@ -21,9 +21,9 @@ const walletTransactionSchema = new Schema({
     },
     type: {
         type: String,
-        enum: ["BOOKING_REFUND", "COORDINATOR_EARNING", "WITHDRAWAL", "WITHDRAWAL_REVERSAL", "ADMIN_CREDIT", "ADMIN_DEBIT"],
+        enum: ["BOOKING_REFUND", "FAMILY_RESEARCH_REFUND", "COORDINATOR_EARNING", "WITHDRAWAL", "WITHDRAWAL_REVERSAL", "ADMIN_CREDIT", "ADMIN_DEBIT"],
         required: true,
-        index: true
+        index: true,
     },
     direction: {
         type: String,
@@ -50,6 +50,10 @@ const walletTransactionSchema = new Schema({
         type: Schema.Types.ObjectId,
         ref: "Booking",
         index: true,
+    },
+    familyResearchRequestId: {
+        type: Schema.Types.ObjectId,
+        ref: "FamilyResearchRequest",
     },
     withdrawalRequestId: {
         type: Schema.Types.ObjectId,
@@ -89,5 +93,13 @@ walletTransactionSchema.index({ ownerId: 1, ownerRole: 1, createdAt: -1 });
 walletTransactionSchema.index({ type: 1, createdAt: 1 });
 walletTransactionSchema.index({ bookingId: 1, type: 1 });
 walletTransactionSchema.index({ withdrawalRequestId: 1, type: 1 });
+walletTransactionSchema.index({ familyResearchRequestId: 1 }, {
+    name: "unique_family_research_refund_transaction",
+    unique: true,
+    partialFilterExpression: {
+        type: "FAMILY_RESEARCH_REFUND",
+        familyResearchRequestId: { $type: "objectId" },
+    },
+});
 export const WalletTransaction = model("WalletTransaction", walletTransactionSchema);
 //# sourceMappingURL=wallet-transaction.model.js.map

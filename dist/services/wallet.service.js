@@ -101,6 +101,7 @@ export class WalletService {
         wallet.lifetimeCredits = this.round(wallet.lifetimeCredits + amount);
         await wallet.save({ session: params.session });
         const bookingId = params.bookingId ? this.normalizedObjectId(params.bookingId, "booking ID") : undefined;
+        const familyResearchRequestId = params.familyResearchRequestId ? this.normalizedObjectId(params.familyResearchRequestId, "family research request ID") : undefined;
         const createdBy = params.createdBy ? this.normalizedObjectId(params.createdBy, "created by") : undefined;
         const [transaction] = await WalletTransaction.create([
             {
@@ -113,6 +114,7 @@ export class WalletService {
                 balanceBefore,
                 balanceAfter,
                 ...(bookingId ? { bookingId } : {}),
+                ...(familyResearchRequestId ? { familyResearchRequestId } : {}),
                 idempotencyKey: params.idempotencyKey.trim(),
                 ...(params.reference ? { reference: params.reference.trim() } : {}),
                 ...(params.description ? { description: params.description.trim() } : {}),
@@ -333,6 +335,37 @@ export class WalletService {
             session: params.session
         });
     }
+    // Convenience wrapper for family research refund One full refund per research request.
+    static async creditFamilyResearchRefund(params) {
+        const researchRequestId = this.normalizedObjectId(params.researchRequestId, "family research request ID");
+        const refundId = params.refundId.trim();
+        if (!refundId) {
+            throw new Error("Refund ID is required");
+        }
+        const description = params.reason?.trim() ? `Family research refund: ${params.reason.trim()}` : "Family research refund";
+        const transaction = await this.credit({
+            ownerId: params.userId,
+            ownerRole: Role.USER,
+            amount: params.amount,
+            type: "FAMILY_RESEARCH_REFUND",
+            familyResearchRequestId: researchRequestId,
+            idempotencyKey: `FAMILY_RESEARCH_REFUND:${researchRequestId.toString()}`,
+            reference: refundId,
+            description: description.slice(0, 500),
+            createdBy: params.createdBy,
+            session: params.session,
+        });
+        // Verify the returned transaction, including when the existing credit method returns an idempotent transaction.
+        const userId = this.normalizedObjectId(params.userId, "user ID");
+        if (!transaction.ownerId.equals(userId) || transaction.ownerRole !== Role.USER ||
+            transaction.type !== "FAMILY_RESEARCH_REFUND" || transaction.direction !== "CREDIT" ||
+            transaction.amount !== this.validateAmount(params.amount) ||
+            !transaction.familyResearchRequestId?.equals(researchRequestId) ||
+            transaction.reference !== refundId) {
+            throw new Error("Existing wallet refund transaction does not match the research request");
+        }
+        return transaction;
+    }
     // Convenience wrapper for coordinator earning. One coordinator earning per completed booking.
     static async creditCoordinatorEarning(params) {
         const bookingId = this.normalizedObjectId(params.bookingId, "booking ID");
@@ -389,7 +422,7 @@ export class WalletService {
         const ownerObjectId = this.normalizedObjectId(ownerId, "owner ID");
         const page = Number.isInteger(options.page) && Number(options.page) > 0 ? Number(options.page) : 1;
         const limit = Number.isInteger(options.limit) && Number(options.limit) > 0 ? Math.min(Number(options.limit), 100) : 20;
-        const allowedTypes = ["BOOKING_REFUND", "COORDINATOR_EARNING", "WITHDRAWAL", "WITHDRAWAL_REVERSAL", "ADMIN_CREDIT", "ADMIN_DEBIT",];
+        const allowedTypes = ["BOOKING_REFUND", "FAMILY_RESEARCH_REFUND", "COORDINATOR_EARNING", "WITHDRAWAL", "WITHDRAWAL_REVERSAL", "ADMIN_CREDIT", "ADMIN_DEBIT"];
         const allowedDirections = ["CREDIT", "DEBIT",];
         const filter = { ownerId: ownerObjectId, ownerRole, };
         if (options.type) {

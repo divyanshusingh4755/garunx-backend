@@ -28,6 +28,7 @@ interface CashfreePaymentAttempt {
   order_id: string;
   payment_status: string;
   payment_amount: number;
+  payment_currency?: string;
   payment_group?: string;
   payment_time?: string;
   payment_completion_time?: string;
@@ -279,6 +280,25 @@ export class CashfreeService {
       return response.data;
     } catch (error: unknown) {
       throw this.getProviderError(error, "Failed to process refund");
+    }
+  }
+
+  static async terminateOrder(orderId: string) {
+    const normalizedOrderId = this.validateOrderId(orderId);
+
+    try {
+      const response = await axios.patch(
+        `${this.baseUrl}/orders/${encodeURIComponent(normalizedOrderId)}`,
+        {
+          order_status: "TERMINATED",
+        },
+        this.getRequestConfig(true),
+      );
+
+      return response.data;
+
+    } catch (error: unknown) {
+      throw this.getProviderError(error, "Failed to terminate Cashfree order");
     }
   }
 }

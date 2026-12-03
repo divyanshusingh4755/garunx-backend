@@ -1,7 +1,7 @@
 import { type Document, type Model, type Types } from "mongoose";
 import { Role } from "../types/rbac.js";
 export type WalletOwnerRole = Role.USER | Role.COORDINATOR;
-export type WalletTransactionType = "BOOKING_REFUND" | "COORDINATOR_EARNING" | "WITHDRAWAL" | "WITHDRAWAL_REVERSAL" | "ADMIN_CREDIT" | "ADMIN_DEBIT";
+export type WalletTransactionType = "BOOKING_REFUND" | "FAMILY_RESEARCH_REFUND" | "COORDINATOR_EARNING" | "WITHDRAWAL" | "WITHDRAWAL_REVERSAL" | "ADMIN_CREDIT" | "ADMIN_DEBIT";
 export type WalletTransactionDirection = "CREDIT" | "DEBIT";
 export interface IWalletTransaction extends Document {
     _id: Types.ObjectId;
@@ -14,6 +14,7 @@ export interface IWalletTransaction extends Document {
     balanceBefore: number;
     balanceAfter: number;
     bookingId?: Types.ObjectId;
+    familyResearchRequestId?: Types.ObjectId;
     withdrawalRequestId?: Types.ObjectId;
     idempotencyKey: string;
     reference?: string;

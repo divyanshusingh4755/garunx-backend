@@ -17,6 +17,7 @@ interface CashfreePaymentAttempt {
     order_id: string;
     payment_status: string;
     payment_amount: number;
+    payment_currency?: string;
     payment_group?: string;
     payment_time?: string;
     payment_completion_time?: string;
@@ -39,6 +40,7 @@ export declare class CashfreeService {
     static getOrder(orderId: string): Promise<any>;
     static verifyWebhookSignature(rawBody: string | Buffer, signature: string, timestamp: string): boolean;
     static refundPayment(input: RefundPaymentInput): Promise<any>;
+    static terminateOrder(orderId: string): Promise<any>;
 }
 export {};
 //# sourceMappingURL=cashfree.service.d.ts.map

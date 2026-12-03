@@ -7,9 +7,10 @@ interface WalletCreditParams {
     ownerId: string | Types.ObjectId;
     ownerRole: WalletOwnerRole;
     amount: number;
-    type: "BOOKING_REFUND" | "COORDINATOR_EARNING" | "ADMIN_CREDIT";
+    type: "BOOKING_REFUND" | "FAMILY_RESEARCH_REFUND" | "COORDINATOR_EARNING" | "ADMIN_CREDIT";
     idempotencyKey: string;
     bookingId?: string | Types.ObjectId;
+    familyResearchRequestId?: string | Types.ObjectId;
     reference?: string;
     description?: string;
     createdBy?: string | Types.ObjectId;
@@ -96,6 +97,21 @@ export declare class WalletService {
     } & {
         id: string;
     }>;
+    static creditFamilyResearchRefund(params: {
+        userId: string | Types.ObjectId;
+        researchRequestId: string | Types.ObjectId;
+        refundId: string;
+        amount: number;
+        reason?: string;
+        createdBy: string | Types.ObjectId;
+        session: ClientSession;
+    }): Promise<import("mongoose").Document<unknown, {}, import("../models/wallet-transaction.model.js").IWalletTransaction, {}, import("mongoose").DefaultSchemaOptions> & import("../models/wallet-transaction.model.js").IWalletTransaction & Required<{
+        _id: Types.ObjectId;
+    }> & {
+        __v: number;
+    } & {
+        id: string;
+    }>;
     static creditCoordinatorEarning(params: {
         coordinatorId: string | Types.ObjectId;
         bookingId: string | Types.ObjectId;
@@ -141,6 +157,7 @@ export declare class WalletService {
             balanceBefore: number;
             balanceAfter: number;
             bookingId?: Types.ObjectId;
+            familyResearchRequestId?: Types.ObjectId;
             withdrawalRequestId?: Types.ObjectId;
             idempotencyKey: string;
             reference?: string;
@@ -182,6 +199,7 @@ export declare class WalletService {
             balanceBefore: number;
             balanceAfter: number;
             bookingId?: Types.ObjectId;
+            familyResearchRequestId?: Types.ObjectId;
             withdrawalRequestId?: Types.ObjectId;
             idempotencyKey: string;
             reference?: string;
@@ -223,6 +241,7 @@ export declare class WalletService {
             balanceBefore: number;
             balanceAfter: number;
             bookingId?: Types.ObjectId;
+            familyResearchRequestId?: Types.ObjectId;
             withdrawalRequestId?: Types.ObjectId;
             idempotencyKey: string;
             reference?: string;
@@ -259,6 +278,7 @@ export declare class WalletService {
             balanceBefore: number;
             balanceAfter: number;
             bookingId?: Types.ObjectId;
+            familyResearchRequestId?: Types.ObjectId;
             withdrawalRequestId?: Types.ObjectId;
             idempotencyKey: string;
             reference?: string;

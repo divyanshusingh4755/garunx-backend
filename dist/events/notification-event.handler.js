@@ -42,7 +42,16 @@ export class NotificationEventHandler {
             // PAYMENT_SUCCESS is intentionally not mapped to another end-user notification right now.
             //Successful payment already emits BOOKING_CONFIRMED, avoiding duplicate "payment successful" + "booking confirmed" notifications for the same action.
             case DOMAIN_EVENTS.PAYMENT_SUCCESS: return { handled: true, notificationCreated: false };
-            default: throw new Error(`No notification handler registered for event ${eventType}`);
+            // Wallet events are recorded for financial tracking.
+            // Family research refunds have their own notification.
+            case DOMAIN_EVENTS.WALLET_CREDITED:
+            case DOMAIN_EVENTS.WALLET_DEBITED:
+                return {
+                    handled: true,
+                    notificationCreated: false,
+                };
+            default:
+                throw new Error(`No notification handler registered for event ${eventType}`);
         }
     }
     static requireObjectId(payload, key) {

@@ -18,6 +18,7 @@ import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { HttpError } from "../utils/httpError.js";
 import { CoordinatorSelectionConfigService } from "./coordinator-selection-config.service.js";
 import { WalletService } from "./wallet.service.js";
+import { FamilyResearchPaymentService } from "./family-research-payment.service.js";
 const COORDINATOR_RESPONSE_TIME_MS = 2 * 60 * 60 * 1000; // for testing only
 // const COORDINATOR_RESPONSE_TIME_MS = 10 * 60 * 1000;
 const ASSIGNMENT_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -638,9 +639,21 @@ export class BookingService {
         const paymentStatus = payload?.data?.payment?.payment_status;
         const paymentAmount = payload?.data?.payment?.payment_amount;
         const paymentGroup = payload?.data?.payment?.payment_group;
-        if (!orderId) {
+        if (typeof orderId !== "string" || !orderId) {
             throw new Error("Missing order id");
         }
+        // FAMILY RESEARCH PAYMENT
+        if (FamilyResearchPaymentService.isResearchOrder(orderId)) {
+            if (paymentStatus === "SUCCESS") {
+                const result = await FamilyResearchPaymentService.syncPayment(orderId);
+                if (!result.confirmed) {
+                    throw new Error("Research payment confirmation is pending");
+                }
+            }
+            // Failed or abandoned payment attempts do not necessarily mean the entire order has failed.
+            return;
+        }
+        // EXISTING BOOKING PAYMENT
         const booking = await Booking.findOne({ "payment.providerOrderId": orderId });
         if (!booking) {
             throw new Error(`Booking not found for ${orderId}`);
