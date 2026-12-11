@@ -1,6 +1,17 @@
-import { Schema, model, type InferSchemaType } from "mongoose";
+import { Schema, model, Types } from "mongoose";
 
-const adminApplicationSchema = new Schema(
+export interface IAdminApplication {
+    fullName: string;
+    email: string;
+    phoneNumber?: string;
+    passwordHash: string;
+    status: "PENDING" | "APPROVED" | "REJECTED";
+    decidedBy?: Types.ObjectId | undefined;
+    decidedAt?: Date | undefined;
+    adminId?: Types.ObjectId | undefined;
+}
+
+const adminApplicationSchema = new Schema<IAdminApplication>(
     {
         fullName: {
             type: String,
@@ -19,7 +30,9 @@ const adminApplicationSchema = new Schema(
         },
         passwordHash: {
             type: String,
-            required: true,
+            required: function (this: IAdminApplication): boolean {
+                return this.status === "PENDING";
+            },
             select: false,
         },
         status: {
@@ -50,7 +63,5 @@ adminApplicationSchema.index(
 );
 
 adminApplicationSchema.index({ status: 1, createdAt: -1 });
-
-export type IAdminApplication = InferSchemaType<typeof adminApplicationSchema>;
 
 export const AdminApplication = model("AdminApplication", adminApplicationSchema);
