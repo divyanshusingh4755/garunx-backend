@@ -9,6 +9,7 @@ import { Role } from "../types/rbac.js";
 import { requireAdminPermission } from "../middleware/requireAdminPermission.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { acceptFamilyTreeInvitation, activateFamilyTreeJoinRequest, createFamilyTreeInvitation, decideFamilyTreeJoinRequest, getFamilyTreeInvitationHistory, getFamilyTreeJoinRequestHistory, getPendingFamilyTreeInvitations, getPendingFamilyTreeJoinRequests, rejectFamilyTreeInvitation, requestDiscoveredFamilyTreeJoin, requestFamilyTreeJoin, validateFamilyTreeInvitation } from "../controllers/family-tree-access-request.controller.js";
+import { getAdminFamilyTreeLinkedUsers, getAdminFamilyTrees } from "../controllers/family-tree-admin.controller.js";
 
 const router = Router();
 
@@ -286,6 +287,14 @@ const joinRequestHistoryValidation = [
   validate,
 ];
 
+const getAdminFamilyTreesValidation = [
+  query("page").optional().isInt({ min: 1, max: 100000 }).withMessage("Invalid page number").toInt(),
+  query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
+  query("search").optional().isString().withMessage("Search must be a string").bail().trim().isLength({ max: 120 }).withMessage("Search cannot exceed 120 characters"),
+  query("treeType").optional().isIn(["ALL", "INDIVIDUAL", "SHARED"]).withMessage("Invalid family tree type"),
+  validate,
+];
+
 router.use(authenticate);
 
 router.post("/discover", authorizeRoles(Role.USER), discoverFamilyTreeValidation, discoverExistingFamilyTrees);
@@ -305,6 +314,10 @@ router.get("/join-requests/pending", authorizeRoles(Role.USER), getPendingFamily
 router.get("/join-requests/history", authorizeRoles(Role.USER), joinRequestHistoryValidation, getFamilyTreeJoinRequestHistory);
 router.patch("/join-requests/:requestId/decision", authorizeRoles(Role.USER), decideJoinValidation, decideFamilyTreeJoinRequest);
 router.post("/join-requests/:requestId/activate", authorizeRoles(Role.USER), joinRequestIdValidation, activateFamilyTreeJoinRequest);
+
+// ADMIN - FAMILY TREE MANAGEMENT
+router.get("/admin/trees", authorizeRoles(Role.ADMIN), requirePermission("family_tree.read_any"), getAdminFamilyTreesValidation, getAdminFamilyTrees);
+router.get("/admin/trees/:ownerId/linked-users", authorizeRoles(Role.ADMIN), requirePermission("family_tree.read_any"), familyTreeOwnerIdValidation, getAdminFamilyTreeLinkedUsers);
 
 // AUTHENTICATED USER - OWN FAMILY TREE
 router.get("/shared/access", authorizeRoles(Role.USER), getSharedFamilyTreeAccess);
