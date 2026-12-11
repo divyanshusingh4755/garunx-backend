@@ -581,6 +581,15 @@ export const assignUserRoles = async (req: Request, res: Response): Promise<void
         return;
     }
 
+    if (String(req.user?.userId).toLowerCase() === String(req.params.userId).toLowerCase()) {
+        res.status(403).json({
+            success: false,
+            message: "You cannot modify your own RBAC roles",
+        });
+
+        return;
+    }
+
     try {
         const user = await RbacService.assignRolesToUser(String(req.params.userId), req.body.roleIds);
 
@@ -634,6 +643,15 @@ export const removeUserRole = async (req: Request, res: Response): Promise<void>
         return;
     }
 
+    if (String(req.user?.userId).toLowerCase() === String(req.params.userId).toLowerCase()) {
+        res.status(403).json({
+            success: false,
+            message: "You cannot modify your own RBAC roles",
+        });
+
+        return;
+    }
+
     try {
         const user = await RbacService.removeRoleFromUser(String(req.params.userId), String(req.params.roleId));
 
@@ -677,6 +695,15 @@ export const removeAllUserRoles = async (req: Request, res: Response): Promise<v
             message: "Validation failed",
             errors: errors.array(),
         });
+        return;
+    }
+
+    if (String(req.user?.userId).toLowerCase() === String(req.params.userId).toLowerCase()) {
+        res.status(403).json({
+            success: false,
+            message: "You cannot modify your own RBAC roles",
+        });
+
         return;
     }
 
