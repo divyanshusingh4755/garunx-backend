@@ -44,7 +44,6 @@ const app: Application = express();
 
 app.set("trust proxy", 1);
 app.use(cors(corsOptions));
-app.options("/*splat", cors(corsOptions));
 app.use(
   helmet({
     crossOriginResourcePolicy: {

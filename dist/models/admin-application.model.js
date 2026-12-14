@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, Types } from "mongoose";
 const adminApplicationSchema = new Schema({
     fullName: {
         type: String,
@@ -17,7 +17,9 @@ const adminApplicationSchema = new Schema({
     },
     passwordHash: {
         type: String,
-        required: true,
+        required: function () {
+            return this.status === "PENDING";
+        },
         select: false,
     },
     status: {

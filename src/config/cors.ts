@@ -1,30 +1,49 @@
 import type { CorsOptions } from "cors";
 import { HttpError } from "../utils/httpError.js";
 
-export const allowedOrigins = new Set([
+export const allowedOrigins = new Set<string>([
   "https://garunx-frontend.vercel.app",
   "https://heartfelt-gelato-d455e0.netlify.app",
   "http://localhost:3001",
 ]);
 
+// Log the active configuration when the backend starts.
+console.log("[CORS] Configuration loaded: v2");
+console.log("[CORS] Allowed origins:", [...allowedOrigins]);
+
 export const corsOptions: CorsOptions = {
   origin: (origin, callback): void => {
-    console.log("========== CORS DIAGNOSTICS ==========");
-    console.log("Incoming:", JSON.stringify(origin));
-    console.log("Allowlist:", JSON.stringify([...allowedOrigins]));
-    console.log("Exact match:", origin ? allowedOrigins.has(origin) : false);
-    console.log("======================================");
+    console.log("[CORS] Incoming origin:", JSON.stringify(origin));
 
     if (origin === undefined || allowedOrigins.has(origin)) {
+      console.log("[CORS] Origin allowed:", origin);
       callback(null, true);
       return;
     }
+
+    console.warn("[CORS] Origin rejected:", origin);
+    console.warn("[CORS] Allowed origins:", [...allowedOrigins]);
 
     callback(new HttpError(403, "Origin is not allowed"));
   },
 
   credentials: true,
 
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept"]
-}
+  methods: [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+  ],
+
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+    "X-Requested-With",
+    "Accept",
+  ],
+
+  optionsSuccessStatus: 204,
+};

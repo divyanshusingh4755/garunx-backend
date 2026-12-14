@@ -9,24 +9,11 @@ export declare class AdminApplicationService {
         applicationId: string;
         status: "PENDING" | "APPROVED" | "REJECTED";
     }>;
-    static list(status?: string): Promise<({
-        status: "PENDING" | "APPROVED" | "REJECTED";
-        email: string;
-        fullName: string;
-        passwordHash: string;
-        phoneNumber?: string | null;
-        decidedAt?: NativeDate | null;
-        decidedBy?: Types.ObjectId | null;
-        adminId?: Types.ObjectId | null;
-        createdAt: NativeDate;
-        updatedAt: NativeDate;
-    } & {
+    static list(status?: string): Promise<(import("../models/admin-application.model.js").IAdminApplication & {
         _id: Types.ObjectId;
     } & {
         __v: number;
-    } & Required<{
-        _id: Types.ObjectId;
-    }>)[]>;
+    })[]>;
     static decide(applicationId: string, adminId: string, decision: "APPROVED" | "REJECTED"): Promise<{
         applicationId: string;
         status: "APPROVED" | "REJECTED";

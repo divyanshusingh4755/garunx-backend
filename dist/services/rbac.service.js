@@ -7,6 +7,15 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 export class RbacService {
+    static async assertRoleManagementAllowed(user) {
+        if (user.role !== Role.ADMIN) {
+            throw new Error("RBAC roles can only be managed for admin users");
+        }
+        const systemRole = await RbacRole.exists({ _id: { $in: user.rbacRoles }, isSystem: true });
+        if (systemRole) {
+            throw new Error("System administrator roles cannot be modified");
+        }
+    }
     static async invalidatePermissionCaches(permissionId) {
         const operations = [
             RedisCacheService.deleteByPattern(CacheKeys.rbacPermissionListPattern()),
@@ -317,6 +326,7 @@ export class RbacService {
         if (!user) {
             throw new Error("User not found");
         }
+        await this.assertRoleManagementAllowed(user);
         if (user.role !== Role.ADMIN) {
             throw new Error("RBAC roles can only be assigned to admin users");
         }
@@ -344,6 +354,7 @@ export class RbacService {
         if (!user) {
             throw new Error("User not found");
         }
+        await this.assertRoleManagementAllowed(user);
         user.rbacRoles = [];
         await user.save();
         await this.invalidateUserAccessCache(userId);
@@ -360,6 +371,7 @@ export class RbacService {
         if (!user) {
             throw new Error("User not found");
         }
+        await this.assertRoleManagementAllowed(user);
         const hasRole = user.rbacRoles.some((id) => id.toString() === roleId);
         if (!hasRole) {
             throw new Error("Role is not assigned to this user");

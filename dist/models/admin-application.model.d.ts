@@ -1,168 +1,114 @@
-import { Schema, type InferSchemaType } from "mongoose";
-declare const adminApplicationSchema: Schema<any, import("mongoose").Model<any, any, any, any, any, any, any>, {}, {}, {}, {}, {
-    timestamps: true;
-}, {
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
+import { Schema, Types } from "mongoose";
+export interface IAdminApplication {
     fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps, import("mongoose").Document<unknown, {}, {
-    status: "PENDING" | "APPROVED" | "REJECTED";
     email: string;
-    fullName: string;
+    phoneNumber?: string;
     passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps, {
+    status: "PENDING" | "APPROVED" | "REJECTED";
+    decidedBy?: Types.ObjectId | undefined;
+    decidedAt?: Date | undefined;
+    adminId?: Types.ObjectId | undefined;
+}
+export declare const AdminApplication: import("mongoose").Model<IAdminApplication, {}, {}, {
     id: string;
-}, Omit<import("mongoose").DefaultSchemaOptions, "timestamps"> & {
-    timestamps: true;
-}> & Omit<{
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps & {
-    _id: import("mongoose").Types.ObjectId;
+}, import("mongoose").Document<unknown, {}, IAdminApplication, {
+    id: string;
+}, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+    _id: Types.ObjectId;
 } & {
     __v: number;
 }, "id"> & {
     id: string;
-}, unknown, {
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-    createdAt: NativeDate;
-    updatedAt: NativeDate;
-} & {
-    _id: import("mongoose").Types.ObjectId;
+}, Schema<IAdminApplication, import("mongoose").Model<IAdminApplication, any, any, any, (import("mongoose").Document<unknown, any, IAdminApplication, any, import("mongoose").DefaultSchemaOptions> & IAdminApplication & {
+    _id: Types.ObjectId;
 } & {
     __v: number;
-}>;
-export type IAdminApplication = InferSchemaType<typeof adminApplicationSchema>;
-export declare const AdminApplication: import("mongoose").Model<{
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps, {}, {}, {
+} & {
     id: string;
-}, import("mongoose").Document<unknown, {}, {
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps, {
+}) | (import("mongoose").Document<unknown, any, IAdminApplication, any, import("mongoose").DefaultSchemaOptions> & IAdminApplication & {
+    _id: Types.ObjectId;
+} & {
+    __v: number;
+}), any, IAdminApplication>, {}, {}, {}, {}, import("mongoose").DefaultSchemaOptions, IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
     id: string;
-}, {
-    timestamps: true;
-}> & Omit<{
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps & {
-    _id: import("mongoose").Types.ObjectId;
+}, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+    _id: Types.ObjectId;
 } & {
     __v: number;
 }, "id"> & {
     id: string;
-}, Schema<any, import("mongoose").Model<any, any, any, any, any, any, any>, {}, {}, {}, {}, {
-    timestamps: true;
 }, {
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps, import("mongoose").Document<unknown, {}, {
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps, {
-    id: string;
-}, Omit<import("mongoose").DefaultSchemaOptions, "timestamps"> & {
-    timestamps: true;
-}> & Omit<{
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-} & import("mongoose").DefaultTimestampProps & {
-    _id: import("mongoose").Types.ObjectId;
-} & {
-    __v: number;
-}, "id"> & {
-    id: string;
-}, unknown, {
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-    createdAt: NativeDate;
-    updatedAt: NativeDate;
-} & {
-    _id: import("mongoose").Types.ObjectId;
-} & {
-    __v: number;
-}>, {
-    status: "PENDING" | "APPROVED" | "REJECTED";
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    phoneNumber?: string | null;
-    decidedAt?: NativeDate | null;
-    decidedBy?: import("mongoose").Types.ObjectId | null;
-    adminId?: import("mongoose").Types.ObjectId | null;
-    createdAt: NativeDate;
-    updatedAt: NativeDate;
-} & {
-    _id: import("mongoose").Types.ObjectId;
-} & {
-    __v: number;
-}>;
-export {};
+    fullName?: import("mongoose").SchemaDefinitionProperty<string, IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+        _id: Types.ObjectId;
+    } & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
+    email?: import("mongoose").SchemaDefinitionProperty<string, IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+        _id: Types.ObjectId;
+    } & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
+    phoneNumber?: import("mongoose").SchemaDefinitionProperty<string | undefined, IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+        _id: Types.ObjectId;
+    } & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
+    passwordHash?: import("mongoose").SchemaDefinitionProperty<string, IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+        _id: Types.ObjectId;
+    } & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
+    status?: import("mongoose").SchemaDefinitionProperty<"PENDING" | "APPROVED" | "REJECTED", IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+        _id: Types.ObjectId;
+    } & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
+    decidedBy?: import("mongoose").SchemaDefinitionProperty<Types.ObjectId | undefined, IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+        _id: Types.ObjectId;
+    } & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
+    decidedAt?: import("mongoose").SchemaDefinitionProperty<Date | undefined, IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+        _id: Types.ObjectId;
+    } & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
+    adminId?: import("mongoose").SchemaDefinitionProperty<Types.ObjectId | undefined, IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
+        _id: Types.ObjectId;
+    } & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
+}, IAdminApplication>, IAdminApplication>;
 //# sourceMappingURL=admin-application.model.d.ts.map
