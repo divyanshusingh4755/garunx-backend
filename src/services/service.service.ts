@@ -383,15 +383,16 @@ export class ServiceService {
     }
   }
 
-  static async getServicesByLocation(params: { cityIds?: string[]; categoryIds?: string[]; limit?: number; page?: number; isActive?: boolean; isComplete?: boolean; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { cityIds, categoryIds, limit = 20, page = 1, isActive, isComplete, sortBy = "createdAt", sortOrder = "desc" } = params;
+  static async getServicesByLocation(params: { cityIds?: string[]; categoryIds?: string[]; searchTerm?: string; limit?: number; page?: number; isActive?: boolean; isComplete?: boolean; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
+    const { cityIds, categoryIds, searchTerm, limit = 20, page = 1, isActive, isComplete, sortBy = "createdAt", sortOrder = "desc" } = params;
 
+    const term = searchTerm?.trim() ?? "";
     const safeLimit = Math.min(Math.max(limit, 1), 100);
     const safePage = Math.max(page, 1);
     const skip = (safePage - 1) * safeLimit;
     const allowedSortFields = new Set(["name", "createdAt", "updatedAt", "startingPrice", "isActive", "isComplete"]);
     const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const cacheKey = CacheKeys.serviceByLocationList({ cityIds, categoryIds, limit: safeLimit, page: safePage, isActive, isComplete, sortBy: safeSortBy, sortOrder });
+    const cacheKey = CacheKeys.serviceByLocationList({ cityIds, categoryIds, searchTerm: term, limit: safeLimit, page: safePage, isActive, isComplete, sortBy: safeSortBy, sortOrder });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
@@ -407,6 +408,15 @@ export class ServiceService {
         if (typeof isComplete === "boolean") { matchQuery.isComplete = isComplete; }
         if (categoryIds?.length) {
           matchQuery.categoryId = { $in: categoryIds.map((id) => new Types.ObjectId(id)) };
+        }
+
+        if (term) {
+          const pattern = { $regex: escapeRegex(term), $options: "i" };
+          matchQuery.$or = [
+            { name: pattern },
+            { shortDescription: pattern },
+            { serviceReference: pattern },
+          ];
         }
 
         const sortCriteria: Record<string, SortOrder> = { [safeSortBy]: sortOrder === "asc" ? 1 : -1 };

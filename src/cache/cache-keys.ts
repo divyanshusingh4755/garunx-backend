@@ -214,6 +214,7 @@ export const CacheKeys = {
         params: {
             cityIds?: string[] | undefined;
             categoryIds?: string[] | undefined;
+            searchTerm?: string | undefined;
             limit: number;
             page: number;
             isActive?: boolean | undefined;
@@ -223,6 +224,7 @@ export const CacheKeys = {
         },
     ): string {
         const payload = {
+            searchTerm: params.searchTerm?.trim() ?? "",
             cityIds: normalizeStringArray(params.cityIds,),
             categoryIds: normalizeStringArray(params.categoryIds,),
             limit: params.limit,
