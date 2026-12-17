@@ -384,7 +384,11 @@ export class NotificationService {
             // Configuration/data problem. Retrying will not fix it.
             return { skipped: true, reason: "EMAIL_CONTENT_MISSING" };
         }
-        const user = await User.findById(notification.recipientId).select("email role");
+        const user = await User.findById(notification.recipientId).select("email role isEmailVerified");
+        if (user?.isEmailVerified === false) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Recipient email is unverified"));
+            return { skipped: true, reason: "RECIPIENT_EMAIL_UNVERIFIED" };
+        }
         if (!user?.email) {
             await Notification.updateOne({ _id: notification._id }, {
                 $set: {

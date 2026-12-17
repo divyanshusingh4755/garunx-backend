@@ -3869,11 +3869,11 @@ export class BookingService {
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
-        const user = await User.findOne({ _id: userId, role: Role.USER }).select("_id email phoneNumber").lean();
+        const user = await User.findOne({ _id: userId, role: Role.USER }).select("_id email phoneNumber isEmailVerified").lean();
         if (!user) {
             throw new Error("User not found");
         }
-        const email = user.email?.trim().toLowerCase();
+        const email = user.isEmailVerified === false ? undefined : user.email?.trim().toLowerCase();
         const phone = user.phoneNumber?.trim();
         const identityConditions = [];
         if (email) {
@@ -4105,14 +4105,7 @@ export class BookingService {
                         throw new Error("Booking user not found for automatic refund");
                     }
                     const alreadyRefunded = booking.payment.refundAmount ?? 0;
-                    const paid = booking.payment.amountPaid;
-                    if (typeof paid !== "number" || !Number.isFinite(paid) || paid <= 0)
-                        throw new Error("Recorded paid amount missing or invalid for automatic refund");
-                    const paidPaise = Math.round(paid * 100);
-                    const refundedPaise = Math.round(alreadyRefunded * 100);
-                    if (!Number.isSafeInteger(paidPaise) || !Number.isSafeInteger(refundedPaise) || refundedPaise < 0 || refundedPaise > paidPaise)
-                        throw new Error("Invalid recorded refund balance");
-                    const refundableAmount = (paidPaise - refundedPaise) / 100;
+                    const refundableAmount = Math.max(0, booking.pricing.grandTotal - alreadyRefunded);
                     // The refund ID is also used by WalletService for refund idempotency.
                     const refundReference = `AUTO-EXP-${booking._id.toString()}`;
                     if (refundableAmount > 0) {
@@ -4124,7 +4117,7 @@ export class BookingService {
                             reason: "Automatic refund: no coordinator was available before the scheduled service time",
                             session,
                         });
-                        booking.payment.refundAmount = paidPaise / 100;
+                        booking.payment.refundAmount = alreadyRefunded + refundableAmount;
                         booking.payment.refundedAt = currentNow;
                         booking.payment.refunds ??= [];
                         booking.payment.refunds.push({

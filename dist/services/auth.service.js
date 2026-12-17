@@ -89,7 +89,7 @@ class AuthService {
                 throw new Error("Duplicate accounts require support assistance");
             const existingUser = matches[0];
             // Legacy accounts with email use email verification; never switch their channel via phone registration.
-            if (existingUser && !finalEmail && existingUser.email)
+            if (existingUser && !finalEmail && existingUser.email && !existingUser.isComplete)
                 throw new Error("Account already has an email. Use email registration or contact support.");
             if (existingUser && !existingUser.isActive)
                 throw new Error("Account is deactivated");
@@ -125,7 +125,7 @@ class AuthService {
                 otpExpiresAt,
                 isOtpVerified: false, // Always false for manual registration until OTP check
                 ...(finalNumber && { phoneNumber: finalNumber }),
-                ...(finalEmail && { email: finalEmail }),
+                ...(finalEmail && { email: finalEmail, isEmailVerified: false }),
                 ...(hashedPassword && { password: hashedPassword }),
                 $setOnInsert: {
                     referralCode: `REF-${generateUniqueCode()}`,
@@ -158,6 +158,8 @@ class AuthService {
             }
             const normalizedEmail = email.toLowerCase();
             const existingUser = await User.findOne({ role, email: normalizedEmail });
+            if (existingUser?.isEmailVerified === false)
+                throw new Error("Email is not verified for this account.");
             let userReference = existingUser?.userReference;
             if (!userReference) {
                 const counter = await Counter.findOneAndUpdate({ id: "userId" }, { $inc: { seq: 1 } }, { new: true, upsert: true });
@@ -216,15 +218,25 @@ class AuthService {
             if (!account || (!account.email && !account.phoneNumber))
                 throw invalid();
             const identity = account.email ?? `sms:${normalizeIndianPhone(account.phoneNumber)}`;
-            const contactFilter = account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null };
             const digest = otpDigest("register", identity, account.role, otp);
             const registrationToken = generateGrant();
-            const filter = { _id: account._id, ...contactFilter, role: account.role, isComplete: false, isActive: true, otpExpiresAt: { $gt: new Date() }, otpAttempts: { $lt: OTP_MAX_ATTEMPTS } };
-            const user = await User.findOneAndUpdate({ ...filter, otp: digest }, { $set: { isOtpVerified: true, otp: grantDigest("profile", registrationToken), otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS) } }, { new: true, includeResultMetadata: false });
-            if (!user) {
+            const filter = {
+                _id: account._id,
+                ...(account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null }),
+                role: account.role,
+                isComplete: false,
+                isActive: true,
+                otpExpiresAt: { $gt: new Date() },
+                otpAttempts: { $lt: OTP_MAX_ATTEMPTS },
+            };
+            const result = await User.updateOne({ ...filter, otp: digest }, { $set: { isOtpVerified: true, otp: grantDigest("profile", registrationToken), otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS) } });
+            if (result.matchedCount !== 1) {
                 await User.updateOne({ ...filter, otp: { $regex: "^register:v1:" } }, { $inc: { otpAttempts: 1 } });
                 throw invalid();
             }
+            const user = await User.findById(account._id);
+            if (!user)
+                throw invalid();
             await this.invalidateUserCache(user._id.toString());
             return { user, registrationToken };
         }
@@ -241,11 +253,12 @@ class AuthService {
         const digest = otpDigest("reset", accountEmail, account.role, otp);
         const resetToken = generateGrant();
         const filter = { _id: account._id, email: accountEmail, role: account.role, isActive: true, isComplete: true, resetPasswordExpires: { $gt: new Date() }, resetOtpAttempts: { $lt: OTP_MAX_ATTEMPTS }, isResetVerified: false };
-        const user = await User.findOneAndUpdate({ ...filter, resetPasswordToken: digest }, { $set: { isResetVerified: true, resetPasswordToken: grantDigest("reset", resetToken), resetPasswordExpires: new Date(Date.now() + GRANT_TTL_MS) } }, { new: true, includeResultMetadata: false });
+        const user = await User.findOneAndUpdate({ ...filter, resetPasswordToken: digest }, { $set: { isResetVerified: true, isEmailVerified: true, resetPasswordToken: grantDigest("reset", resetToken), resetPasswordExpires: new Date(Date.now() + GRANT_TTL_MS) } }, { new: true, includeResultMetadata: false });
         if (!user) {
             await User.updateOne({ ...filter, resetPasswordToken: { $regex: "^reset:v1:" } }, { $inc: { resetOtpAttempts: 1 } });
             throw invalid();
         }
+        await this.invalidateUserCache(user._id.toString());
         return { user, resetToken };
     }
     static async resendOtp(userId, email, role) {
@@ -254,17 +267,20 @@ class AuthService {
             if (!account || (!account.email && !account.phoneNumber))
                 throw new Error("Registration not found");
             const identity = account.email ?? `sms:${normalizeIndianPhone(account.phoneNumber)}`;
-            const contactFilter = account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null };
             const otp = generateOtp();
             const digest = otpDigest("register", identity, account.role, otp);
-            const user = await User.findOneAndUpdate({
-                _id: account._id, ...contactFilter, isComplete: false, isActive: true,
+            const filter = {
+                _id: account._id,
+                ...(account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null }),
+                isComplete: false,
+                isActive: true,
                 $and: [
                     { $or: [{ otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) } }] },
                     { $or: [{ isOtpVerified: false }, { otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date() } }] },
                 ],
-            }, { $set: { otp: digest, otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0, isOtpVerified: false } }, { new: true });
-            if (!user)
+            };
+            const result = await User.updateOne(filter, { $set: { otp: digest, otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0, isOtpVerified: false } });
+            if (result.matchedCount !== 1)
                 throw Object.assign(new Error("Please wait before requesting another code"), { statusCode: 429 });
             const testMode = this.registrationOtpTestMode() && account.role !== Role.ADMIN;
             if (!testMode)
@@ -600,14 +616,18 @@ class AuthService {
             if (manualGrant) {
                 if (!registrationToken || user.otp !== grantDigest("profile", registrationToken) || !user.otpExpiresAt || user.otpExpiresAt <= new Date())
                     throw new Error("Registration verification expired. Please request a new OTP.");
-                if (!password)
+                if (!password && !user.password)
                     throw new Error("Please set your password to complete registration");
             }
             else if (authenticatedUserId !== userId) {
                 throw new Error("Registration verification is required. Please request a new OTP or sign in again.");
             }
-            if (email && email.toLowerCase() !== user.email?.toLowerCase())
-                throw new Error("Email must be verified separately before it can be added or changed.");
+            const secondaryEmail = email?.trim().toLowerCase();
+            const addingSecondaryEmail = Boolean(secondaryEmail && !user.email && user.phoneNumber && manualGrant);
+            if (secondaryEmail && secondaryEmail !== user.email?.toLowerCase() && !addingSecondaryEmail)
+                throw new Error("Email must be verified separately before it can be changed.");
+            if (addingSecondaryEmail && await User.exists({ ...(secondaryEmail ? { email: secondaryEmail } : {}), role: user.role, _id: { $ne: user._id } }).session(session))
+                throw new Error("This email is already registered.");
             if (phoneNumber && (!user.phoneNumber || normalizeIndianPhone(phoneNumber) !== normalizeIndianPhone(user.phoneNumber)))
                 throw new Error("Phone number must be verified separately before it can be added or changed.");
             let referredById = null;
@@ -640,6 +660,7 @@ class AuthService {
                     dob,
                     profileImage,
                     isComplete: true,
+                    ...(addingSecondaryEmail && { email: secondaryEmail, isEmailVerified: false, verifiedPhoneNumber: user.phoneNumber }),
                     otp: null,
                     otpExpiresAt: null,
                     otpAttempts: 0,
@@ -690,7 +711,7 @@ class AuthService {
             const { password: _, ...userWithoutPassword } = updatedUser;
             await session.commitTransaction();
             await this.invalidateUserCache(updatedUser._id.toString());
-            await AccountEmailService.notify(userId, updatedUser.role, updatedUser.role === Role.COORDINATOR ? "AUTH_COORDINATOR_WELCOME" : "AUTH_WELCOME", userId, Boolean(updatedUser.email));
+            await AccountEmailService.notify(userId, updatedUser.role, updatedUser.role === Role.COORDINATOR ? "AUTH_COORDINATOR_WELCOME" : "AUTH_WELCOME", userId, Boolean(updatedUser.email && updatedUser.isEmailVerified !== false));
             if (updatedUser.role === Role.COORDINATOR)
                 await AccountEmailService.notifyAdmins("coordinator.approve", "AUTH_COORDINATOR_PENDING_ADMIN", userId);
             // Non-blocking extra operation

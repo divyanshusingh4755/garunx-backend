@@ -1972,6 +1972,7 @@ export class BookingService {
           result = { bookingId: booking._id, bookingReference: booking.bookingReference, paymentStatus: Math.round(totalRefunded * 100) >= paidPaise ? "REFUNDED" : "PARTIAL_REFUND", refundedAmount: prior.amount, totalRefunded, remainingAmount: Math.max(0, paidPaise - Math.round(totalRefunded * 100)) / 100, refundId: refundReference };
           return;
         }
+
         // Only successfully paid bookings can receive a refund.
         if (booking.payment.status !== "PAID" && booking.payment.status !== "PARTIAL_REFUND") {
           throw new Error("Only paid bookings can be refunded",);
@@ -4276,10 +4277,10 @@ export class BookingService {
   static async linkBeneficiaryBookingsToUser(userId: string) {
     if (!Types.ObjectId.isValid(userId)) { throw new Error("Invalid user ID"); }
 
-    const user = await User.findOne({ _id: userId, role: Role.USER }).select("_id email phoneNumber").lean();
+    const user = await User.findOne({ _id: userId, role: Role.USER }).select("_id email phoneNumber isEmailVerified").lean();
     if (!user) { throw new Error("User not found"); }
 
-    const email = user.email?.trim().toLowerCase();
+    const email = user.isEmailVerified === false ? undefined : user.email?.trim().toLowerCase();
     const phone = user.phoneNumber?.trim();
 
     const identityConditions: Record<string, string>[] = [];
@@ -4550,12 +4551,7 @@ export class BookingService {
           }
 
           const alreadyRefunded = booking.payment.refundAmount ?? 0;
-          const paid = booking.payment.amountPaid;
-          if (typeof paid !== "number" || !Number.isFinite(paid) || paid <= 0) throw new Error("Recorded paid amount missing or invalid for automatic refund");
-          const paidPaise = Math.round(paid * 100);
-          const refundedPaise = Math.round(alreadyRefunded * 100);
-          if (!Number.isSafeInteger(paidPaise) || !Number.isSafeInteger(refundedPaise) || refundedPaise < 0 || refundedPaise > paidPaise) throw new Error("Invalid recorded refund balance");
-          const refundableAmount = (paidPaise - refundedPaise) / 100;
+          const refundableAmount = Math.max(0, booking.pricing.grandTotal - alreadyRefunded);
 
           // The refund ID is also used by WalletService for refund idempotency.
           const refundReference = `AUTO-EXP-${booking._id.toString()}`;
@@ -4570,7 +4566,7 @@ export class BookingService {
                 session,
               });
 
-            booking.payment.refundAmount = paidPaise / 100;
+            booking.payment.refundAmount = alreadyRefunded + refundableAmount;
             booking.payment.refundedAt = currentNow;
             booking.payment.refunds ??= [];
             booking.payment.refunds.push({

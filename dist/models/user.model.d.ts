@@ -45,6 +45,7 @@ export interface IBankDocumentVerification {
 export interface IUser extends Document {
     phoneNumber?: string;
     email?: string;
+    isEmailVerified?: boolean;
     password?: string;
     role: Role;
     rbacRoles: Types.ObjectId[];

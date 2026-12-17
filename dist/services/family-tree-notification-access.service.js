@@ -36,7 +36,7 @@ export async function currentAccessState(request, type, status) {
 }
 export async function findInvitationRecipient(request) {
     // Prefer the explicit email if both contacts were supplied. Never send to a second account.
-    const contact = request.invitedEmail ? { email: request.invitedEmail } :
+    const contact = request.invitedEmail ? { email: request.invitedEmail, isEmailVerified: { $ne: false } } :
         request.invitedPhoneNumber ? { phoneNumber: request.invitedPhoneNumber, verifiedPhoneNumber: request.invitedPhoneNumber } : null;
     if (!contact)
         return null;
@@ -53,7 +53,7 @@ export async function accessRecipient(request, target) {
 export async function isFamilyTreeEmailEligible(code, referenceId, recipientId, email, role) {
     if (role !== Role.USER || !referenceId || !Types.ObjectId.isValid(referenceId))
         return false;
-    const recipient = await User.exists({ _id: recipientId, email, ...activeUser });
+    const recipient = await User.exists({ _id: recipientId, email, isEmailVerified: { $ne: false }, ...activeUser });
     if (!recipient)
         return false;
     if (code.startsWith("FAMILY_TREE_MEMBER_")) {

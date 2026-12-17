@@ -53,6 +53,7 @@ export class FamilyTreeAccessRequestService {
     private static getVerifiedInvitationContacts(
         user: {
             email?: string | null;
+            isEmailVerified?: boolean;
             phoneNumber?: string | null;
             verifiedPhoneNumber?: string | null;
         },
@@ -62,7 +63,7 @@ export class FamilyTreeAccessRequestService {
         const verifiedPhoneNumber = user.verifiedPhoneNumber?.trim();
 
         return {
-            email: email || null,
+            email: user.isEmailVerified === false ? null : email || null,
             phoneNumber: phoneNumber && verifiedPhoneNumber && phoneNumber === verifiedPhoneNumber ? phoneNumber : null,
         };
     }
@@ -268,7 +269,7 @@ export class FamilyTreeAccessRequestService {
             isActive: true,
             isOtpVerified: true,
         })
-            .select("_id email phoneNumber verifiedPhoneNumber")
+            .select("_id email isEmailVerified phoneNumber verifiedPhoneNumber")
             .lean();
 
         if (!user) {
@@ -715,7 +716,7 @@ export class FamilyTreeAccessRequestService {
                 isOtpVerified: true,
             })
                 .select(
-                    "_id email phoneNumber verifiedEmail verifiedPhoneNumber",
+                    "_id email isEmailVerified phoneNumber verifiedEmail verifiedPhoneNumber",
                 )
                 .session(session);
 
@@ -818,7 +819,7 @@ export class FamilyTreeAccessRequestService {
             isOtpVerified: true,
         })
             .select(
-                "_id email phoneNumber verifiedEmail verifiedPhoneNumber",
+                "_id email isEmailVerified phoneNumber verifiedEmail verifiedPhoneNumber",
             )
             .lean();
 
@@ -1113,7 +1114,7 @@ export class FamilyTreeAccessRequestService {
             isActive: true,
             isOtpVerified: true,
         })
-            .select("_id email phoneNumber verifiedEmail verifiedPhoneNumber")
+            .select("_id email isEmailVerified phoneNumber verifiedEmail verifiedPhoneNumber")
             .lean();
 
         if (!user) {

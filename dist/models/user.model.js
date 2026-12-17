@@ -209,6 +209,7 @@ const userSchema = new Schema({
         lowercase: true,
         trim: true,
     },
+    isEmailVerified: { type: Boolean },
     password: {
         type: String,
     },

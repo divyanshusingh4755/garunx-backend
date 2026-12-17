@@ -42,7 +42,7 @@ export class FamilyTreeAccessRequestService {
         const phoneNumber = user.phoneNumber?.trim();
         const verifiedPhoneNumber = user.verifiedPhoneNumber?.trim();
         return {
-            email: email || null,
+            email: user.isEmailVerified === false ? null : email || null,
             phoneNumber: phoneNumber && verifiedPhoneNumber && phoneNumber === verifiedPhoneNumber ? phoneNumber : null,
         };
     }
@@ -196,7 +196,7 @@ export class FamilyTreeAccessRequestService {
             isActive: true,
             isOtpVerified: true,
         })
-            .select("_id email phoneNumber verifiedPhoneNumber")
+            .select("_id email isEmailVerified phoneNumber verifiedPhoneNumber")
             .lean();
         if (!user) {
             throw new Error("Verified active account required");
@@ -560,7 +560,7 @@ export class FamilyTreeAccessRequestService {
                 isActive: true,
                 isOtpVerified: true,
             })
-                .select("_id email phoneNumber verifiedEmail verifiedPhoneNumber")
+                .select("_id email isEmailVerified phoneNumber verifiedEmail verifiedPhoneNumber")
                 .session(session);
             if (!user) {
                 throw new Error("Verified active account required");
@@ -641,7 +641,7 @@ export class FamilyTreeAccessRequestService {
             isActive: true,
             isOtpVerified: true,
         })
-            .select("_id email phoneNumber verifiedEmail verifiedPhoneNumber")
+            .select("_id email isEmailVerified phoneNumber verifiedEmail verifiedPhoneNumber")
             .lean();
         if (!user) {
             throw new Error("Verified active account required");
@@ -876,7 +876,7 @@ export class FamilyTreeAccessRequestService {
             isActive: true,
             isOtpVerified: true,
         })
-            .select("_id email phoneNumber verifiedEmail verifiedPhoneNumber")
+            .select("_id email isEmailVerified phoneNumber verifiedEmail verifiedPhoneNumber")
             .lean();
         if (!user) {
             throw new Error("Verified active account required");

@@ -20,7 +20,7 @@ export async function currentAccessState(request: AccessRequest, type: string, s
   if (!await User.exists({ _id: request.treeOwnerId, ...activeUser })) return false;
   if (request.requesterId && request.requesterId.toString() === request.treeOwnerId.toString()) return false;
   if (type === "INVITATION" && status === "PENDING" &&
-      (!request.invitationExpiresAt || request.invitationExpiresAt.getTime() <= Date.now())) return false;
+    (!request.invitationExpiresAt || request.invitationExpiresAt.getTime() <= Date.now())) return false;
   if (status === "REJECTED") return true;
   if (!request.familyMemberId) return type === "JOIN_REQUEST" && status === "PENDING";
   if (status === "APPROVED" && !request.requesterId) return false;
@@ -33,7 +33,7 @@ export async function currentAccessState(request: AccessRequest, type: string, s
 
 export async function findInvitationRecipient(request: AccessRequest) {
   // Prefer the explicit email if both contacts were supplied. Never send to a second account.
-  const contact = request.invitedEmail ? { email: request.invitedEmail } :
+  const contact = request.invitedEmail ? { email: request.invitedEmail, isEmailVerified: { $ne: false } } :
     request.invitedPhoneNumber ? { phoneNumber: request.invitedPhoneNumber, verifiedPhoneNumber: request.invitedPhoneNumber } : null;
   if (!contact) return null;
   return User.findOne({ ...activeUser, ...contact, _id: { $ne: request.treeOwnerId } }).select("_id email").lean();
@@ -48,7 +48,7 @@ export async function accessRecipient(request: AccessRequest, target: "owner" | 
 
 export async function isFamilyTreeEmailEligible(code: string, referenceId: string | undefined, recipientId: string, email: string, role: Role) {
   if (role !== Role.USER || !referenceId || !Types.ObjectId.isValid(referenceId)) return false;
-  const recipient = await User.exists({ _id: recipientId, email, ...activeUser });
+  const recipient = await User.exists({ _id: recipientId, email, isEmailVerified: { $ne: false }, ...activeUser });
   if (!recipient) return false;
   if (code.startsWith("FAMILY_TREE_MEMBER_")) {
     return Boolean(await FamilyMember.exists({ _id: referenceId, ownerId: recipientId, isDeleted: code === "FAMILY_TREE_MEMBER_DELETED" }));

@@ -52,6 +52,7 @@ export interface IBankDocumentVerification {
 export interface IUser extends Document {
   phoneNumber?: string;
   email?: string;
+  isEmailVerified?: boolean;
   password?: string;
   role: Role;
   rbacRoles: Types.ObjectId[];
@@ -345,6 +346,8 @@ const userSchema = new Schema<IUser>(
       lowercase: true,
       trim: true,
     },
+
+    isEmailVerified: { type: Boolean },
 
     password: {
       type: String,
