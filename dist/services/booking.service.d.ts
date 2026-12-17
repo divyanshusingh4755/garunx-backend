@@ -88,6 +88,8 @@ export declare class BookingService {
     }>;
     static getBookingById(bookingId: string): Promise<{
         bookingId: Types.ObjectId;
+        userId: Types.ObjectId | undefined;
+        beneficiaryUserId: Types.ObjectId | undefined;
         bookingReference: string;
         status: BookingStatus;
         bookedBy: import("../models/booking.model.js").BookedBy;
@@ -283,7 +285,7 @@ export declare class BookingService {
         assignmentStatus?: string;
         executionStage?: string;
     }>;
-    static refundBooking(bookingId: string, amount: number, reason: string, refundedBy?: string): Promise<{
+    static refundBooking(bookingId: string, amount: number, reason: string, refundedBy: string, idempotencyKey: string): Promise<{
         bookingId: Types.ObjectId;
         bookingReference: string;
         paymentStatus: "PARTIAL_REFUND" | "REFUNDED";
@@ -698,15 +700,7 @@ export declare class BookingService {
         completedBy: string;
         notes?: string;
         proofUrls: string[];
-    }): Promise<{
-        bookingId: Types.ObjectId;
-        bookingReference: string;
-        bookingStatus: "COMPLETED";
-        executionStage: "FINISHED";
-        progressPercentage: number;
-        completion: import("../models/booking.model.js").IBookingCompletion;
-        completedAt: Date;
-    }>;
+    }): Promise<undefined>;
     static generateBookingOtp(params: {
         bookingId: string;
         coordinatorId: string;

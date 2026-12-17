@@ -1258,6 +1258,8 @@ export class BookingService {
 
         return {
           bookingId: booking._id,
+          userId: booking.userId,
+          beneficiaryUserId: booking.beneficiaryUserId,
           bookingReference: booking.bookingReference,
           status: booking.status,
           bookedBy: booking.bookedBy,
@@ -1928,7 +1930,7 @@ export class BookingService {
     return result;
   }
 
-  static async refundBooking(bookingId: string, amount: number, reason: string, refundedBy?: string) {
+  static async refundBooking(bookingId: string, amount: number, reason: string, refundedBy: string, idempotencyKey: string) {
     if (!Types.ObjectId.isValid(bookingId)) { throw new Error("Invalid booking ID"); }
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new Error("Refund amount must be greater than zero",);
@@ -1937,7 +1939,12 @@ export class BookingService {
     const normalizedReason = reason?.trim();
     if (!normalizedReason) { throw new Error("Refund reason is required",); }
 
-    const refundReference = `REF-${crypto.randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase()}`;
+    if (!/^[A-Za-z0-9_-]{16,100}$/.test(idempotencyKey ?? "")) throw new Error("A valid Idempotency-Key is required");
+    if (!Types.ObjectId.isValid(refundedBy)) throw new Error("Invalid refund administrator");
+    const amountPaise = Math.round(amount * 100);
+    if (!Number.isSafeInteger(amountPaise) || Math.abs(amount * 100 - amountPaise) > 0.000001) throw new Error("Refund amount must have at most two decimal places");
+    amount = amountPaise / 100;
+    const refundReference = `REF-${crypto.createHash("sha256").update(`${bookingId.toLowerCase()}:${idempotencyKey}`).digest("hex").slice(0, 40).toUpperCase()}`;
     const session = await mongoose.startSession();
 
     let result!: {
@@ -1955,6 +1962,16 @@ export class BookingService {
         const booking = await Booking.findOne({ _id: bookingId, isDeleted: false, }).session(session);
         if (!booking) { throw new Error("Booking not found",); }
 
+        const paid = booking.payment.amountPaid;
+        if (typeof paid !== "number" || !Number.isFinite(paid) || paid <= 0) throw new Error("Recorded paid amount is missing or invalid; review payment before refunding");
+        const paidPaise = Math.round(paid * 100);
+        const prior = booking.payment.refunds?.find(r => r.refundId === refundReference);
+        if (prior) {
+          if (prior.amount !== amount || prior.reason !== normalizedReason || String(prior.refundedBy) !== refundedBy) throw new Error("Refund idempotency conflict");
+          const totalRefunded = booking.payment.refundAmount ?? 0;
+          result = { bookingId: booking._id, bookingReference: booking.bookingReference, paymentStatus: Math.round(totalRefunded * 100) >= paidPaise ? "REFUNDED" : "PARTIAL_REFUND", refundedAmount: prior.amount, totalRefunded, remainingAmount: Math.max(0, paidPaise - Math.round(totalRefunded * 100)) / 100, refundId: refundReference };
+          return;
+        }
         // Only successfully paid bookings can receive a refund.
         if (booking.payment.status !== "PAID" && booking.payment.status !== "PARTIAL_REFUND") {
           throw new Error("Only paid bookings can be refunded",);
@@ -1964,7 +1981,9 @@ export class BookingService {
         if (!booking.userId) { throw new Error("Booking user not found",); }
 
         const alreadyRefunded = booking.payment.refundAmount ?? 0;
-        const remainingRefundableAmount = Math.max(0, booking.pricing.grandTotal - alreadyRefunded,);
+        const refundedPaise = Math.round(alreadyRefunded * 100);
+        if (!Number.isSafeInteger(paidPaise) || !Number.isSafeInteger(refundedPaise) || refundedPaise < 0 || refundedPaise > paidPaise) throw new Error("Invalid recorded refund balance");
+        const remainingRefundableAmount = (paidPaise - refundedPaise) / 100;
 
         if (amount > remainingRefundableAmount) {
           throw new Error(`Maximum refundable amount is ₹${remainingRefundableAmount}`,);
@@ -1985,7 +2004,7 @@ export class BookingService {
         });
 
         const now = new Date();
-        const finalTotalRefunded = alreadyRefunded + amount;
+        const finalTotalRefunded = (refundedPaise + amountPaise) / 100;
         booking.payment.refundAmount = finalTotalRefunded;
         booking.payment.refundedAt = now;
         booking.payment.refunds ??= [];
@@ -2000,7 +2019,7 @@ export class BookingService {
           ...(createdBy ? { refundedBy: createdBy, } : {}),
         });
 
-        const finalPaymentStatus: "PARTIAL_REFUND" | "REFUNDED" = finalTotalRefunded >= booking.pricing.grandTotal ? "REFUNDED" : "PARTIAL_REFUND";
+        const finalPaymentStatus: "PARTIAL_REFUND" | "REFUNDED" = refundedPaise + amountPaise >= paidPaise ? "REFUNDED" : "PARTIAL_REFUND";
         booking.payment.status = finalPaymentStatus;
         await booking.save({ session, });
 
@@ -2017,7 +2036,7 @@ export class BookingService {
             refundId: refundReference,
             refundedAmount: amount,
             totalRefunded: finalTotalRefunded,
-            remainingAmount: Math.max(0, booking.pricing.grandTotal - finalTotalRefunded,),
+            remainingAmount: (paidPaise - refundedPaise - amountPaise) / 100,
             paymentStatus: finalPaymentStatus,
             refundDestination: "WALLET",
             reason: normalizedReason,
@@ -2032,7 +2051,7 @@ export class BookingService {
           paymentStatus: finalPaymentStatus,
           refundedAmount: amount,
           totalRefunded: finalTotalRefunded,
-          remainingAmount: Math.max(0, booking.pricing.grandTotal - finalTotalRefunded,),
+          remainingAmount: (paidPaise - refundedPaise - amountPaise) / 100,
           refundId: refundReference,
         };
       },
@@ -3953,60 +3972,63 @@ export class BookingService {
   static async completeBookingExecution(params: { bookingId: string; completedBy: string; notes?: string; proofUrls: string[]; }) {
     const { bookingId, completedBy, notes, proofUrls } = params;
 
-    const booking = await Booking.findOne({ _id: bookingId, isDeleted: false });
-    if (!booking) { throw new Error("Booking not found"); }
-
-    const assignedCoordinatorId = booking.assignment?.assignedCoordinatorId;
-    if (!assignedCoordinatorId) { throw new Error("Assigned coordinator not found"); }
-
-    //CRITICAL AUTH CHECK
-    if (assignedCoordinatorId.toString() !== completedBy) { throw new Error("Only the assigned coordinator can complete this booking"); }
-    if (booking.assignment?.status !== "ACCEPTED") { throw new Error("Booking does not have an accepted coordinator"); }
-    if (booking.status !== "IN_PROGRESS") { throw new Error("Only an in-progress booking can be completed"); }
-    if (!booking.execution) { throw new Error("Booking execution details not found"); }
-
-    //OTP should have been successfullyverified.
-    if (booking.execution.otpVerification?.status !== "VERIFIED") { throw new Error("Customer OTP must be verified before completing booking"); }
-
-    const serviceExecutions = booking.execution.serviceExecutions;
-    const allServicesResolved = serviceExecutions.length > 0 && serviceExecutions.every((service) => service.status === "COMPLETED" || service.status === "SKIPPED" || service.status === "CANCELLED");
-    if (!allServicesResolved) { throw new Error("All services must be completed, skipped, or cancelled"); }
-
-    const cleanProofUrls = proofUrls.filter((url) => typeof url === "string").map((url) => url.trim()).filter(Boolean);
-    if (!cleanProofUrls.length) { throw new Error("At least one completion proof is required"); }
-
-    const now = new Date();
-    this.addMilestoneIfMissing(booking, "ALL_SERVICES_COMPLETED", completedBy);
-    this.addMilestoneIfMissing(booking, "FINAL_REPORT_GENERATED", completedBy, notes?.trim());
-
-    booking.execution.completion = { notes: notes?.trim() || "", proofUrls: cleanProofUrls, completedBy: new Types.ObjectId(completedBy), completedAt: now };
-    booking.status = "COMPLETED";
-    booking.completedAt = now;
-    booking.execution.stage = "FINISHED";
-    booking.execution.finishedAt = now;
-    booking.execution.progressPercentage = 100;
-
     const session = await mongoose.startSession();
-
-    // Coordinator earns the payable amount only after successful completion
-    const walletTransaction =
-      await WalletService.creditCoordinatorEarning({
-        coordinatorId: assignedCoordinatorId,
-        bookingId: booking._id,
-        amount: booking.pricing.coordinatorPayableAmount,
-        session,
-      });
-
-    booking.coordinatorSettlement = {
-      status: "CREDITED",
-      coordinatorId: assignedCoordinatorId,
-      payableAmount: booking.pricing.coordinatorPayableAmount,
-      walletTransactionId: walletTransaction._id,
-      creditedAt: now,
-    };
-
+    let result;
     try {
       await session.withTransaction(async () => {
+        const booking = await Booking.findOne({ _id: bookingId, isDeleted: false }).session(session);
+        if (!booking) { throw new Error("Booking not found"); }
+
+        const assignedCoordinatorId = booking.assignment?.assignedCoordinatorId;
+        if (!assignedCoordinatorId) { throw new Error("Assigned coordinator not found"); }
+
+        //CRITICAL AUTH CHECK
+        if (assignedCoordinatorId.toString() !== completedBy) { throw new Error("Only the assigned coordinator can complete this booking"); }
+        if (booking.assignment?.status !== "ACCEPTED") { throw new Error("Booking does not have an accepted coordinator"); }
+        if (booking.status !== "IN_PROGRESS") { throw new Error("Only an in-progress booking can be completed"); }
+        if (booking.payment.status !== "PAID") { throw new Error("Only paid bookings can be completed"); }
+        if (!booking.execution) { throw new Error("Booking execution details not found"); }
+
+        //OTP should have been successfullyverified.
+        if (booking.execution.otpVerification?.status !== "VERIFIED") { throw new Error("Customer OTP must be verified before completing booking"); }
+
+        const serviceExecutions = booking.execution.serviceExecutions;
+        const allServicesResolved = serviceExecutions.length > 0 && serviceExecutions.every((service) => service.status === "COMPLETED" || service.status === "SKIPPED" || service.status === "CANCELLED");
+        if (!allServicesResolved) { throw new Error("All services must be completed, skipped, or cancelled"); }
+
+        const cleanProofUrls = proofUrls.filter((url) => typeof url === "string").map((url) => url.trim()).filter(Boolean);
+        if (!cleanProofUrls.length) { throw new Error("At least one completion proof is required"); }
+
+        const now = new Date();
+        this.addMilestoneIfMissing(booking, "ALL_SERVICES_COMPLETED", completedBy);
+        this.addMilestoneIfMissing(booking, "FINAL_REPORT_GENERATED", completedBy, notes?.trim());
+
+        booking.execution.completion = { notes: notes?.trim() || "", proofUrls: cleanProofUrls, completedBy: new Types.ObjectId(completedBy), completedAt: now };
+        booking.status = "COMPLETED";
+        booking.completedAt = now;
+        booking.execution.stage = "FINISHED";
+        booking.execution.finishedAt = now;
+        booking.execution.progressPercentage = 100;
+
+        // Coordinator earns the payable amount only after successful completion
+        const payable = booking.pricing.coordinatorPayableAmount;
+        if (!Number.isFinite(payable) || payable < 0) throw new Error("Invalid coordinator payable amount");
+        const walletTransaction = payable > 0 ?
+          await WalletService.creditCoordinatorEarning({
+            coordinatorId: assignedCoordinatorId,
+            bookingId: booking._id,
+            amount: booking.pricing.coordinatorPayableAmount,
+            session,
+          }) : undefined;
+
+        booking.coordinatorSettlement = {
+          status: "CREDITED",
+          coordinatorId: assignedCoordinatorId,
+          payableAmount: booking.pricing.coordinatorPayableAmount,
+          ...(walletTransaction ? { walletTransactionId: walletTransaction._id } : {}),
+          creditedAt: now,
+        };
+
         await booking.save({ session });
 
         await User.updateOne(
@@ -4025,23 +4047,20 @@ export class BookingService {
             session,
           });
         }
+        result = {
+          bookingId: booking._id,
+          bookingReference: booking.bookingReference,
+          bookingStatus: booking.status,
+          executionStage: booking.execution.stage,
+          progressPercentage: booking.execution.progressPercentage,
+          completion: booking.execution.completion,
+          completedAt: booking.completedAt,
+        };
       });
-    } finally {
-      await session.endSession();
-    }
-
-    await ChatConversationService.closeForBooking({ bookingId: booking._id.toString() });
+    } finally { await session.endSession(); }
+    await ChatConversationService.closeForBooking({ bookingId });
     await this.invalidateBookingCache(bookingId);
-
-    return {
-      bookingId: booking._id,
-      bookingReference: booking.bookingReference,
-      bookingStatus: booking.status,
-      executionStage: booking.execution.stage,
-      progressPercentage: booking.execution.progressPercentage,
-      completion: booking.execution.completion,
-      completedAt: booking.completedAt,
-    };
+    return result;
   }
 
   static async generateBookingOtp(params: { bookingId: string; coordinatorId: string; }) {
@@ -4531,7 +4550,12 @@ export class BookingService {
           }
 
           const alreadyRefunded = booking.payment.refundAmount ?? 0;
-          const refundableAmount = Math.max(0, booking.pricing.grandTotal - alreadyRefunded);
+          const paid = booking.payment.amountPaid;
+          if (typeof paid !== "number" || !Number.isFinite(paid) || paid <= 0) throw new Error("Recorded paid amount missing or invalid for automatic refund");
+          const paidPaise = Math.round(paid * 100);
+          const refundedPaise = Math.round(alreadyRefunded * 100);
+          if (!Number.isSafeInteger(paidPaise) || !Number.isSafeInteger(refundedPaise) || refundedPaise < 0 || refundedPaise > paidPaise) throw new Error("Invalid recorded refund balance");
+          const refundableAmount = (paidPaise - refundedPaise) / 100;
 
           // The refund ID is also used by WalletService for refund idempotency.
           const refundReference = `AUTO-EXP-${booking._id.toString()}`;
@@ -4546,7 +4570,7 @@ export class BookingService {
                 session,
               });
 
-            booking.payment.refundAmount = alreadyRefunded + refundableAmount;
+            booking.payment.refundAmount = paidPaise / 100;
             booking.payment.refundedAt = currentNow;
             booking.payment.refunds ??= [];
             booking.payment.refunds.push({

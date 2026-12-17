@@ -111,7 +111,7 @@ router.patch("/admin/:withdrawalRequestId/processing", authenticate, authorizeRo
 router.patch("/admin/:withdrawalRequestId/reject", authenticate, authorizeRoles(Role.ADMIN), requirePermission("wallet.withdrawal.reject"), rejectWithdrawalValidation, rejectWithdrawal);
 router.patch("/admin/:withdrawalRequestId/paid", authenticate, authorizeRoles(Role.ADMIN), requirePermission("wallet.withdrawal.complete"), markPaidValidation, markWithdrawalPaid);
 // ADMIN - GENERIC ID
-router.get("/admin/:withdrawalRequestId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("wallet.withdrawal.read"), withdrawalIdValidation, getWithdrawalByIdAdmin);
+router.get("/admin/:withdrawalRequestId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("wallet.withdrawal.read"), requirePermission("finance.wallet_read"), requirePermission("finance.ledger_read"), withdrawalIdValidation, getWithdrawalByIdAdmin);
 // USER / COORDINATOR - SPECIFIC ID ACTIONS
 router.patch("/:withdrawalRequestId/cancel", authenticate, authorizeRoles(Role.USER, Role.COORDINATOR), cancelWithdrawalValidation, cancelWithdrawal);
 // Keep generic ID route after /:withdrawalRequestId/cancel.

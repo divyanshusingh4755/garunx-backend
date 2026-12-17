@@ -1,3 +1,5 @@
+import { Wallet } from "../models/wallet.model.js";
+import { WalletTransaction } from "../models/wallet-transaction.model.js";
 import mongoose, { Types, type ClientSession } from "mongoose";
 import { WithdrawalRequest, type IWithdrawalRequest, type WithdrawalPaymentMethod } from "../models/withdrawal-request.model.js";
 import { Role } from "../types/rbac.js";
@@ -427,6 +429,7 @@ export class WithdrawalService {
                     // Idempotent retry: If it is already PAID, return existing request.
                     const alreadyPaid = await WithdrawalRequest.findOne({ _id: withdrawalId, status: "PAID" }).session(session)
                     if (alreadyPaid) {
+                        if (alreadyPaid.paymentReference !== paymentReference || alreadyPaid.paymentMethod !== params.paymentMethod) throw new Error("Withdrawal already paid with different payment details");
                         result = alreadyPaid;
                         return;
                     }
@@ -565,7 +568,13 @@ export class WithdrawalService {
             throw new Error("Withdrawal request not found")
         }
 
-        return withdrawal
+        const filter = { walletId: withdrawal.walletId, ownerId: (withdrawal.ownerId as any)?._id ?? withdrawal.ownerId, ownerRole: withdrawal.ownerRole };
+        const [wallet, recentTransactions, settlementTransactions] = await Promise.all([
+            Wallet.findOne({ _id: filter.walletId, ownerId: filter.ownerId, ownerRole: filter.ownerRole }).lean(),
+            WalletTransaction.find(filter).sort({ createdAt: -1, _id: -1 }).limit(50).lean(),
+            WalletTransaction.find({ ...filter, withdrawalRequestId: withdrawalId }).sort({ createdAt: 1 }).lean(),
+        ]);
+        return { ...withdrawal, wallet, recentTransactions, settlementTransactions };
     }
 
     // Confirm acting adminstrator. Route RBAC should also enforce ADMIN. This is defense in depth because financial mutations deserve service-level validation too.

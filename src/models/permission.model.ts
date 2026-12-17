@@ -24,7 +24,7 @@ const permissionSchema = new Schema<IPermission>(
             unique: true,
             lowercase: true,
             trim: true,
-            match: [/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/, "Permission key must follow module.action format"],
+            match: [/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/, "Permission key must follow dot-separated module.action format"],
         },
 
         module: {

@@ -92,6 +92,8 @@ export class WalletService {
         // Check idempotency before changing balance.
         const existingTransaction = await WalletTransaction.findOne({ idempotencyKey: params.idempotencyKey.trim() }).session(params.session);
         if (existingTransaction) {
+            if (String(existingTransaction.ownerId) !== String(ownerId) || existingTransaction.ownerRole !== params.ownerRole || existingTransaction.amount !== amount || existingTransaction.type !== params.type)
+                throw new Error("Wallet idempotency conflict");
             return existingTransaction;
         }
         const wallet = await this.getOrCreateWallet({ ownerId, ownerRole: params.ownerRole, session: params.session });
@@ -200,6 +202,8 @@ export class WalletService {
         }
         const existingTransaction = await WalletTransaction.findOne({ idempotencyKey: params.idempotencyKey.trim() }).session(params.session);
         if (existingTransaction) {
+            if (String(existingTransaction.ownerId) !== String(ownerId) || existingTransaction.ownerRole !== params.ownerRole || existingTransaction.amount !== amount || existingTransaction.type !== "WITHDRAWAL" || existingTransaction.direction !== "DEBIT" || String(existingTransaction.withdrawalRequestId) !== String(withdrawalRequestId))
+                throw new Error("Withdrawal ledger idempotency conflict");
             return existingTransaction;
         }
         const wallet = await Wallet.findOneAndUpdate({

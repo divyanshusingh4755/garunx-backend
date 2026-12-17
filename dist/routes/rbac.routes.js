@@ -6,7 +6,7 @@ import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
 const createPermissionValidator = [
     body("name").trim().notEmpty().withMessage("Permission name is required").isLength({ min: 2, max: 100 }).withMessage("Permission name must be between 2 and 100 characters"),
-    body("key").trim().notEmpty().withMessage("Permission key is required").matches(/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/).withMessage("Permission key must follow module.action format, e.g. booking.refund"),
+    body("key").trim().notEmpty().withMessage("Permission key is required").matches(/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/).withMessage("Permission key must follow dot-separated module.action format, e.g. booking.refund"),
     body("module").trim().notEmpty().withMessage("Permission module is required").matches(/^[a-z][a-z0-9_-]*$/).withMessage("Permission module can contain lowercase letters, numbers, hyphens and underscores"),
     body("description").optional().trim().isLength({ max: 500 }).withMessage("Description cannot exceed 500 characters"),
     validate,
@@ -24,7 +24,7 @@ const getPermissionsValidator = [
 const updatePermissionValidator = [
     param("id").isMongoId().withMessage("Invalid permission ID"),
     body("name").optional().trim().notEmpty().withMessage("Permission name cannot be empty").isLength({ min: 2, max: 100 }).withMessage("Permission name must be between 2 and 100 characters"),
-    body("key").optional().trim().matches(/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/).withMessage("Permission key must follow module.action format, e.g. booking.refund"),
+    body("key").optional().trim().matches(/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/).withMessage("Permission key must follow dot-separated module.action format, e.g. booking.refund"),
     body("module").optional().trim().matches(/^[a-z][a-z0-9_-]*$/).withMessage("Invalid permission module"),
     body("description").optional().trim().isLength({ max: 500 }).withMessage("Description cannot exceed 500 characters"),
     validate,

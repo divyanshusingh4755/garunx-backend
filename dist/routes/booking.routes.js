@@ -1,3 +1,6 @@
+import { getAdminReconciliation } from "../controllers/admin-reconciliation.controller.js";
+import { getFinanceOverview } from "../controllers/admin-finance-overview.controller.js";
+import { listAdminRefunds, getAdminRefund } from "../controllers/admin-refund.controller.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -63,6 +66,10 @@ router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermissi
 router.get("/stats", authenticate, authorizeRoles(Role.ADMIN, Role.COORDINATOR), bookingStatsValidation, getBookingStats);
 router.get("/search", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.search"), query("query").isString().trim().notEmpty().withMessage("Search query is required"), validate, searchBookings);
 router.get("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.read"), query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer"), query("limit").optional().isInt({ min: 1, max: 100, }).withMessage("limit must be between 1 and 100"), query("sortOrder").optional().isIn(["asc", "desc",]).withMessage("sortOrder must be asc or desc"), validate, getAllBookings);
+router.get("/admin/finance-reconciliation", authenticate, authorizeRoles(Role.ADMIN), requirePermission("finance.overview_read"), requirePermission("finance.wallet_read"), requirePermission("finance.ledger_read"), requirePermission("finance.refund_read"), requirePermission("wallet.withdrawal.read"), requirePermission("booking.read"), getAdminReconciliation);
+router.get("/admin/finance-overview", authenticate, authorizeRoles(Role.ADMIN), requirePermission("finance.overview_read"), getFinanceOverview);
+router.get("/admin/refunds", authenticate, authorizeRoles(Role.ADMIN), requirePermission("finance.refund_read"), query("page").optional().isInt({ min: 1, max: 100000 }), query("limit").optional().isInt({ min: 1, max: 100 }), query("searchTerm").optional().isString().isLength({ max: 100 }), query("source").optional().isIn(["AUTOMATIC", "MANUAL"]), query("paymentStatus").optional().isIn(["PARTIAL_REFUND", "REFUNDED"]), validate, listAdminRefunds);
+router.get("/admin/refunds/:refundId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("finance.refund_read"), param("refundId").isString().isLength({ min: 1, max: 100 }), validate, getAdminRefund);
 // ADMIN - BOOKING-SPECIFIC PREFIXED ROUTES
 router.get("/admin/:bookingId/invoice", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.read"), bookingIdValidation, getBookingInvoice);
 // PAYMENT ROUTES

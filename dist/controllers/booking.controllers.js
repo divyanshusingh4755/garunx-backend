@@ -281,7 +281,7 @@ export const refundBooking = async (req, res) => {
                 message: "Unauthorized"
             });
         }
-        const result = await BookingService.refundBooking(bookingId, Number(amount), reason, userId);
+        const result = await BookingService.refundBooking(bookingId, Number(amount), reason, userId, req.get("Idempotency-Key") ?? "");
         return res.status(200).json({
             success: true,
             message: "Refund processed successfully",

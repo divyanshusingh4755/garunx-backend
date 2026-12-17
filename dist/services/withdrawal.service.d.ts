@@ -1,4 +1,4 @@
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { type IWithdrawalRequest, type WithdrawalPaymentMethod } from "../models/withdrawal-request.model.js";
 import { Role } from "../types/rbac.js";
 type WalletOwnerRole = Role.USER | Role.COORDINATOR;
@@ -84,9 +84,56 @@ export declare class WithdrawalService {
             totalPages: number;
         };
     }>;
-    static getWithdrawalById(withdrawalRequestId: string): Promise<IWithdrawalRequest & Required<{
+    static getWithdrawalById(withdrawalRequestId: string): Promise<{
+        wallet: (import("../models/wallet.model.js").IWallet & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        }) | null;
+        recentTransactions: (import("../models/wallet-transaction.model.js").IWalletTransaction & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        })[];
+        settlementTransactions: (import("../models/wallet-transaction.model.js").IWalletTransaction & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        })[];
         _id: Types.ObjectId;
-    }> & {
+        walletId: Types.ObjectId;
+        ownerId: Types.ObjectId;
+        ownerRole: import("../models/withdrawal-request.model.js").WalletOwnerRole;
+        amount: number;
+        status: import("../models/withdrawal-request.model.js").WithdrawalStatus;
+        destinationSnapshot: import("../models/withdrawal-request.model.js").IWithdrawalDestinationSnapshot;
+        paymentMethod?: WithdrawalPaymentMethod;
+        paymentReference?: string;
+        requestedAt: Date;
+        approvedAt?: Date;
+        approvedBy?: Types.ObjectId;
+        processingAt?: Date;
+        processingBy?: Types.ObjectId;
+        paidAt?: Date;
+        paidBy?: Types.ObjectId;
+        rejectedAt?: Date;
+        rejectedBy?: Types.ObjectId;
+        rejectionReason?: string;
+        cancelledAt?: Date;
+        cancelledBy?: Types.ObjectId;
+        cancellationReason?: string;
+        adminNotes?: string;
+        createdAt: Date;
+        updatedAt: Date;
+        $locals: Record<string, unknown>;
+        $op: "save" | "validate" | "remove" | null;
+        $where: Record<string, unknown>;
+        baseModelName?: string;
+        collection: mongoose.Collection;
+        db: mongoose.Connection;
+        errors?: mongoose.Error.ValidationError;
+        isNew: boolean;
+        schema: mongoose.Schema;
         __v: number;
     }>;
     private static assertAdmin;
