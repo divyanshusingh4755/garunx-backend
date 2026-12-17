@@ -124,6 +124,7 @@ export const CacheKeys = {
     },
     serviceByLocationList(params) {
         const payload = {
+            searchTerm: params.searchTerm?.trim() ?? "",
             cityIds: normalizeStringArray(params.cityIds),
             categoryIds: normalizeStringArray(params.categoryIds),
             limit: params.limit,

@@ -109,6 +109,12 @@ const servicesByLocationValidation = [
         }
         return true;
     }),
+    query("searchTerm").optional().custom((value, { req }) => {
+        if (typeof req.query?.searchTerm !== "string" || typeof value !== "string") {
+            throw new Error("searchTerm must be a single string");
+        }
+        return true;
+    }).bail().trim().isLength({ max: 200 }).withMessage("searchTerm must not exceed 200 characters"),
     query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
     query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
     query("sortBy").optional().isIn(["name", "createdAt", "updatedAt", "startingPrice",]).withMessage("Invalid sortBy value"),

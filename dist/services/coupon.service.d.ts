@@ -1,4 +1,4 @@
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { type ICoupon } from "../models/coupon.model.js";
 type CouponUpdateData = Partial<Pick<ICoupon, "name" | "couponCode" | "applicableOn" | "services" | "packages" | "assignedUserId" | "discount" | "discountType" | "usageLimit" | "validFrom" | "validTill" | "minOrderAmount" | "maxDiscountAmount" | "isFirstOrderOnly">>;
 interface GetAvailableCouponsInput {
@@ -18,16 +18,16 @@ export declare class CouponService {
     private static validateCouponReferences;
     private static isUserFirstOrder;
     private static invalidateCouponCache;
-    private static notifyReferralCouponAssignment;
+    private static saveWithAssignmentEvent;
     private static ensureValidId;
-    static createCoupon(couponData: CouponUpdateData): Promise<import("mongoose").Document<unknown, {}, ICoupon, {}, import("mongoose").DefaultSchemaOptions> & ICoupon & Required<{
+    static createCoupon(couponData: CouponUpdateData): Promise<mongoose.Document<unknown, {}, ICoupon, {}, mongoose.DefaultSchemaOptions> & ICoupon & Required<{
         _id: Types.ObjectId;
     }> & {
         __v: number;
     } & {
         id: string;
     }>;
-    static updateCoupon(id: string, updateData: CouponUpdateData): Promise<import("mongoose").Document<unknown, {}, ICoupon, {}, import("mongoose").DefaultSchemaOptions> & ICoupon & Required<{
+    static updateCoupon(id: string, updateData: CouponUpdateData): Promise<mongoose.Document<unknown, {}, ICoupon, {}, mongoose.DefaultSchemaOptions> & ICoupon & Required<{
         _id: Types.ObjectId;
     }> & {
         __v: number;
@@ -45,14 +45,14 @@ export declare class CouponService {
         limit: number;
         totalPages: number;
     }>;
-    static deleteCoupon(id: string): Promise<import("mongoose").Document<unknown, {}, ICoupon, {}, import("mongoose").DefaultSchemaOptions> & ICoupon & Required<{
+    static deleteCoupon(id: string): Promise<mongoose.Document<unknown, {}, ICoupon, {}, mongoose.DefaultSchemaOptions> & ICoupon & Required<{
         _id: Types.ObjectId;
     }> & {
         __v: number;
     } & {
         id: string;
     }>;
-    static toggleCouponStatus(id: string): Promise<import("mongoose").Document<unknown, {}, ICoupon, {}, import("mongoose").DefaultSchemaOptions> & ICoupon & Required<{
+    static toggleCouponStatus(id: string): Promise<mongoose.Document<unknown, {}, ICoupon, {}, mongoose.DefaultSchemaOptions> & ICoupon & Required<{
         _id: Types.ObjectId;
     }> & {
         __v: number;

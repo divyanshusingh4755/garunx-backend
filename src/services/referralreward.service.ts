@@ -8,7 +8,8 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { Role } from "../types/rbac.js";
-import { NotificationService } from "./notification.service.js";
+import { OutboxService } from "./outbox.service.js";
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
 
 type RewardStatus = "PENDING" | "AWARDED" | "FAILED";
 
@@ -29,34 +30,6 @@ export class ReferralRewardService {
 
   private static ensureValidObjectId(value: string, fieldName: string): void { if (!Types.ObjectId.isValid(value)) { throw new Error(`Invalid ${fieldName}`); } }
 
-  private static async sendReferralCouponNotification(params: { couponId: string; assignedUserId: string; couponCode: string; couponName: string; discount: number; }): Promise<void> {
-    try {
-      const recipient = await User.findById(params.assignedUserId).select("_id role email").lean();
-      if (!recipient) {
-        console.error(`[REFERRAL NOTIFICATION] User ${params.assignedUserId} not found`);
-        return;
-      }
-
-      await NotificationService.createFromTemplate({
-        recipientId: recipient._id,
-        recipientRole: recipient.role,
-        templateCode: "REFERRAL_COUPON_ASSIGNED",
-        variables: {
-          couponCode: params.couponCode,
-          couponName: params.couponName,
-          discountText: `₹${params.discount}`,
-          validityText: "No expiry date",
-        },
-        referenceId: params.couponId,
-        dedupeKey: `referral-coupon:${params.couponId}`,
-        channels: { email: Boolean(recipient.email), push: true },
-      });
-    } catch (error) {
-      // Reward and coupon are already committed. Notification failure must never undo the successful referral reward.
-      console.error(`[REFERRAL NOTIFICATION] Failed for coupon ${params.couponId}:`, error);
-    }
-  }
-
   static async processReferralReward(userId: string, bookingId: string) {
     this.ensureValidObjectId(userId, "userId");
     this.ensureValidObjectId(bookingId, "bookingId");
@@ -64,11 +37,10 @@ export class ReferralRewardService {
     const session = await mongoose.startSession();
 
     let affectedReferrerUserId: string | null = null;
-    let createdReferrerCoupon: { couponId: string; assignedUserId: string; couponCode: string; couponName: string; discount: number; } | null = null;
-    let createdReferredCoupon: { couponId: string; assignedUserId: string; couponCode: string; couponName: string; discount: number; } | null = null;
 
     try {
       await session.withTransaction(async () => {
+        affectedReferrerUserId = null;
         const user = await User.findById(userId).session(session);
         if (!user) { throw new Error("User not found"); }
         if (!user.referredBy) { return; }
@@ -129,7 +101,7 @@ export class ReferralRewardService {
 
         if (!referrerCoupon || !referredCoupon) { throw new Error("Failed to create referral coupons"); }
 
-        await ReferralReward.create(
+        const [reward] = await ReferralReward.create(
           [
             {
               referrerUserId: referrer._id,
@@ -145,6 +117,13 @@ export class ReferralRewardService {
           { session },
         );
 
+        if (!reward) throw new Error("Failed to create referral reward");
+        await OutboxService.createEvent({
+          eventId: `REFERRAL.REWARD_AWARDED:${reward._id.toString()}`,
+          eventType: DOMAIN_EVENTS.REFERRAL_REWARD_AWARDED, aggregateType: "REFERRAL_REWARD", aggregateId: reward._id.toString(),
+          payload: { rewardId: reward._id.toString() }, session,
+        });
+
         // Only mark cache invalidation after the reward is actually created.
         affectedReferrerUserId = referrer._id.toString();
       },
@@ -158,10 +137,6 @@ export class ReferralRewardService {
         ]);
       }
 
-      const notificationTasks: Promise<void>[] = [];
-      if (createdReferrerCoupon) { notificationTasks.push(this.sendReferralCouponNotification(createdReferrerCoupon)); }
-      if (createdReferredCoupon) { notificationTasks.push(this.sendReferralCouponNotification(createdReferredCoupon)); }
-      if (notificationTasks.length > 0) { await Promise.all(notificationTasks); }
     } finally {
       await session.endSession();
     }

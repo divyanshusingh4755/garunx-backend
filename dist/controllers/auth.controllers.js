@@ -3,6 +3,7 @@ import { Role } from "../types/rbac.js";
 import { getClientIp } from "../utils/clientIp.js";
 import { ApprovalStatus, AvailabilityStatus } from "../types/enums.js";
 export const register = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
         const { role, password, userEmail, phoneNumber } = req.body;
         const user = await AuthService.registerUser(role, password, userEmail, phoneNumber);
@@ -16,13 +17,12 @@ export const register = async (req, res) => {
                 phoneNumber: user.phoneNumber,
                 email: user.email,
                 isOtpVerified: user.isOtpVerified,
-                otp: user.otp,
                 nextStep,
             },
         });
     }
     catch (error) {
-        res.status(400).json({
+        res.status([429, 503].includes(error.statusCode) ? error.statusCode : 400).json({
             success: false,
             message: error.message || "Registration failed",
         });
@@ -49,9 +49,11 @@ export const socialAuth = async (req, res) => {
     }
 };
 export const verifyOtp = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
-        const { userId, otp, email } = req.body;
-        const user = await AuthService.verifyOtp(userId, otp, email);
+        const { userId, otp, email, role } = req.body;
+        const result = await AuthService.verifyOtp(userId, otp, email, role);
+        const { user } = result;
         if (!user) {
             return res.status(400).json({
                 success: false,
@@ -68,17 +70,20 @@ export const verifyOtp = async (req, res) => {
                 isOtpVerified: user.isOtpVerified,
                 isResetVerified: user.isResetVerified,
                 isComplete: user.isComplete,
+                ...("resetToken" in result && { resetToken: result.resetToken }),
+                ...("registrationToken" in result && { registrationToken: result.registrationToken }),
             },
         });
     }
     catch (error) {
-        res.status(400).json({
+        res.status(error.statusCode === 503 ? 503 : 400).json({
             success: false,
             message: error.message || "OTP verification failed",
         });
     }
 };
 export const resendOtp = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
         const { userId, email, role } = req.body;
         if (!userId && !email) {
@@ -90,12 +95,11 @@ export const resendOtp = async (req, res) => {
         const result = await AuthService.resendOtp(userId, email, role);
         res.status(200).json({
             success: true,
-            otp: result.otp,
             message: result.message || "A new OTP has been sent successfully",
         });
     }
     catch (error) {
-        res.status(400).json({
+        res.status([429, 503].includes(error.statusCode) ? error.statusCode : 400).json({
             success: false,
             message: error.message || "Failed to resend OTP",
         });
@@ -209,6 +213,7 @@ export const logout = async (req, res) => {
     }
 };
 export const forgotPassword = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
         const { email, role } = req.body;
         if (!email || !role) {
@@ -220,22 +225,22 @@ export const forgotPassword = async (req, res) => {
         const result = await AuthService.forgotPassword(email, role);
         res.status(200).json({
             success: true,
-            otp: result.otp,
             message: result.message || "Reset code sent to your email",
             nextStep: "RESET_PASSWORD",
         });
     }
     catch (error) {
-        const statusCode = error.message.includes("not found") ? 404 : 500;
+        const statusCode = error.statusCode === 503 ? 503 : 500;
         res.status(statusCode).json({
             success: false,
-            message: error.message || "Error sending reset email. Please try again later.",
+            message: "Email delivery is temporarily unavailable. Please try again.",
         });
     }
 };
 export const resetPassword = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
-        const { userId, newPassword } = req.body;
+        const { userId, newPassword, resetToken } = req.body;
         if (!userId) {
             return res.status(400).json({
                 success: false,
@@ -248,7 +253,7 @@ export const resetPassword = async (req, res) => {
                 message: "Password must be at least 8 characters long.",
             });
         }
-        await AuthService.resetPassword(userId, newPassword);
+        await AuthService.resetPassword(userId, newPassword, resetToken);
         res.clearCookie("refreshToken", {
             httpOnly: true,
             secure: true,
@@ -401,6 +406,7 @@ export const deactivateUser = async (req, res) => {
     }
 };
 export const completeProfile = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
         const { userId, fullName, dob, gender, referralCode, password, profileImage, email, phoneNumber, caste, gotra } = req.body;
         if (!userId || !fullName) {
@@ -410,7 +416,7 @@ export const completeProfile = async (req, res) => {
             });
         }
         const { userAgent, ip } = getClientIp(req);
-        const { user, accessToken, refreshToken } = await AuthService.completeProfile(userId, fullName, dob, gender, referralCode, password, profileImage, userAgent, ip, email, phoneNumber, caste, gotra);
+        const { user, accessToken, refreshToken } = await AuthService.completeProfile(userId, fullName, dob, gender, referralCode, password, profileImage, userAgent, ip, email, phoneNumber, caste, gotra, req.body.registrationToken, req.user?.userId);
         res.cookie("refreshToken", refreshToken, {
             httpOnly: true,
             secure: true,

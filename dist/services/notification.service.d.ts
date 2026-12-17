@@ -4,6 +4,7 @@ import { Role } from "../types/rbac.js";
 export interface NotificationChannels {
     email?: boolean;
     push?: boolean;
+    inApp?: boolean;
 }
 export declare class NotificationService {
     private static isCategoryEnabled;

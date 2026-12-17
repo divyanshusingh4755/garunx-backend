@@ -24,17 +24,31 @@ declare class AuthService {
         accessToken: string;
         refreshToken: string;
     }>;
-    static verifyOtp(userId: string | undefined, otp: string, email: string | undefined): Promise<mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
-        _id: Types.ObjectId;
-    }> & {
-        __v: number;
-    } & {
-        id: string;
+    private static deliverOtp;
+    static verifyOtp(userId: string | undefined, otp: string, email: string | undefined, role?: Role): Promise<{
+        user: mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        } & {
+            id: string;
+        };
+        registrationToken: string;
+        resetToken?: never;
+    } | {
+        user: mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        } & {
+            id: string;
+        };
+        resetToken: string;
+        registrationToken?: never;
     }>;
     static resendOtp(userId: string, email: string, role?: Role): Promise<{
         success: boolean;
         message: string;
-        otp: string;
     }>;
     static loginUser(identifier: string, role: Role, password?: string, userAgent?: string, ip?: string): Promise<{
         user: IUser;
@@ -50,10 +64,9 @@ declare class AuthService {
     }>;
     static forgotPassword(email: string, role: Role): Promise<{
         success: boolean;
-        otp: string;
         message: string;
     }>;
-    static resetPassword(userId: string, newPassword: string): Promise<{
+    static resetPassword(userId: string, newPassword: string, resetToken: string): Promise<{
         success: boolean;
         message: string;
     }>;
@@ -91,7 +104,7 @@ declare class AuthService {
     } & {
         id: string;
     }>;
-    static completeProfile(userId: string, fullName: string, dob?: Date, gender?: Gender, referralCode?: string, password?: string, profileImage?: string, userAgent?: string, ip?: string, email?: string, phoneNumber?: string, caste?: Caste, gotra?: Gotra): Promise<{
+    static completeProfile(userId: string, fullName: string, dob?: Date, gender?: Gender, referralCode?: string, password?: string, profileImage?: string, userAgent?: string, ip?: string, email?: string, phoneNumber?: string, caste?: Caste, gotra?: Gotra, registrationToken?: string, authenticatedUserId?: string): Promise<{
         user: IUser;
         accessToken: string;
         refreshToken: string;

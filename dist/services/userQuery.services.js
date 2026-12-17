@@ -139,6 +139,11 @@ export class UserQueryService {
                     throw new Error("Failed to create query message");
                 }
                 await this.createActivity({ queryId: queryDocument._id, performedBy: requesterObjectId, type: "QUERY_CREATED", newValue: { status: "PENDING", category, priority: "NORMAL", requesterType }, session });
+                await OutboxService.createEvent({
+                    eventId: `QUERY.CREATED:${queryDocument._id.toString()}`,
+                    eventType: DOMAIN_EVENTS.QUERY_CREATED, aggregateType: "USER_QUERY", aggregateId: queryDocument._id.toString(),
+                    payload: { queryId: queryDocument._id.toString() }, session,
+                });
                 result = { query: queryDocument, message: messageDocument };
             });
             if (!result) {
@@ -252,6 +257,13 @@ export class UserQueryService {
                             assignedAdminId: queryDocument.assignedAdminId.toString(),
                         },
                         session,
+                    });
+                }
+                else {
+                    await OutboxService.createEvent({
+                        eventId: `QUERY.UNASSIGNED_REPLY:${messageDocument._id.toString()}`,
+                        eventType: DOMAIN_EVENTS.QUERY_UNASSIGNED_REPLY, aggregateType: "USER_QUERY", aggregateId: queryDocument._id.toString(),
+                        payload: { queryId: queryDocument._id.toString(), messageId: messageDocument._id.toString() }, session,
                     });
                 }
                 result = messageDocument;
@@ -522,6 +534,13 @@ export class UserQueryService {
                 }
                 else if (oldStatus === "RESOLVED" && status === "ONGOING") {
                     statusEventType = DOMAIN_EVENTS.QUERY_REOPENED;
+                }
+                if (oldStatus === "PENDING" && status === "ONGOING") {
+                    await OutboxService.createEvent({
+                        eventId: `QUERY.IN_PROGRESS:${queryDocument._id.toString()}`,
+                        eventType: DOMAIN_EVENTS.QUERY_IN_PROGRESS, aggregateType: "USER_QUERY", aggregateId: queryDocument._id.toString(),
+                        payload: { queryId: queryDocument._id.toString() }, session,
+                    });
                 }
                 if (statusEventType) {
                     await OutboxService.createEvent({

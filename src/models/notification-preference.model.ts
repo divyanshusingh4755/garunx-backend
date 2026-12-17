@@ -6,6 +6,8 @@ export type NotificationPreferenceCategory = (typeof NOTIFICATION_PREFERENCE_CAT
 export interface INotificationPreference
     extends Document {
     userId: Types.ObjectId;
+    promotionalEmailConsent: boolean;
+    promotionalEmailConsentUpdatedAt?: Date;
     categories: {
         booking: boolean;
         payment: boolean;
@@ -34,6 +36,8 @@ const notificationPreferenceSchema = new Schema<INotificationPreference>(
             index: true,
         },
 
+        promotionalEmailConsent: { type: Boolean, default: false },
+        promotionalEmailConsentUpdatedAt: { type: Date },
         categories: {
             booking: {
                 type: Boolean,

@@ -1,3 +1,12 @@
+import { couponEmailContent, PROMOTION_EMAIL_CODES } from "../utils/promotionEmail.js";
+import { supportEmailContent } from "../utils/supportEmail.js";
+import { researchEmailTemplate } from "../utils/familyResearchEmail.js";
+import { familyTreeEmailContent } from "../utils/familyTreeEmail.js";
+import { FINANCIAL_EMAIL_CODES } from "../utils/walletNotificationPolicy.js";
+import { isFinancialEmailEligible } from "./wallet-notification-access.service.js";
+import { Booking } from "../models/booking.model.js";
+import { BOOKING_EMAIL_CODES, isCurrentReminder, receiptParagraphs } from "../utils/bookingEmail.js";
+import { renderEmail } from "../utils/emailLayout.js";
 import { Types } from "mongoose";
 import { Notification, type NotificationType } from "../models/notification.model.js";
 import { User } from "../models/user.model.js";
@@ -13,7 +22,7 @@ import { NotificationPreferenceService } from "./notification-preference.service
 import type { NotificationCategory } from "../models/notification-template.model.js";
 import { NotificationQueueService } from "./notification-queue.service.js";
 
-export interface NotificationChannels { email?: boolean; push?: boolean; }
+export interface NotificationChannels { email?: boolean; push?: boolean; inApp?: boolean; }
 
 export class NotificationService {
     private static isCategoryEnabled(params: {
@@ -288,9 +297,12 @@ export class NotificationService {
     static async createFromTemplate(params: { recipientId: string | Types.ObjectId; recipientRole: Role; templateCode: string; variables?: Record<string, string | number | boolean | Date | null | undefined>; referenceId?: string | Types.ObjectId; dedupeKey?: string; channels?: NotificationChannels; }) {
         const { recipientId, recipientRole, templateCode, variables = {}, referenceId, dedupeKey, channels = {} } = params;
         // 1. Render notification template
-        const rendered = await NotificationTemplateService.renderTemplate({ templateCode, variables, includeEmail: channels.email === true, includePush: channels.push === true });
+        const fixedEmail = familyTreeEmailContent(templateCode) ?? supportEmailContent(templateCode) ?? couponEmailContent(templateCode);
+        const rendered = await NotificationTemplateService.renderTemplate({ templateCode, variables, includeEmail: channels.email === true && !fixedEmail, includePush: channels.push === true });
+        const emailSubject = fixedEmail?.title ?? rendered.emailSubject;
+        const emailBody = fixedEmail?.paragraphs.join("\n") ?? rendered.emailBody;
 
-        let showInApp = true;
+        let showInApp = channels.inApp !== false;
         let effectiveEmail = channels.email === true;
         let effectivePush = channels.push === true;
 
@@ -305,9 +317,17 @@ export class NotificationService {
                 };
             }
 
-            showInApp = preferences.channels.inApp;
+            showInApp = showInApp && preferences.channels.inApp;
             effectiveEmail = effectiveEmail && preferences.channels.email;
             effectivePush = effectivePush && preferences.channels.push;
+        }
+
+        // Explicit marketing consent is independent of the existing default-enabled categories.
+        // Only supported coupon templates may send promotional email; custom marketing templates stay in-app/push.
+        if (effectiveEmail && (rendered.category === "PROMOTIONAL" || PROMOTION_EMAIL_CODES.has(rendered.code))) {
+            effectiveEmail = rendered.category === "PROMOTIONAL" && rendered.preferenceMode === "OPTIONAL" &&
+                PROMOTION_EMAIL_CODES.has(rendered.code) &&
+                await (await import("./promotion-email-access.service.js")).hasPromotionalConsent(recipientId.toString());
         }
 
         if (!showInApp && !effectiveEmail && !effectivePush) {
@@ -321,7 +341,7 @@ export class NotificationService {
         }
 
         // 2. Determine requested delivery channels In-app notification is always created.
-        if (effectiveEmail && (!rendered.emailSubject || !rendered.emailBody)) {
+        if (effectiveEmail && (!emailSubject || !emailBody)) {
             throw new Error(`Email content is not configured for notification template ${rendered.code}`);
         }
 
@@ -345,7 +365,7 @@ export class NotificationService {
             emailRequested,
             showInApp,
             pushRequested,
-            ...(emailRequested && { emailSubject: rendered.emailSubject, emailBody: rendered.emailBody }),
+            ...(emailRequested && { emailSubject, emailBody }),
             ...(pushRequested && { pushTitle: rendered.pushTitle, pushMessage: rendered.pushMessage }),
         });
 
@@ -422,7 +442,7 @@ export class NotificationService {
             return { skipped: true, reason: "EMAIL_CONTENT_MISSING" };
         }
 
-        const user = await User.findById(notification.recipientId).select("email");
+        const user = await User.findById(notification.recipientId).select("email role");
         if (!user?.email) {
             await Notification.updateOne(
                 { _id: notification._id },
@@ -439,6 +459,64 @@ export class NotificationService {
             return { skipped: true, reason: "RECIPIENT_EMAIL_NOT_FOUND" };
         }
 
+        const code = notification.templateCode ?? "";
+        const isBookingEmail = BOOKING_EMAIL_CODES.has(code);
+        const isFinancialEmail = FINANCIAL_EMAIL_CODES.has(code);
+        if (isFinancialEmail && (user.role !== notification.recipientRole ||
+            !await isFinancialEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole))) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Financial email skipped: recipient or transaction state no longer eligible"));
+            return { skipped: true, reason: "FINANCIAL_EMAIL_OUTDATED" };
+        }
+        const researchEmail = researchEmailTemplate(code);
+        if (researchEmail && (user.role !== notification.recipientRole ||
+            !await (await import("./family-research-email-access.service.js")).isResearchEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole, user.email))) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Research email skipped: recipient or request no longer eligible"));
+            return { skipped: true, reason: "RESEARCH_EMAIL_OUTDATED" };
+        }
+        const familyEmail = familyTreeEmailContent(code);
+        if (familyEmail && (user.role !== notification.recipientRole ||
+            !await (await import("./family-tree-notification-access.service.js")).isFamilyTreeEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), user.email, notification.recipientRole))) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Family tree email skipped: recipient or request no longer eligible"));
+            return { skipped: true, reason: "FAMILY_TREE_EMAIL_OUTDATED" };
+        }
+        const isSupportEmail = Boolean(supportEmailContent(code));
+        const supportEmail = isSupportEmail && user.role === notification.recipientRole
+            ? await (await import("./support-email-access.service.js")).authorizedSupportEmail(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole, user.email)
+            : null;
+        if (isSupportEmail && !supportEmail) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Support email skipped: recipient or record no longer eligible"));
+            return { skipped: true, reason: "SUPPORT_EMAIL_OUTDATED" };
+        }
+        const isPromotion = PROMOTION_EMAIL_CODES.has(code);
+        const promotionEmail = isPromotion && user.role === notification.recipientRole
+            ? await (await import("./promotion-email-access.service.js")).authorizedPromotionEmail(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole, user.email)
+            : null;
+        if (isPromotion && !promotionEmail) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Promotional email skipped: consent or coupon no longer eligible"));
+            return { skipped: true, reason: "PROMOTION_EMAIL_OUTDATED" };
+        }
+        const safeEmail = familyEmail ?? supportEmail ?? promotionEmail;
+        const paragraphs = safeEmail?.paragraphs ?? body.split(/\r?\n/).filter(Boolean);
+        if (isBookingEmail && (code === "BOOKING_CONFIRMED" || code === "COORDINATOR_BOOKING_ASSIGNED" || code.endsWith("_REMINDER"))) {
+            // Only select fields needed for the receipt/reminder. Never load beneficiary credentials or gateway secrets.
+            const booking = notification.referenceId ? await Booking.findOne({ _id: notification.referenceId, isDeleted: false })
+                .select("userId bookingReference status scheduledAt paymentExpiresAt payment.status payment.amountPaid payment.currency payment.paidAt assignment.assignedCoordinatorId").lean() : null;
+            const recipientId = notification.recipientId.toString();
+            const coordinatorMessage = code === "COORDINATOR_BOOKING_24_HOUR_REMINDER" || code === "COORDINATOR_BOOKING_ASSIGNED";
+            const ownsBooking = booking && (coordinatorMessage
+                ? notification.recipientRole === Role.COORDINATOR && booking.assignment?.assignedCoordinatorId?.toString() === recipientId
+                : notification.recipientRole === Role.USER && booking.userId?.toString() === recipientId);
+            const expectedTime = Number(notification.dedupeKey?.split(":").at(-1));
+            if (!booking || !ownsBooking || (code === "COORDINATOR_BOOKING_ASSIGNED" && booking.status !== "ASSIGNED") || (code.endsWith("_REMINDER") && !isCurrentReminder(code, booking.status, booking.payment.status,
+                code === "PAYMENT_EXPIRY_REMINDER" ? booking.paymentExpiresAt : booking.scheduledAt, expectedTime))) {
+                // Existing FAILED state is reused to show the reason in the admin UI; a manual retry checks freshness again.
+                await this.markEmailDeliveryFailed(notificationId, new Error("Booking email skipped: booking no longer eligible or reminder outdated"));
+                return { skipped: true, reason: "BOOKING_EMAIL_OUTDATED" };
+            }
+            if (code === "BOOKING_CONFIRMED") paragraphs.push(...receiptParagraphs(booking.bookingReference, booking.payment));
+        }
+        if (code === "PAYMENT_REFUNDED") paragraphs.push("GarunX booking refunds are credited to your GarunX wallet. Sign in to check your wallet history.");
+
         // Keep status PENDING while BullMQ is attempting/retrying the job.
         await Notification.updateOne(
             { _id: notification._id },
@@ -452,7 +530,7 @@ export class NotificationService {
         );
 
         // IMPORTANT: Do NOT swallow provider errors here. If sendEmail throws, let it reach the BullMQ worker so BullMQ can retry.
-        const result = await EmailService.sendEmail({ to: user.email, subject, html: body });
+        const result = await EmailService.sendEmail({ to: user.email, subject: safeEmail?.title ?? subject, ...((code.startsWith("AUTH_") || isBookingEmail || isFinancialEmail || safeEmail || researchEmail) ? renderEmail({ title: safeEmail?.title ?? subject, paragraphs }) : { html: body }) });
 
         await Notification.updateOne(
             { _id: notification._id },
@@ -622,10 +700,21 @@ export class NotificationService {
     }
 
     static async markEmailDeliveryFailed(notificationId: string, error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : "Failed to send email";
+        const message = error instanceof Error ? error.message : "";
+        const allowed = new Set([
+            "Financial email skipped: recipient or transaction state no longer eligible",
+            "Research email skipped: recipient or request no longer eligible",
+            "Family tree email skipped: recipient or request no longer eligible",
+            "Support email skipped: recipient or record no longer eligible",
+            "Promotional email skipped: consent or coupon no longer eligible",
+            "Booking email skipped: booking no longer eligible or reminder outdated",
+        ]);
+        const code = message.startsWith("Email delivery failed: ") ? message.slice("Email delivery failed: ".length) : "";
+        const errorMessage = allowed.has(message) || ["SMTP_CONFIG", "SMTP_AUTH", "SMTP_NETWORK", "SMTP_TEMPORARY", "SMTP_REJECTED", "SMTP_UNKNOWN", "INVALID_INPUT", "PROCESSING_FAILED", "DELIVERY_BUSY", "STALE_OR_INELIGIBLE", "ALREADY_ACCEPTED", "ACCEPTANCE_UNCERTAIN"].includes(code)
+            ? message : "Failed to send email";
 
         await Notification.updateOne(
-            { _id: notificationId },
+            { _id: notificationId, "emailDelivery.status": { $nin: ["SENT", "NOT_REQUESTED"] } },
             {
                 $set: {
                     "emailDelivery.status": "FAILED",
@@ -694,12 +783,12 @@ export class NotificationService {
                     $set: {
                         "emailDelivery.status": "FAILED",
                         "emailDelivery.failedAt": new Date(),
-                        "emailDelivery.error": error instanceof Error ? error.message : "Failed to queue email retry",
+                        "emailDelivery.error": "Failed to queue email retry",
                     },
                 },
             );
 
-            throw error;
+            throw new Error("Failed to queue email retry");
         }
     }
 

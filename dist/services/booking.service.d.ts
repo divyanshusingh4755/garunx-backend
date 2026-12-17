@@ -265,7 +265,7 @@ export declare class BookingService {
         bookingReference: string;
         previousScheduledAt: Date | undefined;
         scheduledAt: Date;
-        bookingStatus: "EXPIRED" | "CANCELLED" | "COMPLETED" | "PENDING_PAYMENT" | "CONFIRMED" | "ASSIGNMENT_PENDING" | "ASSIGNED";
+        bookingStatus: "CANCELLED" | "PENDING_PAYMENT" | "COMPLETED" | "EXPIRED" | "CONFIRMED" | "ASSIGNMENT_PENDING" | "ASSIGNED";
         coordinatorId: Types.ObjectId | null;
         rescheduledAt: Date;
         message: string;

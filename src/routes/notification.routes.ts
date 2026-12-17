@@ -1,3 +1,6 @@
+import { getEmailLogs, getEmailHealth, getEmailFailures, verifyEmailSMTP, retryExternalEmail } from "../controllers/email-monitoring.controller.js";
+import { EMAIL_LOG_STATUSES, EMAIL_LOG_KINDS } from "../utils/emailAuditPolicy.js";
+import { queueCouponPromotion } from "../controllers/promotion-campaign.controller.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { getMyNotifications, getUnreadCount, markAsRead, markAllAsRead, deleteNotification, sendAdminNotification, retryNotificationEmail, retryNotificationPush } from "../controllers/notification.controller.js"
@@ -126,6 +129,7 @@ const updateNotificationPreferencesValidation = [
         return true;
     }),
 
+    body("promotionalEmailConsent").optional().custom(value => typeof value === "boolean").withMessage("promotionalEmailConsent must be a boolean"),
     body("categories").optional().isObject().withMessage("categories must be an object"),
     body("categories.booking").optional().isBoolean().withMessage("categories.booking must be a boolean"),
     body("categories.payment").optional().isBoolean().withMessage("categories.payment must be a boolean"),
@@ -143,7 +147,7 @@ const updateNotificationPreferencesValidation = [
             throw new Error("Request body must be an object");
         }
 
-        const allowedFields = ["categories", "channels"];
+        const allowedFields = ["categories", "channels", "promotionalEmailConsent"];
 
         const suppliedFields = Object.keys(value);
         if (suppliedFields.length === 0) {
@@ -180,9 +184,32 @@ router.delete("/devices", authenticate, unregisterNotificationDeviceValidation, 
 router.patch("/read-all", authenticate, markAllAsRead);
 
 //  Admin Routes - Static / Collection
+router.post("/admin/coupon-email", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send"),
+    body("couponId").isMongoId().withMessage("Invalid coupon ID"),
+    body("recipientIds").isArray({ min: 1, max: 100 }).withMessage("Select 1 to 100 customer IDs"),
+    body("recipientIds.*").isMongoId().withMessage("Invalid customer ID"),
+    validate, queueCouponPromotion);
 router.post("/admin/send", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), sendAdminNotificationValidation, sendAdminNotification);
 router.post("/admin/templates", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), createNotificationTemplateValidation, createNotificationTemplate);
 router.get("/admin/templates", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), getNotificationTemplatesValidation, getNotificationTemplates);
+
+// Email monitoring: same admin role and sending permission as the existing retry API.
+const emailMonitorAccess = [authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send")];
+const emailMonitorPagination = [
+    query("page").optional().isString().bail().isInt({ min: 1, max: 10000 }).toInt(),
+    query("limit").optional().isString().bail().isInt({ min: 1, max: 100 }).toInt(),
+];
+router.get("/admin/email-logs", ...emailMonitorAccess, ...emailMonitorPagination,
+    query("days").optional().isString().bail().isInt({ min: 1, max: 180 }).toInt(),
+    query("status").optional().isString().isIn([...EMAIL_LOG_STATUSES]),
+    query("kind").optional().isString().isIn([...EMAIL_LOG_KINDS]),
+    query("notificationId").optional().isString().bail().isMongoId(),
+    query("templateCode").optional().isString().matches(/^[A-Z0-9_]{1,100}$/),
+    validate, getEmailLogs);
+router.get("/admin/email-failures", ...emailMonitorAccess, ...emailMonitorPagination, validate, getEmailFailures);
+router.get("/admin/email-health", ...emailMonitorAccess, getEmailHealth);
+router.post("/admin/email-health/verify", ...emailMonitorAccess, verifyEmailSMTP);
+router.post("/admin/email-logs/:id/retry", ...emailMonitorAccess, notificationIdValidation, retryExternalEmail);
 
 // Admin Routes - Specific Notification Actions
 router.post("/admin/:id/retry-push", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), notificationIdValidation, retryNotificationPush);

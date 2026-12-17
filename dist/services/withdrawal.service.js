@@ -222,6 +222,17 @@ export class WithdrawalService {
                     withdrawal.adminNotes = params.adminNotes.trim();
                 }
                 await withdrawal.save({ session });
+                await OutboxService.createEvent({
+                    eventId: `WITHDRAWAL.PROCESSING:${withdrawal._id.toString()}`,
+                    eventType: DOMAIN_EVENTS.WITHDRAWAL_PROCESSING,
+                    aggregateType: "WITHDRAWAL",
+                    aggregateId: withdrawal._id.toString(),
+                    payload: {
+                        withdrawalRequestId: withdrawal._id.toString(), ownerId: withdrawal.ownerId.toString(),
+                        ownerRole: withdrawal.ownerRole, amount: withdrawal.amount,
+                    },
+                    session,
+                });
                 result = withdrawal;
             });
         }

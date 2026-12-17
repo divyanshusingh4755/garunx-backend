@@ -234,11 +234,15 @@ const userSchema = new Schema({
             message: "Duplicate RBAC roles are not allowed",
         },
     },
+    otpAttempts: { type: Number, default: 0, select: false },
+    resetOtpAttempts: { type: Number, default: 0, select: false },
     otp: {
+        select: false,
         type: String,
         default: null,
     },
     otpExpiresAt: {
+        select: false,
         type: Date,
         default: null,
     },
@@ -292,10 +296,12 @@ const userSchema = new Schema({
         default: null,
     },
     resetPasswordToken: {
+        select: false,
         type: String,
         default: null,
     },
     resetPasswordExpires: {
+        select: false,
         type: Date,
         default: null,
     },
@@ -359,10 +365,10 @@ userSchema.pre("validate", function () {
     if (!this.phoneNumber && !this.email) {
         throw new Error("Either phoneNumber or email is required");
     }
-    if (this.resetPasswordToken && !this.resetPasswordExpires) {
+    if (this.isSelected("resetPasswordToken") && this.isSelected("resetPasswordExpires") && this.resetPasswordToken && !this.resetPasswordExpires) {
         throw new Error("resetPasswordExpires is required when resetPasswordToken is set");
     }
-    if (!this.resetPasswordToken && this.resetPasswordExpires) {
+    if (this.isSelected("resetPasswordToken") && this.isSelected("resetPasswordExpires") && !this.resetPasswordToken && this.resetPasswordExpires) {
         throw new Error("resetPasswordToken is required when resetPasswordExpires is set");
     }
     if (this.role !== Role.COORDINATOR && this.coordinatorProfile) {

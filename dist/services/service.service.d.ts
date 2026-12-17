@@ -102,6 +102,7 @@ export declare class ServiceService {
     static getServicesByLocation(params: {
         cityIds?: string[];
         categoryIds?: string[];
+        searchTerm?: string;
         limit?: number;
         page?: number;
         isActive?: boolean;

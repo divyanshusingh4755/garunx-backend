@@ -3,6 +3,8 @@ export declare const NOTIFICATION_PREFERENCE_CATEGORIES: readonly ["BOOKING", "P
 export type NotificationPreferenceCategory = (typeof NOTIFICATION_PREFERENCE_CATEGORIES)[number];
 export interface INotificationPreference extends Document {
     userId: Types.ObjectId;
+    promotionalEmailConsent: boolean;
+    promotionalEmailConsentUpdatedAt?: Date;
     categories: {
         booking: boolean;
         payment: boolean;

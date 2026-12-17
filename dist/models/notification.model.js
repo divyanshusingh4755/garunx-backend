@@ -125,5 +125,7 @@ notificationSchema.index({ recipientId: 1, isDeleted: 1, createdAt: -1 });
 notificationSchema.index({ recipientId: 1, isRead: 1, isDeleted: 1 });
 notificationSchema.index({ type: 1, referenceId: 1 });
 notificationSchema.index({ dedupeKey: 1 }, { unique: true, sparse: true });
+notificationSchema.index({ isDeleted: 1, "emailDelivery.status": 1, "emailDelivery.failedAt": -1, _id: -1 });
+notificationSchema.index({ isDeleted: 1, "emailDelivery.status": 1, updatedAt: 1 });
 export const Notification = model("Notification", notificationSchema);
 //# sourceMappingURL=notification.model.js.map

@@ -8,6 +8,8 @@ const notificationPreferenceSchema = new Schema({
         unique: true,
         index: true,
     },
+    promotionalEmailConsent: { type: Boolean, default: false },
+    promotionalEmailConsentUpdatedAt: { type: Date },
     categories: {
         booking: {
             type: Boolean,

@@ -93,10 +93,11 @@ export const getServiceById = async (req, res) => {
 };
 export const getServicesByLocation = async (req, res) => {
     try {
-        const { cityIds, categoryIds, limit, page, sortBy, sortOrder } = req.query;
+        const { cityIds, categoryIds, searchTerm, limit, page, sortBy, sortOrder } = req.query;
         const cityIdArray = typeof cityIds === "string" ? cityIds.split(",").map((id) => id.trim()).filter(Boolean) : undefined;
         const categoryIdArray = typeof categoryIds === "string" ? categoryIds.split(",").map((id) => id.trim()).filter(Boolean) : undefined;
         const result = await ServiceService.getServicesByLocation({
+            ...(typeof searchTerm === "string" && { searchTerm: searchTerm.trim() }),
             limit: limit ? Number(limit) : 20,
             page: page ? Number(page) : 1,
             // This is a USER-facing endpoint. Never allow the client to request inactive/incomplete services.

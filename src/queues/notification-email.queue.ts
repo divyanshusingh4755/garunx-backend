@@ -1,10 +1,9 @@
+import type { BeneficiaryEvent } from "../utils/bookingEmail.js";
 import { Queue } from "bullmq";
 import { redisQueueConnection } from "../config/redis.js";
 import { NOTIFICATION_QUEUE_NAMES } from "./notification-queue.constants.js";
 
-export interface NotificationEmailJobData {
-    notificationId: string;
-}
+export type NotificationEmailJobData = { kind?: "notification"; notificationId: string } | { kind: "admin-application"; applicationId: string; event: "submitted" | "approved" | "rejected" } | { kind: "booking-beneficiary"; bookingId: string; event: BeneficiaryEvent; recipientHash: string; expectedTime?: number } | { kind: "family-tree-invitation"; requestId: string; recipientHash: string };
 
 export const notificationEmailQueue = new Queue<NotificationEmailJobData>(
     NOTIFICATION_QUEUE_NAMES.EMAIL,

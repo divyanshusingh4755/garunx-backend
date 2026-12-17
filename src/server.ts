@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { EmailService } from "./utils/sendEmail.js";
 import { createServer, type Server } from "node:http";
 import mongoose from "mongoose";
 import app from "./app.js";
@@ -18,6 +19,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 let server: Server | undefined;
 let io: ChatSocketServer | undefined;
 let isShuttingDown = false;
+let stopEmailWorker: (() => Promise<void>) | undefined;
 
 const shutdown = async (reason: string, exitCode: number): Promise<void> => {
   if (isShuttingDown) {
@@ -27,6 +29,13 @@ const shutdown = async (reason: string, exitCode: number): Promise<void> => {
   console.error(`Shutting down: ${reason}`);
 
   const closeDatabase = async (): Promise<void> => {
+    if (stopEmailWorker) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([stopEmailWorker(), new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error("Timeout")), 25000); })]);
+      } catch { console.error("[EMAIL] Worker shutdown exceeded deadline or failed"); }
+      finally { if (timeout) clearTimeout(timeout); }
+    }
     if (mongoose.connection.readyState !== 0) {
       await mongoose.disconnect();
     }
@@ -62,6 +71,15 @@ const shutdown = async (reason: string, exitCode: number): Promise<void> => {
 };
 
 const startServer = async (): Promise<void> => {
+  if (process.env.SMTP_VERIFY_ON_STARTUP === "true") {
+    // Keep unrelated APIs available if email is down. The email check CLI is fail-fast.
+    try {
+      await EmailService.verify();
+      console.log("[EMAIL] SMTP verified");
+    } catch {
+      console.error("[EMAIL] SMTP unavailable at startup; email requests will report delivery errors");
+    }
+  }
   await connectDB();
   server = createServer(app);
   io = initializeSocket(server);
@@ -70,7 +88,7 @@ const startServer = async (): Promise<void> => {
    * Workers may depend on MongoDB and Socket.IO.
    * Start them only after both are initialized.
    */
-  await import("./workers/index.js");
+  stopEmailWorker = (await import("./workers/index.js")).stopEmailWorker;
 
   startCartCronJobs();
   startBookingCronJobs();

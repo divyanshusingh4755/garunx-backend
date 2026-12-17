@@ -1,3 +1,5 @@
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
+import { withResearchEmailEvent } from "./family-research-email-outbox.service.js";
 import { Types } from "mongoose";
 import { FamilyMember, type IFamilyMember } from "../models/family-member.model.js";
 import { FamilyResearchRequest } from "../models/family-research-request.model.js";
@@ -175,7 +177,7 @@ export class FamilyResearchCompletionService {
         let completedRequest;
 
         try {
-            completedRequest = await FamilyResearchRequest.findOneAndUpdate(
+            completedRequest = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED, session => FamilyResearchRequest.findOneAndUpdate(
                 {
                     _id: requestObjectId,
                     status: "IN_PROGRESS",
@@ -195,8 +197,9 @@ export class FamilyResearchCompletionService {
                 {
                     new: true,
                     runValidators: true,
+                    session,
                 },
-            );
+            ).exec(), result => result?._id.toString() ?? null);
 
         } catch (error: unknown) {
             if ((error as { code?: number })?.code === 11000) {

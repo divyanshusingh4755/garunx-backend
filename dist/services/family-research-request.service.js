@@ -1,3 +1,5 @@
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
+import { withResearchEmailEvent } from "./family-research-email-outbox.service.js";
 import { Types } from "mongoose";
 import { FamilyMember } from "../models/family-member.model.js";
 import { Booking } from "../models/booking.model.js";
@@ -134,22 +136,27 @@ export class FamilyResearchRequestService {
         // 5. Get current price from admin configuration.
         const pricing = await FamilyResearchConfigService.getActivePricing();
         // 6. Create research request.
-        const researchRequest = await FamilyResearchRequest.create({
-            treeOwnerId: treeOwnerObjectId,
-            customerId: new Types.ObjectId(access.customerId),
-            createdBy: new Types.ObjectId(access.createdBy),
-            bookingId: access.bookingId ? new Types.ObjectId(access.bookingId) : null,
-            relatedToMemberId: relatedMemberObjectId,
-            relationshipToMember,
-            description: normalizedDescription,
-            status: "PENDING_PAYMENT",
-            amount: pricing.amount,
-            currency: pricing.currency,
-            payment: {
-                status: "PENDING",
-                provider: "CASHFREE",
-            },
-        }).catch((error) => {
+        const researchRequest = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_CREATED, async (session) => {
+            const [created] = await FamilyResearchRequest.create([{
+                    treeOwnerId: treeOwnerObjectId,
+                    customerId: new Types.ObjectId(access.customerId),
+                    createdBy: new Types.ObjectId(access.createdBy),
+                    bookingId: access.bookingId ? new Types.ObjectId(access.bookingId) : null,
+                    relatedToMemberId: relatedMemberObjectId,
+                    relationshipToMember,
+                    description: normalizedDescription,
+                    status: "PENDING_PAYMENT",
+                    amount: pricing.amount,
+                    currency: pricing.currency,
+                    payment: {
+                        status: "PENDING",
+                        provider: "CASHFREE",
+                    },
+                }], { session });
+            if (!created)
+                throw new Error("Failed to create research request");
+            return created;
+        }, created => created._id.toString()).catch((error) => {
             if (error?.code === 11000) {
                 throw new HttpError(409, "A research request for this family member is already pending");
             }

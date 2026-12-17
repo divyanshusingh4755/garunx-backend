@@ -31,9 +31,10 @@ export const updateMyNotificationPreferences = async (req, res) => {
                 message: "Unauthorized",
             });
         }
-        const { categories, channels } = req.body;
+        const { categories, channels, promotionalEmailConsent } = req.body;
         const preference = await NotificationPreferenceService.updatePreferences({
             userId,
+            ...(typeof promotionalEmailConsent === "boolean" && { promotionalEmailConsent }),
             ...(categories && { categories }),
             ...(channels && { channels }),
         });

@@ -1,3 +1,4 @@
+import { BookingEmailService } from "../services/booking-email.service.js";
 import { Types } from "mongoose";
 import { DOMAIN_EVENTS } from "./domain-events.js";
 import { NotificationService } from "../services/notification.service.js";
@@ -24,10 +25,32 @@ export class NotificationEventHandler {
             case DOMAIN_EVENTS.BOOKING_CANCELLED: return this.handleBookingCancelled({ eventId, payload });
             case DOMAIN_EVENTS.BOOKING_STARTED: return this.handleBookingStarted({ eventId, payload });
             case DOMAIN_EVENTS.BOOKING_COMPLETED: return this.handleBookingCompleted({ eventId, payload });
+            case DOMAIN_EVENTS.FAMILY_RESEARCH_CREATED:
+            case DOMAIN_EVENTS.FAMILY_RESEARCH_PAYMENT_CONFIRMED:
+            case DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED:
+            case DOMAIN_EVENTS.FAMILY_RESEARCH_CANCELLED:
+            case DOMAIN_EVENTS.FAMILY_RESEARCH_REFUND_PENDING:
+                return (await import("../services/family-research-email.service.js")).FamilyResearchEmailService.handle(params);
+            case DOMAIN_EVENTS.FAMILY_TREE_INVITATION_CREATED:
+            case DOMAIN_EVENTS.FAMILY_TREE_INVITATION_ACCEPTED:
+            case DOMAIN_EVENTS.FAMILY_TREE_INVITATION_REJECTED:
+            case DOMAIN_EVENTS.FAMILY_TREE_JOIN_REQUESTED:
+            case DOMAIN_EVENTS.FAMILY_TREE_JOIN_APPROVED:
+            case DOMAIN_EVENTS.FAMILY_TREE_JOIN_REJECTED:
+                return (await import("../services/family-tree-notification.service.js")).FamilyTreeNotificationService.handle(params);
             case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_ADDED: return this.handleFamilyTreeMemberAdded({ eventId, payload });
             case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_UPDATED: return this.handleFamilyTreeMemberUpdated({ eventId, payload });
             case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_DELETED: return this.handleFamilyTreeMemberDeleted({ eventId, payload });
             case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_RESTORED: return this.handleFamilyTreeMemberRestored({ eventId, payload });
+            case DOMAIN_EVENTS.COUPON_ASSIGNED:
+            case DOMAIN_EVENTS.REFERRAL_REWARD_AWARDED:
+            case DOMAIN_EVENTS.COUPON_PROMOTION_REQUESTED:
+                return (await import("../services/promotion-notification.service.js")).PromotionNotificationService.handle(params);
+            case DOMAIN_EVENTS.QUERY_CREATED:
+            case DOMAIN_EVENTS.QUERY_UNASSIGNED_REPLY:
+            case DOMAIN_EVENTS.QUERY_IN_PROGRESS:
+            case DOMAIN_EVENTS.REVIEW_VISIBILITY_CHANGED:
+                return (await import("../services/support-email.service.js")).SupportEmailService.handle(params);
             case DOMAIN_EVENTS.REVIEW_CREATED: return this.handleReviewCreated({ eventId, payload });
             case DOMAIN_EVENTS.REVIEW_REMOVED_BY_ADMIN: return this.handleReviewRemovedByAdmin({ eventId, payload });
             case DOMAIN_EVENTS.QUERY_ADMIN_REPLIED: return this.handleQueryAdminReplied({ eventId, payload });
@@ -42,14 +65,16 @@ export class NotificationEventHandler {
             // PAYMENT_SUCCESS is intentionally not mapped to another end-user notification right now.
             //Successful payment already emits BOOKING_CONFIRMED, avoiding duplicate "payment successful" + "booking confirmed" notifications for the same action.
             case DOMAIN_EVENTS.PAYMENT_SUCCESS: return { handled: true, notificationCreated: false };
-            // Wallet events are recorded for financial tracking.
-            // Family research refunds have their own notification.
             case DOMAIN_EVENTS.WALLET_CREDITED:
             case DOMAIN_EVENTS.WALLET_DEBITED:
-                return {
-                    handled: true,
-                    notificationCreated: false,
-                };
+                return (await import("../services/wallet-notification.service.js")).WalletNotificationService.handleWallet(params);
+            case DOMAIN_EVENTS.WITHDRAWAL_REQUESTED:
+            case DOMAIN_EVENTS.WITHDRAWAL_APPROVED:
+            case DOMAIN_EVENTS.WITHDRAWAL_PROCESSING:
+            case DOMAIN_EVENTS.WITHDRAWAL_REJECTED:
+            case DOMAIN_EVENTS.WITHDRAWAL_CANCELLED:
+            case DOMAIN_EVENTS.WITHDRAWAL_PAID:
+                return (await import("../services/wallet-notification.service.js")).WalletNotificationService.handleWithdrawal(params);
             default:
                 throw new Error(`No notification handler registered for event ${eventType}`);
         }
@@ -94,16 +119,18 @@ export class NotificationEventHandler {
         const bookingId = this.requireObjectId(payload, "bookingId");
         const userId = this.requireObjectId(payload, "userId");
         const bookingReference = this.requireString(payload, "bookingReference");
-        const scheduledAt = this.requireDate(payload, "scheduledAt");
-        return NotificationService.createFromTemplate({
+        const scheduledAt = this.optionalDate(payload, "scheduledAt");
+        const result = await NotificationService.createFromTemplate({
             recipientId: userId,
             recipientRole: Role.USER,
             templateCode: "BOOKING_CONFIRMED",
-            variables: { bookingReference, scheduledAt },
+            variables: { bookingReference, scheduledAt: scheduledAt ?? "To be scheduled" },
             referenceId: bookingId,
             dedupeKey: `OUTBOX-${eventId}-USER-${userId}`,
             channels: { email: true, push: true },
         });
+        await BookingEmailService.queueBeneficiary(bookingId, eventId, "confirmed", scheduledAt);
+        return result;
     }
     static async handleBookingAssignmentRequested(params) {
         const { eventId, payload } = params;
@@ -127,8 +154,9 @@ export class NotificationEventHandler {
         const bookingId = this.requireObjectId(payload, "bookingId");
         const userId = this.requireObjectId(payload, "userId");
         const bookingReference = this.requireString(payload, "bookingReference");
-        const scheduledAt = this.requireDate(payload, "scheduledAt");
-        return NotificationService.createFromTemplate({
+        const scheduledAt = this.optionalDate(payload, "scheduledAt") ?? "To be scheduled";
+        const coordinatorId = this.optionalObjectId(payload, "coordinatorId");
+        const result = await NotificationService.createFromTemplate({
             recipientId: userId,
             recipientRole: Role.USER,
             templateCode: "BOOKING_ASSIGNED",
@@ -137,6 +165,13 @@ export class NotificationEventHandler {
             dedupeKey: `OUTBOX-${eventId}-USER-${userId}`,
             channels: { email: true, push: true },
         });
+        if (coordinatorId)
+            await NotificationService.createFromTemplate({
+                recipientId: coordinatorId, recipientRole: Role.COORDINATOR, templateCode: "COORDINATOR_BOOKING_ASSIGNED",
+                variables: { bookingReference, scheduledAt }, referenceId: bookingId,
+                dedupeKey: `OUTBOX-${eventId}-COORDINATOR-${coordinatorId}`, channels: { email: true, push: true },
+            });
+        return result;
     }
     static async handleBookingRescheduled(params) {
         const { eventId, payload } = params;
@@ -182,7 +217,9 @@ export class NotificationEventHandler {
                 channels: { email: true, push: true },
             }));
         }
-        return Promise.all(jobs);
+        const result = await Promise.all(jobs);
+        await BookingEmailService.queueBeneficiary(bookingId, eventId, "rescheduled", scheduledAt);
+        return result;
     }
     static async handleBookingCancelled(params) {
         const { eventId, payload } = params;
@@ -213,7 +250,9 @@ export class NotificationEventHandler {
                 channels: { email: true, push: true },
             }));
         }
-        return Promise.all(jobs);
+        const result = await Promise.all(jobs);
+        await BookingEmailService.queueBeneficiary(bookingId, eventId, "cancelled");
+        return result;
     }
     static async handleBookingStarted(params) {
         const { eventId, payload } = params;
@@ -231,7 +270,7 @@ export class NotificationEventHandler {
             },
             referenceId: bookingId,
             dedupeKey: `OUTBOX-${eventId}-USER-${userId}`,
-            channels: { email: false, push: true },
+            channels: { email: true, push: true },
         });
     }
     static async handleBookingCompleted(params) {
@@ -240,7 +279,7 @@ export class NotificationEventHandler {
         const userId = this.requireObjectId(payload, "userId");
         const bookingReference = this.requireString(payload, "bookingReference");
         const completedAt = this.optionalDate(payload, "completedAt");
-        return NotificationService.createFromTemplate({
+        const result = await NotificationService.createFromTemplate({
             recipientId: userId,
             recipientRole: Role.USER,
             templateCode: "BOOKING_COMPLETED",
@@ -252,6 +291,8 @@ export class NotificationEventHandler {
             dedupeKey: `OUTBOX-${eventId}-USER-${userId}`,
             channels: { email: true, push: true },
         });
+        await BookingEmailService.queueBeneficiary(bookingId, eventId, "completed");
+        return result;
     }
     static getActorLabel(payload) {
         const source = payload.source;
@@ -284,7 +325,7 @@ export class NotificationEventHandler {
             variables: { fullName, actorLabel, bookingContext },
             referenceId: familyMemberId,
             dedupeKey: `OUTBOX-${eventId}-USER-${ownerId}`,
-            channels: { email: false, push: true },
+            channels: { email: true, push: true },
         });
     }
     static async handleFamilyTreeMemberUpdated(params) {
@@ -308,7 +349,7 @@ export class NotificationEventHandler {
             },
             referenceId: familyMemberId,
             dedupeKey: `OUTBOX-${eventId}-USER-${ownerId}`,
-            channels: { email: false, push: true },
+            channels: { email: true, push: true },
         });
     }
     static async handleFamilyTreeMemberDeleted(params) {
@@ -343,7 +384,7 @@ export class NotificationEventHandler {
             variables: { fullName, actorLabel, bookingContext },
             referenceId: familyMemberId,
             dedupeKey: `OUTBOX-${eventId}-USER-${ownerId}`,
-            channels: { email: false, push: true },
+            channels: { email: true, push: true },
         });
     }
     static async handleReviewCreated(params) {
@@ -364,7 +405,7 @@ export class NotificationEventHandler {
             variables: { bookingReference, rating },
             referenceId: reviewId,
             dedupeKey: `OUTBOX-${eventId}-${recipientRole}-${revieweeId}`,
-            channels: { email: false, push: true },
+            channels: { email: true, push: true },
         });
     }
     static async handleReviewRemovedByAdmin(params) {
@@ -425,7 +466,7 @@ export class NotificationEventHandler {
             variables: { queryReference, subject },
             referenceId: queryId,
             dedupeKey: `OUTBOX-${eventId}-ADMIN-${assignedAdminId}`,
-            channels: { email: false, push: true },
+            channels: { email: true, push: true },
         });
     }
     static async handleQueryAssigned(params) {
@@ -441,7 +482,7 @@ export class NotificationEventHandler {
             variables: { queryReference, subject },
             referenceId: queryId,
             dedupeKey: `OUTBOX-${eventId}-ADMIN-${assignedAdminId}`,
-            channels: { email: false, push: true },
+            channels: { email: true, push: true },
         });
     }
     static async handleQueryResolved(params) {

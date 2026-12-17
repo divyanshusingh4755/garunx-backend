@@ -1,3 +1,4 @@
+import { AccountEmailService } from "./account-email.service.js";
 import bcrypt from "bcrypt";
 import { User } from "../models/user.model.js";
 import { Role } from "../types/rbac.js";
@@ -6,7 +7,8 @@ import jwt from "jsonwebtoken";
 import { Session } from "../models/session.model.js";
 import { Counter } from "../models/counter.model.js";
 import crypto from "crypto";
-import nodemailer from "nodemailer";
+import { EmailService, EmailDeliveryError } from "../utils/sendEmail.js";
+import { generateOtp, otpDigest, generateGrant, grantDigest, OTP_TTL_MS, OTP_COOLDOWN_MS, OTP_MAX_ATTEMPTS, GRANT_TTL_MS } from "../utils/emailOtp.js";
 import { generateUniqueCode } from "../utils/generateUniqueCode.js";
 import { ApprovalStatus, AvailabilityStatus, VerificationStatus } from "../types/enums.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
@@ -53,6 +55,12 @@ class AuthService {
         await query;
         const userObject = user.toObject();
         delete userObject.password;
+        delete userObject.otp;
+        delete userObject.otpExpiresAt;
+        delete userObject.resetPasswordToken;
+        delete userObject.resetPasswordExpires;
+        delete userObject.otpAttempts;
+        delete userObject.resetOtpAttempts;
         return {
             user: userObject,
             accessToken,
@@ -60,26 +68,26 @@ class AuthService {
         };
     }
     static async registerUser(role, password, userEmail, phoneNumber) {
+        if (!userEmail)
+            throw new Error("Email is required for OTP delivery");
         const session = await mongoose.startSession();
         session.startTransaction();
         try {
             if (role === Role.ADMIN) {
                 throw new Error("Admin registration is not allowed through public registration");
             }
-            let finalEmail = userEmail?.toLowerCase();
-            let finalNumber = phoneNumber;
-            const query = [];
-            if (finalEmail)
-                query.push({ email: finalEmail, role: role });
-            if (finalNumber)
-                query.push({ phoneNumber: finalNumber, role: role });
-            if (query.length === 0) {
-                throw new Error("Email or Phone Number is required for registration.");
-            }
-            const existingUser = await User.findOne({ $or: query }).session(session);
-            // Block only if the registration journey is 100% finished
-            if (existingUser && existingUser.isComplete) {
-                throw new Error(`You are already a registered ${role}. Please login instead.`);
+            const finalEmail = userEmail.toLowerCase();
+            const finalNumber = phoneNumber;
+            const query = { email: finalEmail, role };
+            const existingUser = await User.findOne(query).select("+otpExpiresAt").session(session);
+            if (existingUser && !existingUser.isActive)
+                throw new Error("Account is deactivated");
+            if (existingUser?.isComplete)
+                throw new Error("Account is already registered. Please login instead.");
+            if (existingUser?.isOtpVerified)
+                throw new Error("Registration already verified. Please complete your profile or request a new OTP.");
+            if (existingUser?.otpExpiresAt && existingUser.otpExpiresAt.getTime() > Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) {
+                throw Object.assign(new Error("Please wait before requesting another code"), { statusCode: 429 });
             }
             // Hash Password
             let hashedPassword;
@@ -88,9 +96,10 @@ class AuthService {
                 hashedPassword = await bcrypt.hash(password, salt);
             }
             // Generate OTP only if NOT a social login
-            const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-            const otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
-            const filter = existingUser ? { _id: existingUser._id } : { $or: query };
+            const generatedOtp = generateOtp();
+            const digest = otpDigest("register", finalEmail, role, generatedOtp);
+            const otpExpiresAt = new Date(Date.now() + OTP_TTL_MS);
+            const filter = existingUser ? { _id: existingUser._id } : query;
             let userReference = existingUser?.userReference;
             if (!userReference) {
                 const counter = await Counter.findOneAndUpdate({ id: "userId" }, { $inc: { seq: 1 } }, { new: true, upsert: true, session });
@@ -100,7 +109,8 @@ class AuthService {
             const user = (await User.findOneAndUpdate(filter, {
                 role,
                 userReference,
-                otp: generatedOtp,
+                otp: digest,
+                otpAttempts: 0,
                 otpExpiresAt,
                 isOtpVerified: false, // Always false for manual registration until OTP check
                 ...(finalNumber && { phoneNumber: finalNumber }),
@@ -112,11 +122,13 @@ class AuthService {
                 },
             }, { session, upsert: true, new: true, runValidators: true }));
             await session.commitTransaction();
+            await this.deliverOtp(user._id.toString(), finalEmail, role, generatedOtp, digest, "register");
             await RedisCacheService.deleteByPattern(CacheKeys.userListPattern());
             return user;
         }
         catch (error) {
-            await session.abortTransaction();
+            if (session.inTransaction())
+                await session.abortTransaction();
             if (error.code === 11000) {
                 throw new Error("A verified user this phone number or email is already exists.");
             }
@@ -161,123 +173,84 @@ class AuthService {
             throw error;
         }
     }
-    static async verifyOtp(userId, otp, email) {
-        // Registration OTP verification
+    static async deliverOtp(userId, email, role, otp, digest, purpose) {
+        try {
+            await EmailService.sendOtp(email, otp, purpose, role);
+        }
+        catch {
+            // Compare-and-clear: never clear a newer challenge issued by another request.
+            try {
+                if (purpose === "register") {
+                    await User.updateOne({ _id: userId, otp: digest }, { $set: { otp: null, otpExpiresAt: null } });
+                }
+                else {
+                    await User.updateOne({ _id: userId, resetPasswordToken: digest }, { $set: { resetPasswordToken: null, resetPasswordExpires: null, isResetVerified: false } });
+                }
+            }
+            catch {
+                console.error("[AUTH EMAIL] Failed to invalidate undelivered challenge");
+            }
+            throw new EmailDeliveryError();
+        }
+    }
+    static async verifyOtp(userId, otp, email, role) {
+        const invalid = () => new Error("OTP is invalid or has expired. Please request a new code.");
         if (userId) {
-            const user = await User.findById(userId);
+            const account = await User.findOne({ _id: userId, isComplete: false, isActive: true });
+            if (!account?.email)
+                throw invalid();
+            const digest = otpDigest("register", account.email, account.role, otp);
+            const registrationToken = generateGrant();
+            const filter = { _id: account._id, email: account.email, role: account.role, isComplete: false, isActive: true, otpExpiresAt: { $gt: new Date() }, otpAttempts: { $lt: OTP_MAX_ATTEMPTS } };
+            const user = await User.findOneAndUpdate({ ...filter, otp: digest }, { $set: { isOtpVerified: true, otp: grantDigest("profile", registrationToken), otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS) } }, { new: true, includeResultMetadata: false });
             if (!user) {
-                throw new Error("User not found.");
+                await User.updateOne({ ...filter, otp: { $regex: "^register:v1:" } }, { $inc: { otpAttempts: 1 } });
+                throw invalid();
             }
-            if (!user.otp) {
-                throw new Error("No OTP was requested for this account.");
-            }
-            if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
-                user.otp = null;
-                user.otpExpiresAt = null;
-                await user.save();
-                throw new Error("OTP has expired. Please request a new one.");
-            }
-            if (user.otp !== otp) {
-                throw new Error("Invalid OTP.");
-            }
-            user.isOtpVerified = true;
-            user.verifiedPhoneNumber = user.phoneNumber ?? null;
-            user.otp = null;
-            user.otpExpiresAt = null;
-            await user.save();
-            return user;
+            await this.invalidateUserCache(user._id.toString());
+            return { user, registrationToken };
         }
-        // Forgot-password OTP verification
-        if (email) {
-            const hashedToken = crypto.createHash("sha256").update(otp).digest("hex");
-            const user = await User.findOne({
-                email: email.toLowerCase(),
-                resetPasswordToken: hashedToken,
-                resetPasswordExpires: { $gt: new Date() },
-            });
-            if (!user) {
-                throw new Error("OTP is invalid or has expired");
-            }
-            user.isResetVerified = true;
-            // Do not clear these here.
-            // resetPassword() still needs the expiry.
-            await user.save();
-            return user;
+        if (!email)
+            throw invalid();
+        const accounts = await User.find({ email: email.toLowerCase(), isActive: true, isComplete: true, ...(role && { role }) }).limit(2);
+        // Older callers may omit role only when there is exactly one account.
+        if (accounts.length !== 1)
+            throw invalid();
+        const account = accounts[0];
+        const accountEmail = account.email;
+        if (!accountEmail)
+            throw invalid();
+        const digest = otpDigest("reset", accountEmail, account.role, otp);
+        const resetToken = generateGrant();
+        const filter = { _id: account._id, email: accountEmail, role: account.role, isActive: true, isComplete: true, resetPasswordExpires: { $gt: new Date() }, resetOtpAttempts: { $lt: OTP_MAX_ATTEMPTS }, isResetVerified: false };
+        const user = await User.findOneAndUpdate({ ...filter, resetPasswordToken: digest }, { $set: { isResetVerified: true, resetPasswordToken: grantDigest("reset", resetToken), resetPasswordExpires: new Date(Date.now() + GRANT_TTL_MS) } }, { new: true, includeResultMetadata: false });
+        if (!user) {
+            await User.updateOne({ ...filter, resetPasswordToken: { $regex: "^reset:v1:" } }, { $inc: { resetOtpAttempts: 1 } });
+            throw invalid();
         }
-        throw new Error("Invalid verification type.");
+        return { user, resetToken };
     }
     static async resendOtp(userId, email, role) {
-        const expiryTime = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
         if (userId) {
-            // Find the specific document by ID
-            const user = await User.findById(userId);
+            const account = await User.findOne({ _id: userId, isComplete: false, isActive: true });
+            if (!account?.email)
+                throw new Error("Email registration not found");
+            const otp = generateOtp();
+            const digest = otpDigest("register", account.email, account.role, otp);
+            const user = await User.findOneAndUpdate({
+                _id: account._id, email: account.email, isComplete: false, isActive: true,
+                $and: [
+                    { $or: [{ otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) } }] },
+                    { $or: [{ isOtpVerified: false }, { otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date() } }] },
+                ],
+            }, { $set: { otp: digest, otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0, isOtpVerified: false } }, { new: true });
             if (!user)
-                throw new Error("User not found. Please restart registration.");
-            // Safety check: Don't resend if they already finished everything
-            if (user.isComplete) {
-                throw new Error("Account is already fully registered. Please login instead.");
-            }
-            // Update the existing document with new OTP
-            const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
-            user.otp = newOtp;
-            user.otpExpiresAt = expiryTime;
-            user.isOtpVerified = false;
-            await user.save();
-            // Trigger your SMS provider here (using user.phoneNumber)
-            console.log(`Resending OTP ${newOtp} to ${user.phoneNumber}`);
-            return {
-                success: true,
-                message: "OTP resent successfully via SMS",
-                otp: newOtp,
-            };
+                throw Object.assign(new Error("Please wait before requesting another code"), { statusCode: 429 });
+            await this.deliverOtp(userId, account.email, account.role, otp, digest, "register");
+            return { success: true, message: "A new verification code has been sent to your email" };
         }
-        if (email) {
-            if (!role) {
-                throw new Error("Role is required when resending a password reset OTP.");
-            }
-            const user = await User.findOne({ email: email.toLowerCase(), role });
-            if (!user)
-                throw new Error("User not found. Please restart registration.");
-            // Generate 6-digit OTP
-            // const otp = crypto.randomInt(100000, 1000000).toString();
-            // For testing
-            const otp = "111111";
-            // Save to user document (using your existing 15-min expiry logic)
-            const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
-            user.resetPasswordToken = hashedOtp;
-            user.resetPasswordExpires = expiryTime;
-            user.isResetVerified = false;
-            await user.save();
-            // const { email, role } = user;
-            // // Configure Mailer
-            // const transporter = nodemailer.createTransport({
-            //     service: "gmail",
-            //     auth: {
-            //         user: process.env.EMAIL_USER,
-            //         pass: process.env.EMAIL_PASS
-            //     }
-            // });
-            // const mailOptions = {
-            //     from: process.env.EMAIL_USER,
-            //     to: email,
-            //     subject: `Reset Password Code for ${role}`,
-            //     html: `
-            //     <div style="font-family: sans-serif; padding: 20px;">
-            //         <h3>Password Reset Request</h3>
-            //         <p>You requested to reset your password for your <b>${role}</b> account.</p>
-            //         <p>Your 6-digit verification code is: <h2 style="color: #007bff;">${otp}</h2></p>
-            //         <p>This code will expire in 15 minutes.</p>
-            //         <p>If you didn't request this, please ignore this email.</p>
-            //     </div>
-            // `
-            // };
-            // await transporter.sendMail(mailOptions);
-            return {
-                success: true,
-                message: "Reset code sent to your email",
-                otp: otp,
-            };
-        }
+        if (email && role)
+            return this.forgotPassword(email, role);
         throw new Error("Invalid resend type.");
     }
     static async loginUser(identifier, role, password, userAgent, ip) {
@@ -378,68 +351,47 @@ class AuthService {
         }
     }
     static async forgotPassword(email, role) {
+        const normalized = email.toLowerCase();
+        const otp = generateOtp();
+        const digest = otpDigest("reset", normalized, role, otp);
+        const user = await User.findOneAndUpdate({
+            email: normalized, role, isActive: true, isComplete: true,
+            $and: [
+                { $or: [{ resetPasswordExpires: null }, { resetPasswordExpires: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) } }] },
+                { $or: [{ isResetVerified: false }, { resetPasswordExpires: null }, { resetPasswordExpires: { $lte: new Date() } }, { resetPasswordToken: { $not: /^reset:grant:v1:/ } }] },
+            ],
+        }, { $set: { resetPasswordToken: digest, resetPasswordExpires: new Date(Date.now() + OTP_TTL_MS), resetOtpAttempts: 0, isResetVerified: false } }, { new: true });
+        const result = { success: true, message: "If an eligible account exists, a reset code will be sent to its email." };
+        if (user)
+            await this.deliverOtp(user._id.toString(), normalized, role, otp, digest, "reset");
+        return result;
+    }
+    static async resetPassword(userId, newPassword, resetToken) {
+        const digest = grantDigest("reset", resetToken);
+        const password = await bcrypt.hash(newPassword, 10);
+        const session = await mongoose.startSession();
+        let user;
         try {
-            //Find specific user for this email AND role
-            const user = await User.findOne({ email: email.toLowerCase(), role });
-            if (!user) {
-                throw new Error(`No ${role} account found with this email.`);
-            }
-            // Generate 6-digit OTP
-            // const otp = crypto.randomInt(100000, 1000000).toString();
-            // For testing
-            const otp = "111111";
-            // Save to user document (using your existing 15-min expiry logic)
-            const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
-            user.resetPasswordToken = hashedOtp;
-            user.resetPasswordExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
-            user.isResetVerified = false;
-            await user.save();
-            // // Configure Mailer
-            // const transporter = nodemailer.createTransport({
-            //     service: "gmail",
-            //     auth: {
-            //         user: process.env.EMAIL_USER,
-            //         pass: process.env.EMAIL_PASS
-            //     }
-            // });
-            // const mailOptions = {
-            //     from: process.env.EMAIL_USER,
-            //     to: email,
-            //     subject: `Reset Password Code for ${role}`,
-            //     html: `
-            //     <div style="font-family: sans-serif; padding: 20px;">
-            //         <h3>Password Reset Request</h3>
-            //         <p>You requested to reset your password for your <b>${role}</b> account.</p>
-            //         <p>Your 6-digit verification code is: <h2 style="color: #007bff;">${otp}</h2></p>
-            //         <p>This code will expire in 15 minutes.</p>
-            //         <p>If you didn't request this, please ignore this email.</p>
-            //     </div>
-            // `
-            // };
-            // await transporter.sendMail(mailOptions);
-            return {
-                success: true,
-                otp: otp,
-                message: "Reset code sent to your email",
-            };
+            session.startTransaction();
+            const updated = await User.findOneAndUpdate({
+                _id: userId, isActive: true, isComplete: true, isResetVerified: true,
+                resetPasswordToken: digest, resetPasswordExpires: { $gt: new Date() },
+            }, { $set: { password, isResetVerified: false, resetPasswordToken: null, resetPasswordExpires: null, resetOtpAttempts: 0 } }, { new: true, session });
+            if (!updated)
+                throw new Error("Action unauthorized or session expired. Please verify your OTP again.");
+            user = updated;
+            await Session.deleteMany({ userId: user._id }, { session });
+            await session.commitTransaction();
         }
         catch (error) {
-            throw new Error(error.message || "Failed to send reset email");
+            if (session.inTransaction())
+                await session.abortTransaction();
+            throw error;
         }
-    }
-    static async resetPassword(userId, newPassword) {
-        const user = await User.findOne({ _id: userId, isResetVerified: true, resetPasswordExpires: { $gt: new Date() } });
-        if (!user) {
-            throw new Error("Action unauthorized or session expired. Please verify your OTP again.");
+        finally {
+            await session.endSession();
         }
-        const salt = await bcrypt.genSalt(10);
-        user.password = await bcrypt.hash(newPassword, salt);
-        user.isResetVerified = false;
-        user.resetPasswordToken = null;
-        user.resetPasswordExpires = null;
-        await user.save();
-        // security: Invalidate all existing sessions
-        await Session.deleteMany({ userId: user._id });
+        await this.invalidateUserCache(user._id.toString());
         await this.sendAuthNotificationSafely({
             recipientId: user._id.toString(),
             recipientRole: user.role,
@@ -468,6 +420,10 @@ class AuthService {
             throw new Error("New password cannot be the same as the old one");
         const salt = await bcrypt.genSalt(10);
         user.password = await bcrypt.hash(newPassword, salt);
+        user.isResetVerified = false;
+        user.resetPasswordToken = null;
+        user.resetPasswordExpires = null;
+        user.resetOtpAttempts = 0;
         await user.save();
         // security: Invalidate all existing sessions
         await Session.deleteMany({ userId: user._id });
@@ -606,11 +562,11 @@ class AuthService {
             await session.endSession();
         }
     }
-    static async completeProfile(userId, fullName, dob, gender, referralCode, password, profileImage, userAgent, ip, email, phoneNumber, caste, gotra) {
+    static async completeProfile(userId, fullName, dob, gender, referralCode, password, profileImage, userAgent, ip, email, phoneNumber, caste, gotra, registrationToken, authenticatedUserId) {
         const session = await mongoose.startSession();
         session.startTransaction();
         try {
-            const user = await User.findById(userId).session(session);
+            const user = await User.findById(userId).select("+otp +otpExpiresAt").session(session);
             if (!user) {
                 throw new Error("User not found. Please register first.");
             }
@@ -620,6 +576,20 @@ class AuthService {
             if (user.isComplete) {
                 throw new Error("Profile is already complete.");
             }
+            if (!user.isActive)
+                throw new Error("Account is deactivated");
+            const manualGrant = user.otp?.startsWith("profile:grant:v1:");
+            if (manualGrant) {
+                if (!registrationToken || user.otp !== grantDigest("profile", registrationToken) || !user.otpExpiresAt || user.otpExpiresAt <= new Date())
+                    throw new Error("Registration verification expired. Please request a new OTP.");
+                if (!password)
+                    throw new Error("Please set your password to complete registration");
+            }
+            else if (authenticatedUserId !== userId) {
+                throw new Error("Registration verification is required. Please request a new OTP or sign in again.");
+            }
+            if (email && email.toLowerCase() !== user.email?.toLowerCase())
+                throw new Error("Verified email cannot be changed during profile completion.");
             let referredById = null;
             if (referralCode && !user.referredBy) {
                 const referrer = await User.findOne({
@@ -650,6 +620,9 @@ class AuthService {
                     dob,
                     profileImage,
                     isComplete: true,
+                    otp: null,
+                    otpExpiresAt: null,
+                    otpAttempts: 0,
                     ...(phoneNumber && { phoneNumber }),
                     ...(email && { email }),
                     ...(hashedPassword && { password: hashedPassword }),
@@ -699,6 +672,9 @@ class AuthService {
             const { password: _, ...userWithoutPassword } = updatedUser;
             await session.commitTransaction();
             await this.invalidateUserCache(updatedUser._id.toString());
+            await AccountEmailService.notify(userId, updatedUser.role, updatedUser.role === Role.COORDINATOR ? "AUTH_COORDINATOR_WELCOME" : "AUTH_WELCOME", userId, Boolean(updatedUser.email));
+            if (updatedUser.role === Role.COORDINATOR)
+                await AccountEmailService.notifyAdmins("coordinator.approve", "AUTH_COORDINATOR_PENDING_ADMIN", userId);
             // Non-blocking extra operation
             try {
                 await BookingService.linkBeneficiaryBookingsToUser(updatedUser._id.toString());
@@ -1083,6 +1059,7 @@ class AuthService {
         const adminObject = admin.toObject();
         delete adminObject.password;
         await RedisCacheService.deleteByPattern(CacheKeys.userListPattern());
+        await AccountEmailService.notify(admin._id.toString(), Role.ADMIN, "AUTH_ADMIN_CREATED", admin._id.toString(), Boolean(admin.email));
         return adminObject;
     }
     static async exportUsersToCsv(userIds) {

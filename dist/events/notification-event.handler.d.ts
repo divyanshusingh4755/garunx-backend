@@ -50,6 +50,15 @@ export declare class NotificationEventHandler {
         };
         skipped?: never;
         skipReason?: never;
+    } | {
+        skipped: boolean;
+        processed?: never;
+    } | {
+        processed: boolean;
+        skipped?: never;
+    } | {
+        skipped: boolean;
+        reason: string;
     } | ({
         notification: null;
         created: boolean;

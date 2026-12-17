@@ -96,6 +96,8 @@ export const BOOKING_NOTIFICATION_TEMPLATES = [
         category: "BOOKING",
         preferenceMode: "REQUIRED",
         title: "Booking started",
+        emailSubject: "Service started for {{bookingReference}}",
+        emailBody: "Service for booking {{bookingReference}} has started.",
         message: "Service for booking {{bookingReference}} has started.",
         pushTitle: "Service started",
         pushMessage: "Your booking {{bookingReference}} is now in progress.",
@@ -140,5 +142,9 @@ export const BOOKING_NOTIFICATION_TEMPLATES = [
         pushMessage: "₹{{refundedAmount}} refunded for {{bookingReference}}.",
         isActive: true,
     },
+    { "code": "COORDINATOR_BOOKING_ASSIGNED", "type": "BOOKING", "category": "BOOKING", "preferenceMode": "REQUIRED", "title": "Booking assigned to you", "message": "Booking {{bookingReference}} has been assigned to you. Scheduled time: {{scheduledAt}}.", "emailSubject": "Booking assigned to you", "emailBody": "Booking {{bookingReference}} has been assigned to you. Scheduled time: {{scheduledAt}}.", "pushTitle": "Booking assigned to you", "pushMessage": "Booking {{bookingReference}} has been assigned to you. Scheduled time: {{scheduledAt}}.", "isActive": true },
+    { "code": "BOOKING_24_HOUR_REMINDER", "type": "BOOKING", "category": "BOOKING", "preferenceMode": "REQUIRED", "title": "Upcoming booking reminder", "message": "Your booking {{bookingReference}} is scheduled for {{scheduledAt}}. Please check your account for details.", "emailSubject": "Upcoming booking reminder", "emailBody": "Your booking {{bookingReference}} is scheduled for {{scheduledAt}}. Please check your account for details.", "pushTitle": "Upcoming booking reminder", "pushMessage": "Your booking {{bookingReference}} is scheduled for {{scheduledAt}}. Please check your account for details.", "isActive": true },
+    { "code": "COORDINATOR_BOOKING_24_HOUR_REMINDER", "type": "BOOKING", "category": "BOOKING", "preferenceMode": "REQUIRED", "title": "Upcoming assigned booking", "message": "Your assigned booking {{bookingReference}} is scheduled for {{scheduledAt}}. Please check your account for details.", "emailSubject": "Upcoming assigned booking", "emailBody": "Your assigned booking {{bookingReference}} is scheduled for {{scheduledAt}}. Please check your account for details.", "pushTitle": "Upcoming assigned booking", "pushMessage": "Your assigned booking {{bookingReference}} is scheduled for {{scheduledAt}}. Please check your account for details.", "isActive": true },
+    { "code": "PAYMENT_EXPIRY_REMINDER", "type": "PAYMENT", "category": "PAYMENT", "preferenceMode": "REQUIRED", "title": "Payment reminder", "message": "Payment for booking {{bookingReference}} is due before {{paymentExpiresAt}}. Please sign in to complete payment if you still want the booking.", "emailSubject": "Payment reminder", "emailBody": "Payment for booking {{bookingReference}} is due before {{paymentExpiresAt}}. Please sign in to complete payment if you still want the booking.", "pushTitle": "Payment reminder", "pushMessage": "Payment for booking {{bookingReference}} is due before {{paymentExpiresAt}}. Please sign in to complete payment if you still want the booking.", "isActive": true },
 ];
 //# sourceMappingURL=booking-notifications.js.map

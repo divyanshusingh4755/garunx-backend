@@ -3,7 +3,7 @@ import { body, param, query } from "express-validator";
 import { Role } from "../types/rbac.js";
 import { login, register, resendOtp, verifyOtp, refreshToken, logout, forgotPassword, resetPassword, getUserById, getAllUsers, deactivateUser, completeProfile, updateProfile, uploadSingle, uploadMutliple, getUserByEmailOrPhone, submitVerificationDocuments, approveOrRejectDocs, changePassword, socialAuth, updateCoordinatorAvailability, getCurrentUser, updateCoordinatorSettings, updateServiceableLocations, getCoordinators, getCoordinatorById, updateCoordinatorApproval, createAdmin, exportUsersCsv, coordinatorUnavailableDates } from "../controllers/auth.controllers.js";
 import { authRateLimiter, otpRateLimiter, passwordResetRateLimiter } from "../utils/rateLimiter.js";
-import { authenticate } from "../middleware/authenticate.js";
+import { authenticate, optionalAuthenticate } from "../middleware/authenticate.js";
 import { upload } from "../middleware/upload.js";
 import { ApprovalStatus, AvailabilityStatus, Caste, Gender, Gotra, VerificationStatus } from "../types/enums.js";
 import { validate } from "../utils/validate.js";
@@ -15,9 +15,9 @@ const router = Router();
 
 // Validation Middleware
 const registerValidation = [
-  body("userEmail").optional().isEmail().withMessage("Please enter a valid email address").normalizeEmail(),
+  body("userEmail").isString().bail().isEmail().withMessage("Please enter a valid email address").normalizeEmail(),
   body("phoneNumber").optional().isMobilePhone("en-IN").withMessage("Enter valid Indian Phone Number"),
-  body("role").notEmpty().withMessage("Role is required").isIn([Role.USER, Role.COORDINATOR]).withMessage("Registration is only allowed for USER or COORDINATOR"),
+  body("role").isString().bail().notEmpty().withMessage("Role is required").isIn([Role.USER, Role.COORDINATOR]).withMessage("Registration is only allowed for USER or COORDINATOR"),
   body("password").optional().isStrongPassword({ minLength: 8, minLowercase: 1, minUppercase: 1, minNumbers: 1, minSymbols: 0 }).withMessage("Password must be at least 8 characters long and include uppercase, lowercase, and a number."),
   body().custom(({ userEmail, phoneNumber }) => {
     if (!userEmail && !phoneNumber) { throw new Error("Email or phone number is required"); }
@@ -34,9 +34,10 @@ const socialRegisterValidation = [
 ];
 
 const profileValidation = [
-  body("userId").notEmpty().withMessage("User ID is required").isMongoId().withMessage("Invalid User ID format"),
+  body("registrationToken").optional().isString().bail().matches(/^[a-f0-9]{64}$/).withMessage("Invalid registration token"),
+  body("userId").isString().bail().notEmpty().withMessage("User ID is required").isMongoId().withMessage("Invalid User ID format"),
   body("fullName").notEmpty().withMessage("Full name is required").isString().trim().isLength({ min: 2 }).withMessage("Full name must be at least 2 characters"),
-  body("email").optional().isEmail().withMessage("Please enter a valid email address").normalizeEmail(),
+  body("email").optional().isString().bail().isEmail().withMessage("Please enter a valid email address").normalizeEmail(),
   body("phoneNumber").optional().isMobilePhone("en-IN").withMessage("Enter valid Indian Phone Number"),
   body("password").optional().isStrongPassword({ minLength: 8, minLowercase: 1, minUppercase: 1, minNumbers: 1, minSymbols: 0 }).withMessage("Password must be at least 8 characters long and include uppercase, lowercase, and a number."),
   body("dob").optional().isISO8601().withMessage("DOB must be a valid date (YYYY-MM-DD)").toDate(),
@@ -146,14 +147,15 @@ export const coordinatorListValidation = [
 ];
 
 const verifyOtpValidation = [
-  body("otp").notEmpty().withMessage("OTP is required").isLength({ min: 6, max: 6 }).withMessage("OTP must be 6 digits"),
+  body("role").optional().isString().bail().isIn(Object.values(Role)).withMessage("Invalid role"),
+  body("otp").isString().bail().matches(/^\d{6}$/).withMessage("OTP must be 6 digits"),
   body().custom(({ userId, email }) => {
     if (!userId && !email) throw new Error("User ID or email is required");
     if (userId && email) throw new Error("Provide either User ID or email, not both");
     return true;
   }),
-  body("userId").optional().isMongoId().withMessage("Invalid User ID"),
-  body("email").optional().isEmail().normalizeEmail(),
+  body("userId").optional().isString().bail().isMongoId().withMessage("Invalid User ID"),
+  body("email").optional().isString().bail().isEmail().normalizeEmail(),
   validate,
 ];
 
@@ -164,9 +166,9 @@ const resendOtpValidation = [
     if (email && !role) throw new Error("Role is required for password reset OTP");
     return true;
   }),
-  body("userId").optional().isMongoId().withMessage("Invalid User ID"),
-  body("email").optional().isEmail().normalizeEmail(),
-  body("role").optional().isIn(Object.values(Role)).withMessage("Invalid role"),
+  body("userId").optional().isString().bail().isMongoId().withMessage("Invalid User ID"),
+  body("email").optional().isString().bail().isEmail().normalizeEmail(),
+  body("role").optional().isString().bail().isIn(Object.values(Role)).withMessage("Invalid role"),
   validate,
 ];
 
@@ -178,13 +180,14 @@ const loginValidation = [
 ];
 
 const forgotPasswordValidation = [
-  body("email").isEmail().withMessage("Valid email is required").normalizeEmail(),
-  body("role").notEmpty().withMessage("Role is required").isIn(Object.values(Role)).withMessage("Invalid role"),
+  body("email").isString().bail().isEmail().withMessage("Valid email is required").normalizeEmail(),
+  body("role").isString().bail().notEmpty().withMessage("Role is required").isIn(Object.values(Role)).withMessage("Invalid role"),
   validate,
 ];
 
 const resetPasswordValidation = [
-  body("userId").isMongoId().withMessage("Invalid User ID"),
+  body("resetToken").isString().bail().matches(/^[a-f0-9]{64}$/).withMessage("Valid reset token required"),
+  body("userId").isString().bail().isMongoId().withMessage("Invalid User ID"),
   body("newPassword").isStrongPassword({ minLength: 8, minLowercase: 1, minUppercase: 1, minNumbers: 1, minSymbols: 0 }).withMessage("Password must be at least 8 characters and include uppercase, lowercase, and a number"),
   validate,
 ];
@@ -255,7 +258,7 @@ const adminApplicationDecisionValidation = [
 
 
 // PUBLIC AUTH
-router.post("/register", registerValidation, register);
+router.post("/register", otpRateLimiter, registerValidation, register);
 router.post("/verify-otp", otpRateLimiter, verifyOtpValidation, verifyOtp);
 router.post("/resend-otp", otpRateLimiter, resendOtpValidation, resendOtp);
 router.post("/login", authRateLimiter, loginValidation, login);
@@ -273,7 +276,7 @@ router.post("/forgot-password", passwordResetRateLimiter, forgotPasswordValidati
 router.post("/reset-password", passwordResetRateLimiter, resetPasswordValidation, resetPassword);
 
 // PROFILE COMPLETION
-router.patch("/complete-profile", profileValidation, completeProfile);
+router.patch("/complete-profile", optionalAuthenticate, profileValidation, completeProfile);
 
 // CURRENT AUTHENTICATED USER
 router.get("/me", authenticate, getCurrentUser);

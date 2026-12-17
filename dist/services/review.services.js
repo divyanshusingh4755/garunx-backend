@@ -371,6 +371,7 @@ export class ReviewService {
                 if (reviewDocument.isDeleted) {
                     throw new Error("Deleted review cannot be moderated");
                 }
+                const previousVisibility = reviewDocument.visibility;
                 const wasContributing = reviewDocument.visibility === "PUBLISHED" && !reviewDocument.isDeleted;
                 switch (action) {
                     case "HIDE":
@@ -429,6 +430,13 @@ export class ReviewService {
                     }
                 }
                 moderatedReview = await reviewDocument.save({ session });
+                if (action !== "DELETE" && previousVisibility !== reviewDocument.visibility) {
+                    await OutboxService.createEvent({
+                        eventId: `REVIEW.VISIBILITY_CHANGED:${reviewDocument._id.toString()}:${reviewDocument.updatedAt.getTime()}`,
+                        eventType: DOMAIN_EVENTS.REVIEW_VISIBILITY_CHANGED, aggregateType: "REVIEW", aggregateId: reviewDocument._id.toString(),
+                        payload: { reviewId: reviewDocument._id.toString(), visibility: reviewDocument.visibility }, session,
+                    });
+                }
                 if (action === "DELETE") {
                     const booking = await Booking.findById(reviewDocument.bookingId).select("_id bookingReference").session(session).lean();
                     await OutboxService.createEvent({

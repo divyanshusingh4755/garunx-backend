@@ -1,3 +1,5 @@
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
+import { OutboxService } from "./outbox.service.js";
 import { createHash, randomBytes } from "node:crypto";
 import { Types } from "mongoose";
 import { FamilyMember } from "../models/family-member.model.js";
@@ -14,6 +16,27 @@ const objectId = (value, field) => {
 };
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 export class FamilyTreeAccessRequestService {
+    static async emitAccessEvent(requestId, eventType, session) {
+        await OutboxService.createEvent({
+            eventType, eventId: eventType + ":" + requestId, aggregateType: "FAMILY_TREE_ACCESS_REQUEST",
+            aggregateId: requestId, payload: { requestId }, session,
+        });
+    }
+    static async createAccessRequest(data, eventType) {
+        const session = await mongoose.startSession();
+        try {
+            return await session.withTransaction(async () => {
+                const [request] = await FamilyTreeAccessRequest.create([data], { session });
+                if (!request)
+                    throw new Error("Failed to create family tree access request");
+                await this.emitAccessEvent(request._id.toString(), eventType, session);
+                return request;
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+    }
     static getVerifiedInvitationContacts(user) {
         const email = user.email?.trim().toLowerCase();
         const phoneNumber = user.phoneNumber?.trim();
@@ -149,7 +172,7 @@ export class FamilyTreeAccessRequestService {
             throw new Error("Invitation recipient email or phone number is required");
         }
         const invitationToken = randomBytes(32).toString("hex");
-        const request = await FamilyTreeAccessRequest.create({
+        const request = await this.createAccessRequest({
             treeOwnerId: member.ownerId,
             familyMemberId: member._id,
             type: "INVITATION",
@@ -159,7 +182,7 @@ export class FamilyTreeAccessRequestService {
             createdBy: objectId(actorId, "authenticated user ID"),
             invitedEmail: invitedEmail ?? null,
             invitedPhoneNumber: invitedPhoneNumber ?? null,
-        });
+        }, DOMAIN_EVENTS.FAMILY_TREE_INVITATION_CREATED);
         return {
             requestId: request._id.toString(),
             invitationToken,
@@ -279,14 +302,14 @@ export class FamilyTreeAccessRequestService {
         if (existing) {
             throw new Error("Join request already pending");
         }
-        const request = await FamilyTreeAccessRequest.create({
+        const request = await this.createAccessRequest({
             treeOwnerId: objectId(treeOwnerId, "tree owner ID"),
             familyMemberId: objectId(familyMemberId, "family member ID"),
             requesterId: requester._id,
             type: "JOIN_REQUEST",
             status: "PENDING",
             createdBy: requester._id,
-        });
+        }, DOMAIN_EVENTS.FAMILY_TREE_JOIN_REQUESTED);
         return {
             requestId: request._id.toString(),
             status: request.status,
@@ -462,6 +485,7 @@ export class FamilyTreeAccessRequestService {
             request.decidedBy = ownerObjectId;
             request.decidedAt = new Date();
             await request.save({ session });
+            await this.emitAccessEvent(request._id.toString(), decision === "APPROVED" ? DOMAIN_EVENTS.FAMILY_TREE_JOIN_APPROVED : DOMAIN_EVENTS.FAMILY_TREE_JOIN_REJECTED, session);
             await session.commitTransaction();
             return {
                 requestId: request._id.toString(),
@@ -589,6 +613,7 @@ export class FamilyTreeAccessRequestService {
             if (result.modifiedCount !== 1) {
                 throw new Error("Invitation already processed or expired");
             }
+            await this.emitAccessEvent(request._id.toString(), DOMAIN_EVENTS.FAMILY_TREE_INVITATION_ACCEPTED, session);
             await session.commitTransaction();
             return {
                 success: true,
@@ -632,37 +657,47 @@ export class FamilyTreeAccessRequestService {
         if (recipientConditions.length === 0) {
             throw new Error("Verified email or phone number required");
         }
-        const invitation = await FamilyTreeAccessRequest.findOneAndUpdate({
-            _id: invitationId,
-            type: "INVITATION",
-            status: "PENDING",
-            invitationExpiresAt: { $gt: new Date() },
-            treeOwnerId: { $ne: userId },
-            $or: recipientConditions,
-        }, {
-            $set: {
-                status: "REJECTED",
-                requesterId: userId,
-                decidedBy: userId,
-                decidedAt: new Date(),
-                invitationTokenHash: null,
-            },
-        }, {
-            new: true,
-            runValidators: true,
-        })
-            .select("_id familyMemberId status decidedAt")
-            .lean();
-        if (!invitation) {
-            throw new Error("Invitation invalid, expired or already processed");
+        const session = await mongoose.startSession();
+        try {
+            return await session.withTransaction(async () => {
+                const invitation = await FamilyTreeAccessRequest.findOneAndUpdate({
+                    _id: invitationId,
+                    type: "INVITATION",
+                    status: "PENDING",
+                    invitationExpiresAt: { $gt: new Date() },
+                    treeOwnerId: { $ne: userId },
+                    $or: recipientConditions,
+                }, {
+                    $set: {
+                        status: "REJECTED",
+                        requesterId: userId,
+                        decidedBy: userId,
+                        decidedAt: new Date(),
+                        invitationTokenHash: null,
+                    },
+                }, {
+                    new: true,
+                    runValidators: true,
+                    session,
+                })
+                    .select("_id familyMemberId status decidedAt")
+                    .lean();
+                if (!invitation) {
+                    throw new Error("Invitation invalid, expired or already processed");
+                }
+                await this.emitAccessEvent(invitation._id.toString(), DOMAIN_EVENTS.FAMILY_TREE_INVITATION_REJECTED, session);
+                return {
+                    requestId: invitation._id.toString(),
+                    familyMemberId: invitation.familyMemberId?.toString() ?? null,
+                    status: invitation.status,
+                    decidedAt: invitation.decidedAt,
+                    accessEnabled: false,
+                };
+            });
         }
-        return {
-            requestId: invitation._id.toString(),
-            familyMemberId: invitation.familyMemberId?.toString() ?? null,
-            status: invitation.status,
-            decidedAt: invitation.decidedAt,
-            accessEnabled: false,
-        };
+        finally {
+            await session.endSession();
+        }
     }
     static async activateApprovedJoinRequest(actorId, requestId) {
         const session = await mongoose.startSession();
@@ -801,6 +836,7 @@ export class FamilyTreeAccessRequestService {
             if (!request) {
                 throw new Error("Failed to create join request");
             }
+            await this.emitAccessEvent(request._id.toString(), DOMAIN_EVENTS.FAMILY_TREE_JOIN_REQUESTED, session);
             await session.commitTransaction();
             return {
                 requestId: request._id.toString(),

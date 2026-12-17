@@ -86,6 +86,7 @@ export declare const CacheKeys: {
     readonly serviceByLocationList: (params: {
         cityIds?: string[] | undefined;
         categoryIds?: string[] | undefined;
+        searchTerm?: string | undefined;
         limit: number;
         page: number;
         isActive?: boolean | undefined;

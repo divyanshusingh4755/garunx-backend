@@ -1,3 +1,4 @@
+import { AccountEmailService } from "./account-email.service.js";
 import bcrypt from "bcrypt";
 import mongoose, { Types } from "mongoose";
 import { AdminApplication } from "../models/admin-application.model.js";
@@ -39,6 +40,8 @@ export class AdminApplicationService {
             passwordHash,
             status: "PENDING",
         });
+        await AccountEmailService.applicationEmail(application._id.toString(), "submitted");
+        await AccountEmailService.notifyAdmins("admin.create", "AUTH_ADMIN_APPLICATION_PENDING", application._id.toString());
         return {
             applicationId: application._id.toString(),
             status: application.status,
@@ -117,6 +120,7 @@ export class AdminApplicationService {
             application.passwordHash = undefined;
             await application.save({ session });
             await session.commitTransaction();
+            await AccountEmailService.applicationEmail(application._id.toString(), decision === "APPROVED" ? "approved" : "rejected");
             if (createdAdminId) {
                 try {
                     await RedisCacheService.deleteByPattern(CacheKeys.userListPattern());

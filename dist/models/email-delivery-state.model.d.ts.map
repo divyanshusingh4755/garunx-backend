@@ -1,0 +1,1 @@
+{"version":3,"file":"email-delivery-state.model.d.ts","sourceRoot":"","sources":["../../src/models/email-delivery-state.model.ts"],"names":[],"mappings":"AAGA,UAAU,sBAAsB;IAC5B,GAAG,EAAE,MAAM,CAAC;IACZ,UAAU,CAAC,EAAE,MAAM,CAAC;IACpB,UAAU,EAAE,IAAI,CAAC;IACjB,UAAU,CAAC,EAAE,IAAI,CAAC;IAClB,SAAS,EAAE,IAAI,CAAC;CACnB;AASD,eAAO,MAAM,kBAAkB;;;;;;+BAA8D,CAAC"}

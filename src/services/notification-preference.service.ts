@@ -10,6 +10,7 @@ export class NotificationPreferenceService {
             {
                 $setOnInsert: {
                     userId: new Types.ObjectId(userId),
+                    promotionalEmailConsent: false,
                     categories: { booking: true, payment: true, query: true, review: true, promotional: true, appUpdate: true, newFeature: true },
                     channels: { inApp: true, email: true, push: true },
                 },
@@ -22,14 +23,20 @@ export class NotificationPreferenceService {
 
     static async updatePreferences(params: {
         userId: string;
+        promotionalEmailConsent?: boolean;
         categories?: { booking?: boolean; payment?: boolean; query?: boolean; review?: boolean; promotional?: boolean; appUpdate?: boolean; newFeature?: boolean; };
         channels?: { inApp?: boolean; email?: boolean; push?: boolean; };
     }) {
-        const { userId, categories, channels } = params;
+        const { userId, categories, channels, promotionalEmailConsent } = params;
 
         if (!Types.ObjectId.isValid(userId)) { throw new Error("Invalid user ID"); }
 
-        const updateData: Record<string, boolean> = {};
+        const updateData: Record<string, boolean | Date> = {};
+        if (typeof promotionalEmailConsent === "boolean" || categories?.promotional === false) {
+            // Turning promotional notifications off also revokes email consent. Turning them on does not grant it.
+            updateData.promotionalEmailConsent = categories?.promotional === false ? false : promotionalEmailConsent!;
+            updateData.promotionalEmailConsentUpdatedAt = new Date();
+        }
 
         if (categories) {
             if (typeof categories.booking === "boolean") { updateData["categories.booking"] = categories.booking; }

@@ -9,6 +9,7 @@ export declare class NotificationPreferenceService {
     }>;
     static updatePreferences(params: {
         userId: string;
+        promotionalEmailConsent?: boolean;
         categories?: {
             booking?: boolean;
             payment?: boolean;

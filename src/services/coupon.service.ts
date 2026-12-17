@@ -1,7 +1,8 @@
-import { Types } from "mongoose";
+import mongoose, { Types, type HydratedDocument } from "mongoose";
 import { Coupon, type ICoupon } from "../models/coupon.model.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
-import { NotificationService } from "./notification.service.js";
+import { OutboxService } from "./outbox.service.js";
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { User } from "../models/user.model.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
@@ -83,28 +84,23 @@ export class CouponService {
     await Promise.all(operations);
   }
 
-  private static async notifyReferralCouponAssignment(params: { couponId: string; assignedUserId: string; couponCode: string; couponName: string; discount: number; discountType: "PERCENTAGE" | "FIXED"; validTill?: Date; dedupeKey: string; }): Promise<void> {
+  private static async saveWithAssignmentEvent(coupon: HydratedDocument<ICoupon>, notify: boolean) {
+    if (!notify || !coupon.assignedUserId) { await coupon.save(); return; }
+    // Mongoose transaction also resets document change tracking if the transaction retries.
     try {
-      const recipient = await User.findById(params.assignedUserId).select("_id role email");
-      if (!recipient) {
-        console.error(`[COUPON NOTIFICATION] Assigned user ${params.assignedUserId} not found`);
-        return;
-      }
-
-      const discountText = params.discountType === "PERCENTAGE" ? `${params.discount}%` : `₹${params.discount}`;
-      const validityText = params.validTill ? params.validTill.toISOString() : "No expiry date";
-
-      await NotificationService.createFromTemplate({
-        recipientId: recipient._id,
-        recipientRole: recipient.role,
-        templateCode: "REFERRAL_COUPON_ASSIGNED",
-        variables: { couponCode: params.couponCode, couponName: params.couponName, discountText, validityText },
-        referenceId: params.couponId,
-        dedupeKey: params.dedupeKey,
-        channels: { email: Boolean(recipient.email), push: true },
+      await mongoose.connection.transaction(async session => {
+        await coupon.save({ session });
+        const couponId = coupon._id.toString();
+        const recipientId = coupon.assignedUserId!.toString();
+        const templateCode = coupon.applicableOn === "REFERRAL" ? "REFERRAL_COUPON_ASSIGNED" : "COUPON_ASSIGNED";
+        await OutboxService.createEvent({
+          eventId: `COUPON.ASSIGNED:${couponId}:${recipientId}:${coupon.updatedAt.getTime()}`,
+          eventType: DOMAIN_EVENTS.COUPON_ASSIGNED, aggregateType: "COUPON", aggregateId: couponId,
+          payload: { couponId, recipientId, templateCode }, session,
+        });
       });
-    } catch (error) {
-      console.error(`[COUPON NOTIFICATION] Failed to send referral coupon notification for ${params.couponCode}:`, error);
+    } finally {
+      coupon.$session(null);
     }
   }
 
@@ -121,20 +117,7 @@ export class CouponService {
     const coupon = new Coupon({ ...couponData, couponCode: normalizedCode });
 
     await this.validateCouponReferences({ applicableOn: coupon.applicableOn, services: coupon.services, packages: coupon.packages, assignedUserId: coupon.assignedUserId ?? null });
-    await coupon.save();
-
-    if (coupon.applicableOn === "REFERRAL" && coupon.assignedUserId) {
-      await this.notifyReferralCouponAssignment({
-        couponId: coupon._id.toString(),
-        assignedUserId: coupon.assignedUserId.toString(),
-        couponCode: coupon.couponCode,
-        couponName: coupon.name,
-        discount: coupon.discount,
-        discountType: coupon.discountType,
-        ...(coupon.validTill && { validTill: coupon.validTill }),
-        dedupeKey: `COUPON:REFERRAL_ASSIGNED:${coupon._id}:${coupon.assignedUserId}:${coupon.updatedAt.getTime()}`,
-      });
-    }
+    await this.saveWithAssignmentEvent(coupon, Boolean(coupon.assignedUserId));
 
     await this.invalidateCouponCache();
     return coupon;
@@ -181,24 +164,10 @@ export class CouponService {
     if (coupon.applicableOn === "REFERRAL" && !coupon.assignedUserId) { throw new Error("assignedUserId is required for REFERRAL coupons"); }
 
     await this.validateCouponReferences({ applicableOn: coupon.applicableOn, services: coupon.services, packages: coupon.packages, assignedUserId: coupon.assignedUserId ?? null });
-    await coupon.save();
-
     const currentAssignedUserId = coupon.assignedUserId?.toString();
     const becameReferralCoupon = previousApplicableOn !== "REFERRAL" && coupon.applicableOn === "REFERRAL";
     const assignedUserChanged = currentAssignedUserId !== undefined && currentAssignedUserId !== previousAssignedUserId;
-
-    if (coupon.applicableOn === "REFERRAL" && currentAssignedUserId && (becameReferralCoupon || assignedUserChanged)) {
-      await this.notifyReferralCouponAssignment({
-        couponId: coupon._id.toString(),
-        assignedUserId: currentAssignedUserId,
-        couponCode: coupon.couponCode,
-        couponName: coupon.name,
-        discount: coupon.discount,
-        discountType: coupon.discountType,
-        ...(coupon.validTill && { validTill: coupon.validTill }),
-        dedupeKey: `COUPON:REFERRAL_ASSIGNED:${coupon._id}:${currentAssignedUserId}:${coupon.updatedAt.getTime()}`,
-      });
-    }
+    await this.saveWithAssignmentEvent(coupon, Boolean(currentAssignedUserId && (becameReferralCoupon || assignedUserChanged)));
 
     // Return the same populated structure as GET APIs.
     await coupon.populate([{ path: "services", select: "name" }, { path: "packages", select: "name" }]);

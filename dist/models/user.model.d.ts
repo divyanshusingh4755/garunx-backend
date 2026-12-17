@@ -48,6 +48,8 @@ export interface IUser extends Document {
     password?: string;
     role: Role;
     rbacRoles: Types.ObjectId[];
+    otpAttempts?: number;
+    resetOtpAttempts?: number;
     otp?: string | null;
     otpExpiresAt?: Date | null;
     isOtpVerified: boolean;

@@ -313,6 +313,18 @@ export class WalletService {
         if (!transaction) {
             throw new Error("Failed to create admin debit transaction");
         }
+        await OutboxService.createEvent({
+            eventId: `WALLET.DEBITED:${transaction._id.toString()}`,
+            eventType: DOMAIN_EVENTS.WALLET_DEBITED,
+            aggregateType: "WALLET",
+            aggregateId: wallet._id.toString(),
+            payload: {
+                walletId: wallet._id.toString(), transactionId: transaction._id.toString(),
+                ownerId: ownerId.toString(), ownerRole: params.ownerRole,
+                amount, transactionType: "ADMIN_DEBIT", balanceAfter,
+            },
+            session: params.session,
+        });
         return transaction;
     }
     // Convenience wrapper for booking refund

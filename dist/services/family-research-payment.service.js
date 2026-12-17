@@ -1,3 +1,5 @@
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
+import { withResearchEmailEvent } from "./family-research-email-outbox.service.js";
 import { Types } from "mongoose";
 import { User } from "../models/user.model.js";
 import { FamilyResearchRequest } from "../models/family-research-request.model.js";
@@ -251,7 +253,7 @@ export class FamilyResearchPaymentService {
         };
         // CASE 1:
         // Normal successful payment.
-        const normalPayment = await FamilyResearchRequest.updateOne({
+        const normalPayment = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_PAYMENT_CONFIRMED, session => FamilyResearchRequest.updateOne({
             _id: request._id,
             status: "PENDING_PAYMENT",
             "payment.orderId": orderId,
@@ -268,7 +270,8 @@ export class FamilyResearchPaymentService {
             },
         }, {
             runValidators: true,
-        });
+            session,
+        }).exec(), result => result.modifiedCount === 1 ? request._id.toString() : null);
         if (normalPayment.modifiedCount === 1) {
             await FamilyResearchNotificationService.syncNotifications(request._id.toString());
             return {
@@ -288,7 +291,7 @@ export class FamilyResearchPaymentService {
             latest.cancelledBy && latest.cancelledAt) {
             const refundId = `FR_REF_${latest._id.toString()}`;
             const reason = latest.cancellationReason || "Payment received after research cancellation";
-            const latePayment = await FamilyResearchRequest.updateOne({
+            const latePayment = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_REFUND_PENDING, session => FamilyResearchRequest.updateOne({
                 _id: latest._id,
                 status: "CANCELLED",
                 "payment.orderId": orderId,
@@ -317,7 +320,8 @@ export class FamilyResearchPaymentService {
                 },
             }, {
                 runValidators: true,
-            });
+                session,
+            }).exec(), result => result.modifiedCount === 1 ? latest._id.toString() : null);
             if (latePayment.modifiedCount === 1) {
                 await FamilyResearchNotificationService.syncNotifications(latest._id.toString());
                 return {

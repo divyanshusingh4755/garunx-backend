@@ -1,3 +1,5 @@
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
+import { withResearchEmailEvent } from "./family-research-email-outbox.service.js";
 import { Types } from "mongoose";
 import { FamilyResearchRequest } from "../models/family-research-request.model.js";
 import { CashfreeService } from "./cashfree.service.js";
@@ -142,7 +144,7 @@ export class FamilyResearchRefundService {
                 request = await this.getRequest(requestId);
             }
             else {
-                const cancelled = await FamilyResearchRequest.findOneAndUpdate({
+                const cancelled = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_CANCELLED, session => FamilyResearchRequest.findOneAndUpdate({
                     _id: request._id,
                     status: "PENDING_PAYMENT",
                     "payment.status": { $in: ["PENDING", "FAILED"] },
@@ -159,7 +161,8 @@ export class FamilyResearchRefundService {
                 }, {
                     new: true,
                     runValidators: true,
-                });
+                    session,
+                }).exec(), result => result?._id.toString() ?? null);
                 if (!cancelled) {
                     const latest = await this.getRequest(requestId);
                     if (latest.status === "CANCELLED") {
@@ -183,7 +186,7 @@ export class FamilyResearchRefundService {
         const refundId = this.generateRefundId(request._id.toString());
         const now = new Date();
         // Cancel research and raise refund request. No wallet credit or Cashfree refund occurs here.
-        const cancelled = await FamilyResearchRequest.findOneAndUpdate({
+        const cancelled = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_CANCELLED, session => FamilyResearchRequest.findOneAndUpdate({
             _id: request._id,
             status: "IN_PROGRESS",
             "payment.status": "PAID",
@@ -213,7 +216,8 @@ export class FamilyResearchRefundService {
         }, {
             new: true,
             runValidators: true,
-        });
+            session,
+        }).exec(), result => result?._id.toString() ?? null);
         if (!cancelled) {
             const latest = await this.getRequest(requestId);
             if (latest.status === "CANCELLED") {
