@@ -13,13 +13,13 @@ import { decideAdminApplication, listAdminApplications, submitAdminApplication }
 const router = Router();
 // Validation Middleware
 const registerValidation = [
-    body("userEmail").isString().bail().isEmail().withMessage("Please enter a valid email address").normalizeEmail(),
-    body("phoneNumber").optional().isMobilePhone("en-IN").withMessage("Enter valid Indian Phone Number"),
+    body("userEmail").optional().isString().bail().isEmail().withMessage("Please enter a valid email address").normalizeEmail(),
+    body("phoneNumber").optional().isString().bail().matches(/^(?:\+91|91)?[6-9]\d{9}$/).withMessage("Enter valid Indian Phone Number"),
     body("role").isString().bail().notEmpty().withMessage("Role is required").isIn([Role.USER, Role.COORDINATOR]).withMessage("Registration is only allowed for USER or COORDINATOR"),
     body("password").optional().isStrongPassword({ minLength: 8, minLowercase: 1, minUppercase: 1, minNumbers: 1, minSymbols: 0 }).withMessage("Password must be at least 8 characters long and include uppercase, lowercase, and a number."),
     body().custom(({ userEmail, phoneNumber }) => {
-        if (!userEmail && !phoneNumber) {
-            throw new Error("Email or phone number is required");
+        if (Boolean(userEmail) === Boolean(phoneNumber)) {
+            throw new Error("Provide exactly one email or phone number for registration");
         }
         return true;
     }),
@@ -36,7 +36,7 @@ const profileValidation = [
     body("userId").isString().bail().notEmpty().withMessage("User ID is required").isMongoId().withMessage("Invalid User ID format"),
     body("fullName").notEmpty().withMessage("Full name is required").isString().trim().isLength({ min: 2 }).withMessage("Full name must be at least 2 characters"),
     body("email").optional().isString().bail().isEmail().withMessage("Please enter a valid email address").normalizeEmail(),
-    body("phoneNumber").optional().isMobilePhone("en-IN").withMessage("Enter valid Indian Phone Number"),
+    body("phoneNumber").optional().isString().bail().matches(/^(?:\+91|91)?[6-9]\d{9}$/).withMessage("Enter valid Indian Phone Number"),
     body("password").optional().isStrongPassword({ minLength: 8, minLowercase: 1, minUppercase: 1, minNumbers: 1, minSymbols: 0 }).withMessage("Password must be at least 8 characters long and include uppercase, lowercase, and a number."),
     body("dob").optional().isISO8601().withMessage("DOB must be a valid date (YYYY-MM-DD)").toDate(),
     body("gender").optional().isIn(Object.values(Gender)).withMessage("Invalid gender"),

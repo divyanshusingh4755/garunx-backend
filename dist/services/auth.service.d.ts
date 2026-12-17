@@ -4,15 +4,19 @@ import type { Types } from "mongoose";
 import mongoose from "mongoose";
 import { ApprovalStatus, AvailabilityStatus, VerificationStatus, type Caste, type Gender, type Gotra } from "../types/enums.js";
 declare class AuthService {
+    private static registrationOtpTestMode;
     private static invalidateUserCache;
     private static sendAuthNotificationSafely;
     private static generateUserSession;
-    static registerUser(role: Role, password?: string, userEmail?: string, phoneNumber?: string): Promise<mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
-        _id: Types.ObjectId;
-    }> & {
-        __v: number;
-    } & {
-        id: string;
+    static registerUser(role: Role, password?: string, userEmail?: string, phoneNumber?: string): Promise<{
+        testOtp?: string;
+        user: mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        } & {
+            id: string;
+        };
     }>;
     static socialAuth(role: Role, idToken: string, email: string, userAgent?: string, ip?: string): Promise<{
         isNewUser: boolean;
@@ -26,13 +30,7 @@ declare class AuthService {
     }>;
     private static deliverOtp;
     static verifyOtp(userId: string | undefined, otp: string, email: string | undefined, role?: Role): Promise<{
-        user: mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
-            _id: Types.ObjectId;
-        }> & {
-            __v: number;
-        } & {
-            id: string;
-        };
+        user: mongoose.ModifyResult<IUser>;
         registrationToken: string;
         resetToken?: never;
     } | {

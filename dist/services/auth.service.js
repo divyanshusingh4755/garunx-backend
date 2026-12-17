@@ -1,3 +1,4 @@
+import { normalizeIndianPhone, phoneAliases, sendRegistrationSms, SmsDeliveryError } from "../utils/sendSms.js";
 import { AccountEmailService } from "./account-email.service.js";
 import bcrypt from "bcrypt";
 import { User } from "../models/user.model.js";
@@ -18,6 +19,9 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 class AuthService {
+    static registrationOtpTestMode() {
+        return process.env.NODE_ENV !== "production" && process.env.OTP_TEST_MODE === "true";
+    }
     static async invalidateUserCache(userId) {
         await Promise.all([
             RedisCacheService.delete(CacheKeys.userDetail(userId)),
@@ -68,18 +72,25 @@ class AuthService {
         };
     }
     static async registerUser(role, password, userEmail, phoneNumber) {
-        if (!userEmail)
-            throw new Error("Email is required for OTP delivery");
+        if (Boolean(userEmail) === Boolean(phoneNumber))
+            throw new Error("Provide exactly one email or phone number for registration");
         const session = await mongoose.startSession();
         session.startTransaction();
         try {
             if (role === Role.ADMIN) {
                 throw new Error("Admin registration is not allowed through public registration");
             }
-            const finalEmail = userEmail.toLowerCase();
-            const finalNumber = phoneNumber;
-            const query = { email: finalEmail, role };
-            const existingUser = await User.findOne(query).select("+otpExpiresAt").session(session);
+            const finalEmail = userEmail?.trim().toLowerCase();
+            const finalNumber = phoneNumber ? normalizeIndianPhone(phoneNumber) : undefined;
+            const identity = finalEmail ?? `sms:${finalNumber}`;
+            const query = finalEmail ? { email: finalEmail, role } : { phoneNumber: finalNumber, role };
+            const matches = await User.find(finalEmail ? query : { role, phoneNumber: { $in: phoneAliases(finalNumber) } }).select("+otpExpiresAt").limit(2).session(session);
+            if (matches.length > 1)
+                throw new Error("Duplicate accounts require support assistance");
+            const existingUser = matches[0];
+            // Legacy accounts with email use email verification; never switch their channel via phone registration.
+            if (existingUser && !finalEmail && existingUser.email)
+                throw new Error("Account already has an email. Use email registration or contact support.");
             if (existingUser && !existingUser.isActive)
                 throw new Error("Account is deactivated");
             if (existingUser?.isComplete)
@@ -97,7 +108,7 @@ class AuthService {
             }
             // Generate OTP only if NOT a social login
             const generatedOtp = generateOtp();
-            const digest = otpDigest("register", finalEmail, role, generatedOtp);
+            const digest = otpDigest("register", identity, role, generatedOtp);
             const otpExpiresAt = new Date(Date.now() + OTP_TTL_MS);
             const filter = existingUser ? { _id: existingUser._id } : query;
             let userReference = existingUser?.userReference;
@@ -122,9 +133,11 @@ class AuthService {
                 },
             }, { session, upsert: true, new: true, runValidators: true }));
             await session.commitTransaction();
-            await this.deliverOtp(user._id.toString(), finalEmail, role, generatedOtp, digest, "register");
+            const testMode = this.registrationOtpTestMode();
+            if (!testMode)
+                await this.deliverOtp(user._id.toString(), identity, role, generatedOtp, digest, "register");
             await RedisCacheService.deleteByPattern(CacheKeys.userListPattern());
-            return user;
+            return { user, ...(testMode ? { testOtp: generatedOtp } : {}) };
         }
         catch (error) {
             if (session.inTransaction())
@@ -175,7 +188,10 @@ class AuthService {
     }
     static async deliverOtp(userId, email, role, otp, digest, purpose) {
         try {
-            await EmailService.sendOtp(email, otp, purpose, role);
+            if (purpose === "register" && email.startsWith("sms:"))
+                await sendRegistrationSms(email.slice(4), otp);
+            else
+                await EmailService.sendOtp(email, otp, purpose, role);
         }
         catch {
             // Compare-and-clear: never clear a newer challenge issued by another request.
@@ -190,18 +206,20 @@ class AuthService {
             catch {
                 console.error("[AUTH EMAIL] Failed to invalidate undelivered challenge");
             }
-            throw new EmailDeliveryError();
+            throw email.startsWith("sms:") ? new SmsDeliveryError() : new EmailDeliveryError();
         }
     }
     static async verifyOtp(userId, otp, email, role) {
         const invalid = () => new Error("OTP is invalid or has expired. Please request a new code.");
         if (userId) {
             const account = await User.findOne({ _id: userId, isComplete: false, isActive: true });
-            if (!account?.email)
+            if (!account || (!account.email && !account.phoneNumber))
                 throw invalid();
-            const digest = otpDigest("register", account.email, account.role, otp);
+            const identity = account.email ?? `sms:${normalizeIndianPhone(account.phoneNumber)}`;
+            const contactFilter = account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null };
+            const digest = otpDigest("register", identity, account.role, otp);
             const registrationToken = generateGrant();
-            const filter = { _id: account._id, email: account.email, role: account.role, isComplete: false, isActive: true, otpExpiresAt: { $gt: new Date() }, otpAttempts: { $lt: OTP_MAX_ATTEMPTS } };
+            const filter = { _id: account._id, ...contactFilter, role: account.role, isComplete: false, isActive: true, otpExpiresAt: { $gt: new Date() }, otpAttempts: { $lt: OTP_MAX_ATTEMPTS } };
             const user = await User.findOneAndUpdate({ ...filter, otp: digest }, { $set: { isOtpVerified: true, otp: grantDigest("profile", registrationToken), otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS) } }, { new: true, includeResultMetadata: false });
             if (!user) {
                 await User.updateOne({ ...filter, otp: { $regex: "^register:v1:" } }, { $inc: { otpAttempts: 1 } });
@@ -233,12 +251,14 @@ class AuthService {
     static async resendOtp(userId, email, role) {
         if (userId) {
             const account = await User.findOne({ _id: userId, isComplete: false, isActive: true });
-            if (!account?.email)
-                throw new Error("Email registration not found");
+            if (!account || (!account.email && !account.phoneNumber))
+                throw new Error("Registration not found");
+            const identity = account.email ?? `sms:${normalizeIndianPhone(account.phoneNumber)}`;
+            const contactFilter = account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null };
             const otp = generateOtp();
-            const digest = otpDigest("register", account.email, account.role, otp);
+            const digest = otpDigest("register", identity, account.role, otp);
             const user = await User.findOneAndUpdate({
-                _id: account._id, email: account.email, isComplete: false, isActive: true,
+                _id: account._id, ...contactFilter, isComplete: false, isActive: true,
                 $and: [
                     { $or: [{ otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) } }] },
                     { $or: [{ isOtpVerified: false }, { otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date() } }] },
@@ -246,8 +266,10 @@ class AuthService {
             }, { $set: { otp: digest, otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0, isOtpVerified: false } }, { new: true });
             if (!user)
                 throw Object.assign(new Error("Please wait before requesting another code"), { statusCode: 429 });
-            await this.deliverOtp(userId, account.email, account.role, otp, digest, "register");
-            return { success: true, message: "A new verification code has been sent to your email" };
+            const testMode = this.registrationOtpTestMode() && account.role !== Role.ADMIN;
+            if (!testMode)
+                await this.deliverOtp(userId, identity, account.role, otp, digest, "register");
+            return { success: true, message: testMode ? "Test verification code generated" : "A new verification code has been sent to your registered contact", ...(testMode ? { testOtp: otp } : {}) };
         }
         if (email && role)
             return this.forgotPassword(email, role);
@@ -261,13 +283,9 @@ class AuthService {
             throw new Error("Password is required for manual login");
         }
         const normalizedIdentifier = identifier.trim();
-        const user = (await User.findOne({
-            role,
-            $or: [
-                { email: normalizedIdentifier.toLowerCase() },
-                { phoneNumber: normalizedIdentifier },
-            ],
-        }).select("+password"));
+        const phoneCandidates = /^(?:\+91|91)?[6-9]\d{9}$/.test(normalizedIdentifier) ? phoneAliases(normalizedIdentifier) : [normalizedIdentifier];
+        const users = await User.find({ role, $or: [{ email: normalizedIdentifier.toLowerCase() }, { phoneNumber: { $in: phoneCandidates } }] }).select("+password").limit(2);
+        const user = users.length === 1 ? users[0] : null;
         if (!user || !user.password)
             throw new Error("Invalid Credentials");
         const isMatch = await bcrypt.compare(password, user.password);
@@ -589,7 +607,9 @@ class AuthService {
                 throw new Error("Registration verification is required. Please request a new OTP or sign in again.");
             }
             if (email && email.toLowerCase() !== user.email?.toLowerCase())
-                throw new Error("Verified email cannot be changed during profile completion.");
+                throw new Error("Email must be verified separately before it can be added or changed.");
+            if (phoneNumber && (!user.phoneNumber || normalizeIndianPhone(phoneNumber) !== normalizeIndianPhone(user.phoneNumber)))
+                throw new Error("Phone number must be verified separately before it can be added or changed.");
             let referredById = null;
             if (referralCode && !user.referredBy) {
                 const referrer = await User.findOne({
@@ -623,8 +643,6 @@ class AuthService {
                     otp: null,
                     otpExpiresAt: null,
                     otpAttempts: 0,
-                    ...(phoneNumber && { phoneNumber }),
-                    ...(email && { email }),
                     ...(hashedPassword && { password: hashedPassword }),
                     ...(referredById && { referredBy: referredById }),
                     ...(caste && { caste }),

@@ -8,19 +8,21 @@ export const register = async (req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
   try {
     const { role, password, userEmail, phoneNumber } = req.body;
-    const user = await AuthService.registerUser(role, password, userEmail, phoneNumber);
+    const { user, testOtp } = await AuthService.registerUser(role, password, userEmail, phoneNumber);
 
     const nextStep = "VERIFY_OTP";
 
     res.status(201).json({
       success: true,
       message: "Registration initiated. Please verify your OTP.",
+      ...(testOtp ? { otp: testOtp, otpTestMode: true } : {}),
       user: {
         userId: user._id,
         role: user.role,
         phoneNumber: user.phoneNumber,
         email: user.email,
         isOtpVerified: user.isOtpVerified,
+        otpChannel: userEmail ? "EMAIL" : "SMS",
         nextStep,
       },
     });
@@ -109,6 +111,7 @@ export const resendOtp = async (req: Request, res: Response) => {
     res.status(200).json({
       success: true,
       message: result.message || "A new OTP has been sent successfully",
+      ...("testOtp" in result && result.testOtp ? { otp: result.testOtp, otpTestMode: true } : {}),
     });
   } catch (error: any) {
     res.status([429, 503].includes(error.statusCode) ? error.statusCode : 400).json({
