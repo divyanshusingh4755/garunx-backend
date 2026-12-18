@@ -1,3 +1,4 @@
+import { SocialAuthError } from "../utils/googleAuth.js";
 import AuthService from "../services/auth.service.js";
 import { Role } from "../types/rbac.js";
 import { getClientIp } from "../utils/clientIp.js";
@@ -31,6 +32,7 @@ export const register = async (req, res) => {
     }
 };
 export const socialAuth = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
         const { role, idToken, email } = req.body;
         const { userAgent, ip } = getClientIp(req);
@@ -44,9 +46,12 @@ export const socialAuth = async (req, res) => {
         });
     }
     catch (error) {
-        res.status(401).json({
+        const known = error instanceof SocialAuthError;
+        if (!known)
+            console.error("[SOCIAL AUTH] Unexpected failure", error?.name, error?.code);
+        res.status(known ? error.statusCode : 500).json({
             success: false,
-            message: error.message || "Social authentication failed",
+            message: known ? error.message : "Social authentication failed. Please try again.",
         });
     }
 };

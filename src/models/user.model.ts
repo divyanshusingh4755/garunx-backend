@@ -53,6 +53,7 @@ export interface IUser extends Document {
   phoneNumber?: string;
   email?: string;
   isEmailVerified?: boolean;
+  googleSubject?: string;
   password?: string;
   role: Role;
   rbacRoles: Types.ObjectId[];
@@ -348,6 +349,7 @@ const userSchema = new Schema<IUser>(
     },
 
     isEmailVerified: { type: Boolean },
+    googleSubject: { type: String },
 
     password: {
       type: String,
@@ -568,6 +570,7 @@ userSchema.pre("save", async function (): Promise<void> {
   this.userReference = `GX-${seqString}`;
 });
 
+userSchema.index({ googleSubject: 1, role: 1 }, { unique: true, partialFilterExpression: { googleSubject: { $type: "string" } } });
 userSchema.index({ email: 1, role: 1 }, { unique: true, partialFilterExpression: { email: { $type: "string" } } });
 userSchema.index({ phoneNumber: 1, role: 1 }, { unique: true, partialFilterExpression: { phoneNumber: { $type: "string" } } });
 userSchema.index({ referralCode: 1 }, { unique: true, sparse: true });

@@ -46,6 +46,7 @@ export interface IUser extends Document {
     phoneNumber?: string;
     email?: string;
     isEmailVerified?: boolean;
+    googleSubject?: string;
     password?: string;
     role: Role;
     rbacRoles: Types.ObjectId[];

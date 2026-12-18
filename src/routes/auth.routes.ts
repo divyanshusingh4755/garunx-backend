@@ -27,9 +27,9 @@ const registerValidation = [
 ];
 
 const socialRegisterValidation = [
-  body("email").isEmail().withMessage("Please enter a valid email address").normalizeEmail(),
+  body("email").optional().isString().bail().isEmail().withMessage("Please enter a valid email address"),
   body("role").notEmpty().withMessage("Role is required").isIn([Role.USER, Role.COORDINATOR]).withMessage("Registration is only allowed for USER or COORDINATOR"),
-  body("idToken").notEmpty().withMessage("Token is missing"),
+  body("idToken").isString().bail().isLength({ min: 1, max: 16384 }).withMessage("Invalid Google ID token"),
   validate,
 ];
 

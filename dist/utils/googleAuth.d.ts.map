@@ -1,0 +1,1 @@
+{"version":3,"file":"googleAuth.d.ts","sourceRoot":"","sources":["../../src/utils/googleAuth.ts"],"names":[],"mappings":"AAEA,qBAAa,eAAgB,SAAQ,KAAK;aACK,UAAU,EAAE,MAAM;gBAAnD,OAAO,EAAE,MAAM,EAAkB,UAAU,EAAE,MAAM;CAChE;AAGD,wBAAsB,oBAAoB,CAAC,OAAO,EAAE,MAAM;;;GAYzD"}

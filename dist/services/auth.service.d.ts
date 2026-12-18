@@ -1,6 +1,6 @@
 import { type IUser } from "../models/user.model.js";
 import { Role } from "../types/rbac.js";
-import type { HydratedDocument, Types } from "mongoose";
+import type { Types } from "mongoose";
 import mongoose from "mongoose";
 import { ApprovalStatus, AvailabilityStatus, VerificationStatus, type Caste, type Gender, type Gotra } from "../types/enums.js";
 declare class AuthService {
@@ -18,7 +18,18 @@ declare class AuthService {
             id: string;
         };
     }>;
-    static socialAuth(role: Role, idToken: string, email: string, userAgent?: string, ip?: string): Promise<{
+    static socialAuth(role: Role, idToken: string, email?: string, userAgent?: string, ip?: string): Promise<{
+        user: {
+            _id: Types.ObjectId;
+            userId: Types.ObjectId;
+            email: string | undefined;
+            role: Role;
+            isComplete: boolean;
+            isOtpVerified: boolean;
+        };
+        registrationToken: string;
+        isNewUser: boolean;
+    } | {
         isNewUser: boolean;
         user: IUser & Required<{
             _id: Types.ObjectId;
@@ -27,12 +38,23 @@ declare class AuthService {
         };
         accessToken: string;
         refreshToken: string;
+        registrationToken?: never;
     }>;
     private static deliverOtp;
     static verifyOtp(userId: string | undefined, otp: string, email: string | undefined, role?: Role): Promise<{
-        user: HydratedDocument<IUser>;
-        resetToken?: string;
-        registrationToken?: string;
+        user: mongoose.ModifyResult<IUser>;
+        registrationToken: string;
+        resetToken?: never;
+    } | {
+        user: mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        } & {
+            id: string;
+        };
+        resetToken: string;
+        registrationToken?: never;
     }>;
     static resendOtp(userId: string, email: string, role?: Role): Promise<{
         success: boolean;

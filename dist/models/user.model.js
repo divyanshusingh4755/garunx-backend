@@ -210,6 +210,7 @@ const userSchema = new Schema({
         trim: true,
     },
     isEmailVerified: { type: Boolean },
+    googleSubject: { type: String },
     password: {
         type: String,
     },
@@ -387,6 +388,7 @@ userSchema.pre("save", async function () {
     const seqString = counter.seq.toString().padStart(4, "0");
     this.userReference = `GX-${seqString}`;
 });
+userSchema.index({ googleSubject: 1, role: 1 }, { unique: true, partialFilterExpression: { googleSubject: { $type: "string" } } });
 userSchema.index({ email: 1, role: 1 }, { unique: true, partialFilterExpression: { email: { $type: "string" } } });
 userSchema.index({ phoneNumber: 1, role: 1 }, { unique: true, partialFilterExpression: { phoneNumber: { $type: "string" } } });
 userSchema.index({ referralCode: 1 }, { unique: true, sparse: true });
