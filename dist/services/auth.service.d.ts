@@ -1,6 +1,6 @@
 import { type IUser } from "../models/user.model.js";
 import { Role } from "../types/rbac.js";
-import type { Types } from "mongoose";
+import type { HydratedDocument, Types } from "mongoose";
 import mongoose from "mongoose";
 import { ApprovalStatus, AvailabilityStatus, VerificationStatus, type Caste, type Gender, type Gotra } from "../types/enums.js";
 declare class AuthService {
@@ -42,19 +42,9 @@ declare class AuthService {
     }>;
     private static deliverOtp;
     static verifyOtp(userId: string | undefined, otp: string, email: string | undefined, role?: Role): Promise<{
-        user: mongoose.ModifyResult<IUser>;
-        registrationToken: string;
-        resetToken?: never;
-    } | {
-        user: mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
-            _id: Types.ObjectId;
-        }> & {
-            __v: number;
-        } & {
-            id: string;
-        };
-        resetToken: string;
-        registrationToken?: never;
+        user: HydratedDocument<IUser>;
+        resetToken?: string;
+        registrationToken?: string;
     }>;
     static resendOtp(userId: string, email: string, role?: Role): Promise<{
         success: boolean;

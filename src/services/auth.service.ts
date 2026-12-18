@@ -673,7 +673,10 @@ class AuthService {
         const existing = await User.exists({ email: secondaryEmail, role: user.role, _id: { $ne: user._id } }).session(session);
         if (existing) throw new Error("This email is already registered.");
       }
-      if (phoneNumber && (!user.phoneNumber || normalizeIndianPhone(phoneNumber) !== normalizeIndianPhone(user.phoneNumber))) throw new Error("Phone number must be verified separately before it can be added or changed.");
+      const secondaryPhone = phoneNumber ? normalizeIndianPhone(phoneNumber) : undefined;
+      const addingSecondaryPhone = Boolean(secondaryPhone && !user.phoneNumber && user.email && user.isEmailVerified === true && manualGrant);
+      if (secondaryPhone && !addingSecondaryPhone && (!user.phoneNumber || secondaryPhone !== normalizeIndianPhone(user.phoneNumber))) throw new Error("Phone number must be verified separately before it can be changed.");
+      if (addingSecondaryPhone && await User.exists({ role: user.role, phoneNumber: { $in: phoneAliases(secondaryPhone!) }, _id: { $ne: user._id } }).session(session)) throw new Error("This phone number is already registered.");
 
 
       let referredById: Types.ObjectId | null = null;
@@ -710,6 +713,7 @@ class AuthService {
             profileImage,
             isComplete: true,
             ...(addingSecondaryEmail && { email: secondaryEmail, isEmailVerified: false, verifiedPhoneNumber: user.phoneNumber }),
+            ...(addingSecondaryPhone && { phoneNumber: secondaryPhone, verifiedPhoneNumber: null }),
             otp: null,
             otpExpiresAt: null,
             otpAttempts: 0,

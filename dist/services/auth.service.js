@@ -231,15 +231,25 @@ class AuthService {
             if (!account || (!account.email && !account.phoneNumber))
                 throw invalid();
             const identity = account.email ?? `sms:${normalizeIndianPhone(account.phoneNumber)}`;
-            const contactFilter = account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null };
             const digest = otpDigest("register", identity, account.role, otp);
             const registrationToken = generateGrant();
-            const filter = { _id: account._id, ...contactFilter, role: account.role, isComplete: false, isActive: true, otpExpiresAt: { $gt: new Date() }, otpAttempts: { $lt: OTP_MAX_ATTEMPTS } };
-            const user = await User.findOneAndUpdate({ ...filter, otp: digest }, { $set: { isOtpVerified: true, ...(account.email ? { isEmailVerified: true } : { verifiedPhoneNumber: account.phoneNumber }), otp: grantDigest("profile", registrationToken), otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS) } }, { new: true, includeResultMetadata: false });
-            if (!user) {
+            const filter = {
+                _id: account._id,
+                ...(account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null }),
+                role: account.role,
+                isComplete: false,
+                isActive: true,
+                otpExpiresAt: { $gt: new Date() },
+                otpAttempts: { $lt: OTP_MAX_ATTEMPTS },
+            };
+            const result = await User.updateOne({ ...filter, otp: digest }, { $set: { isOtpVerified: true, ...(account.email ? { isEmailVerified: true } : { verifiedPhoneNumber: account.phoneNumber }), otp: grantDigest("profile", registrationToken), otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS) } });
+            if (result.matchedCount !== 1) {
                 await User.updateOne({ ...filter, otp: { $regex: "^register:v1:" } }, { $inc: { otpAttempts: 1 } });
                 throw invalid();
             }
+            const user = await User.findById(account._id);
+            if (!user)
+                throw invalid();
             await this.invalidateUserCache(user._id.toString());
             return { user, registrationToken };
         }
@@ -270,17 +280,20 @@ class AuthService {
             if (!account || (!account.email && !account.phoneNumber))
                 throw new Error("Registration not found");
             const identity = account.email ?? `sms:${normalizeIndianPhone(account.phoneNumber)}`;
-            const contactFilter = account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null };
             const otp = generateOtp();
             const digest = otpDigest("register", identity, account.role, otp);
-            const user = await User.findOneAndUpdate({
-                _id: account._id, ...contactFilter, isComplete: false, isActive: true,
+            const filter = {
+                _id: account._id,
+                ...(account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null }),
+                isComplete: false,
+                isActive: true,
                 $and: [
                     { $or: [{ otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) } }] },
                     { $or: [{ isOtpVerified: false }, { otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date() } }] },
                 ],
-            }, { $set: { otp: digest, otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0, isOtpVerified: false } }, { new: true });
-            if (!user)
+            };
+            const result = await User.updateOne(filter, { $set: { otp: digest, otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0, isOtpVerified: false } });
+            if (result.matchedCount !== 1)
                 throw Object.assign(new Error("Please wait before requesting another code"), { statusCode: 429 });
             const testMode = this.registrationOtpTestMode() && account.role !== Role.ADMIN;
             if (!testMode)
@@ -626,10 +639,17 @@ class AuthService {
             const addingSecondaryEmail = Boolean(secondaryEmail && !user.email && user.phoneNumber && manualGrant);
             if (secondaryEmail && secondaryEmail !== user.email?.toLowerCase() && !addingSecondaryEmail)
                 throw new Error("Email must be verified separately before it can be changed.");
-            if (addingSecondaryEmail && await User.exists({ email: secondaryEmail, role: user.role, _id: { $ne: user._id } }).session(session))
-                throw new Error("This email is already registered.");
-            if (phoneNumber && (!user.phoneNumber || normalizeIndianPhone(phoneNumber) !== normalizeIndianPhone(user.phoneNumber)))
-                throw new Error("Phone number must be verified separately before it can be added or changed.");
+            if (addingSecondaryEmail && secondaryEmail) {
+                const existing = await User.exists({ email: secondaryEmail, role: user.role, _id: { $ne: user._id } }).session(session);
+                if (existing)
+                    throw new Error("This email is already registered.");
+            }
+            const secondaryPhone = phoneNumber ? normalizeIndianPhone(phoneNumber) : undefined;
+            const addingSecondaryPhone = Boolean(secondaryPhone && !user.phoneNumber && user.email && user.isEmailVerified === true && manualGrant);
+            if (secondaryPhone && !addingSecondaryPhone && (!user.phoneNumber || secondaryPhone !== normalizeIndianPhone(user.phoneNumber)))
+                throw new Error("Phone number must be verified separately before it can be changed.");
+            if (addingSecondaryPhone && await User.exists({ role: user.role, phoneNumber: { $in: phoneAliases(secondaryPhone) }, _id: { $ne: user._id } }).session(session))
+                throw new Error("This phone number is already registered.");
             let referredById = null;
             if (referralCode && !user.referredBy) {
                 const referrer = await User.findOne({
@@ -661,6 +681,7 @@ class AuthService {
                     profileImage,
                     isComplete: true,
                     ...(addingSecondaryEmail && { email: secondaryEmail, isEmailVerified: false, verifiedPhoneNumber: user.phoneNumber }),
+                    ...(addingSecondaryPhone && { phoneNumber: secondaryPhone, verifiedPhoneNumber: null }),
                     otp: null,
                     otpExpiresAt: null,
                     otpAttempts: 0,

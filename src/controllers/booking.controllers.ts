@@ -320,7 +320,7 @@ export const refundBooking = async (req: Request, res: Response) => {
       });
     }
 
-    const result = await BookingService.refundBooking(bookingId as string, Number(amount), reason, userId, req.get("Idempotency-Key") ?? "");
+    const result = await BookingService.refundBooking(bookingId as string, Number(amount), reason, userId);
 
     return res.status(200).json({
       success: true,
