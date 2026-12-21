@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param } from "express-validator";
 import { bulkUpsertServiceComponents, replaceServiceComponents, getComponentsByServiceAndTier, updateServiceComponent } from "../controllers/servicecomponent.controllers.js";
@@ -64,13 +65,13 @@ const patchValidation = [
 ];
 
 // ADMIN - BULK UPSERT
-router.post("/bulk", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service_component.upsert"), bulkValidation, bulkUpsertServiceComponents);
+router.post("/bulk", authenticate, auditAdmin("admin.servicecomponent.bulk_upsert_service_components", "servicecomponent"), authorizeRoles(Role.ADMIN), requirePermission("service_component.upsert"), bulkValidation, bulkUpsertServiceComponents);
 
 // ADMIN - REPLACE
-router.put("/replace", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service_component.replace"), bulkValidation, replaceServiceComponents);
+router.put("/replace", authenticate, auditAdmin("admin.servicecomponent.replace_service_components", "servicecomponent"), authorizeRoles(Role.ADMIN), requirePermission("service_component.replace"), bulkValidation, replaceServiceComponents);
 
 // ADMIN - UPDATE SINGLE MAPPING
-router.patch("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service_component.update"), patchValidation, updateServiceComponent);
+router.patch("/", authenticate, auditAdmin("admin.servicecomponent.update_service_component", "servicecomponent"), authorizeRoles(Role.ADMIN), requirePermission("service_component.update"), patchValidation, updateServiceComponent);
 
 // ADMIN - DYNAMIC SERVICE / TIER LOOKUP
 // Keep dynamic route last.

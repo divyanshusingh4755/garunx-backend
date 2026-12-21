@@ -1,3 +1,4 @@
+import { AuditLogService } from "./audit-log.service.js";
 import { Booking } from "../models/booking.model.js";
 import { bookingRangeForLeaveLabel } from "../utils/coordinatorBookingDate.js";
 import { verifyGoogleIdentity, SocialAuthError } from "../utils/googleAuth.js";
@@ -52,7 +53,7 @@ class AuthService {
     }
     static async generateUserSession(user, userAgent, ip, mongoSession) {
         const familyId = crypto.randomUUID();
-        const accessToken = jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_ACCESS_SECRET, { expiresIn: "15m" });
+        const accessToken = jwt.sign({ userId: user._id, role: user.role, familyId }, process.env.JWT_ACCESS_SECRET, { expiresIn: "15m" });
         const refreshToken = jwt.sign({ userId: user._id, familyId }, process.env.JWT_REFRESH_SECRET, { expiresIn: "30d" });
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
         const query = Session.findOneAndUpdate({ userId: user._id, deviceInfo: userAgent || "unknown" }, { refreshToken, familyId, expiresAt, ...(ip && { ipAddress: ip }) }, { upsert: true, new: true });
@@ -317,11 +318,15 @@ class AuthService {
         const phoneCandidates = /^(?:\+91|91)?[6-9]\d{9}$/.test(normalizedIdentifier) ? phoneAliases(normalizedIdentifier) : [normalizedIdentifier];
         const users = await User.find({ role, $or: [{ email: normalizedIdentifier.toLowerCase() }, { phoneNumber: { $in: phoneCandidates } }] }).select("+password").limit(2);
         const user = users.length === 1 ? users[0] : null;
-        if (!user || !user.password)
+        if (!user || !user.password) {
+            await AuditLogService.record({ actorRole: "SYSTEM", action: "security.login.invalid_credentials", resourceType: "authentication", outcome: "DENIED" }).catch(() => console.error("Security audit write failed"));
             throw new Error("Invalid Credentials");
+        }
         const isMatch = await bcrypt.compare(password, user.password);
-        if (!isMatch)
+        if (!isMatch) {
+            await AuditLogService.record({ actorRole: "SYSTEM", action: "security.login.invalid_credentials", resourceType: "authentication", outcome: "DENIED" }).catch(() => console.error("Security audit write failed"));
             throw new Error("Invalid credentials");
+        }
         // Status & Completeness Checks
         if (!user.isActive)
             throw new Error("Account is deactivated");
@@ -343,12 +348,15 @@ class AuthService {
     static async refreshAccesToken(oldRefreshToken, userAgent, ip) {
         try {
             // Verify JWT string
-            const decoded = jwt.verify(oldRefreshToken, process.env.JWT_REFRESH_SECRET);
+            const decoded = jwt.verify(oldRefreshToken, process.env.JWT_REFRESH_SECRET, { algorithms: ["HS256"] });
+            if (!decoded || typeof decoded.userId !== "string" || !/^[a-fA-F0-9]{24}$/.test(decoded.userId) || typeof decoded.familyId !== "string" || !decoded.familyId)
+                throw new Error("Invalid refresh token payload");
             // Find the session
-            const session = await Session.findOne({ refreshToken: oldRefreshToken });
+            const session = await Session.findOne({ refreshToken: oldRefreshToken, userId: decoded.userId, familyId: decoded.familyId, expiresAt: { $gt: new Date() } });
             // Reuse detection: if token not found, someone might have stolen and used it already!
             if (!session) {
-                await Session.deleteMany({ familyId: decoded.familyId });
+                await Session.deleteMany({ userId: decoded.userId, familyId: decoded.familyId });
+                await AuditLogService.record({ actorRole: "SYSTEM", action: "security.refresh.reuse_detected", resourceType: "user", resourceId: decoded.userId, outcome: "SUCCESS" }).catch(() => console.error("Security audit write failed"));
                 const affectedUser = await User.findById(decoded.userId).select("_id role email");
                 if (affectedUser) {
                     await this.sendAuthNotificationSafely({
@@ -366,10 +374,10 @@ class AuthService {
             const user = await User.findById(decoded.userId);
             if (!user || !user.isActive)
                 throw new Error("User inactive or not found.");
-            const newAccessToken = jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_ACCESS_SECRET, { expiresIn: "15m" });
+            const newAccessToken = jwt.sign({ userId: user._id, role: user.role, familyId: decoded.familyId }, process.env.JWT_ACCESS_SECRET, { expiresIn: "15m" });
             const newRefreshToken = jwt.sign({ userId: user._id, familyId: decoded.familyId, jti: crypto.randomUUID() }, process.env.JWT_REFRESH_SECRET, { expiresIn: "30d" });
             // Rotation: Replace old token with the new one in the same session document
-            const rotated = await Session.updateOne({ _id: session._id, refreshToken: oldRefreshToken }, {
+            const rotated = await Session.updateOne({ _id: session._id, refreshToken: oldRefreshToken, expiresAt: { $gt: new Date() } }, {
                 $set: {
                     refreshToken: newRefreshToken, deviceInfo: userAgent,
                     ipAddress: ip ?? session.ipAddress ?? "unknown",
@@ -459,7 +467,7 @@ class AuthService {
     }
     static async changePassword(userId, oldPassword, newPassword) {
         // Find user with valid token
-        const user = await User.findOne({ _id: userId });
+        const user = await User.findOne({ _id: userId }).select("+password");
         if (!user) {
             throw new Error("User not found");
         }
@@ -588,7 +596,7 @@ class AuthService {
         const session = await mongoose.startSession();
         session.startTransaction();
         try {
-            const user = await User.findByIdAndUpdate(userId, { $set: { isActive: status } }, { session, new: true, runValidators: true });
+            const user = await User.findOneAndUpdate({ _id: userId, role: { $ne: Role.ADMIN } }, { $set: { isActive: status } }, { session, new: true, runValidators: true });
             if (!user) {
                 throw new Error("User not found");
             }
@@ -620,7 +628,7 @@ class AuthService {
         const session = await mongoose.startSession();
         session.startTransaction();
         try {
-            const user = await User.findById(userId).select("+otp +otpExpiresAt").session(session);
+            const user = await User.findById(userId).select("+otp +otpExpiresAt +password").session(session);
             if (!user) {
                 throw new Error("User not found. Please register first.");
             }
@@ -722,7 +730,7 @@ class AuthService {
                 throw new Error("Update failed.");
             // Session & Token Generation
             const familyId = crypto.randomUUID();
-            const accessToken = jwt.sign({ userId: updatedUser._id, role: updatedUser.role }, process.env.JWT_ACCESS_SECRET, { expiresIn: "15m" });
+            const accessToken = jwt.sign({ userId: updatedUser._id, role: updatedUser.role, familyId }, process.env.JWT_ACCESS_SECRET, { expiresIn: "15m" });
             const refreshToken = jwt.sign({ userId: updatedUser._id, familyId: familyId }, process.env.JWT_REFRESH_SECRET, { expiresIn: "30d" });
             const expiresAt = new Date();
             expiresAt.setDate(expiresAt.getDate() + 30);

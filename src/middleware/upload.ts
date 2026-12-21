@@ -1,4 +1,6 @@
-import { extname } from "node:path";
+import { HttpError } from "../utils/httpError.js";
+
+const extensions: Record<string, string> = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf" };
 import { randomUUID } from "node:crypto";
 import multer from "multer";
 import multerS3 from "multer-s3";
@@ -15,11 +17,15 @@ export const upload = multer({
     contentType: multerS3.AUTO_CONTENT_TYPE,
 
     key: (_req, file, callback): void => {
-      const extension = extname(file.originalname).toLowerCase();
+      const extension = extensions[file.mimetype];
       const fileName = randomUUID();
       callback(null, `uploads/${fileName}${extension}`);
     },
   }),
 
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: 5 * 1024 * 1024, files: 5, fields: 10, parts: 15 },
+  fileFilter: (_req, file, callback) => {
+    if (!Object.prototype.hasOwnProperty.call(extensions, file.mimetype)) { callback(new HttpError(400, "Only JPEG, PNG, WebP and PDF files are allowed")); return; }
+    callback(null, true);
+  },
 });

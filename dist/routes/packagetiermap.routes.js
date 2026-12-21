@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router, } from "express";
 import { body, param } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -58,10 +59,10 @@ const singleBodyValdation = [
     validate,
 ];
 // ADMIN - STATIC BULK / REPLACE OPERATIONS
-router.post("/bulk", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package_tier_map.upsert"), mappingBodyValidation, bulkUpsertPackageTierMappings);
-router.put("/replace", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package_tier_map.replace"), mappingBodyValidation, replacePackageTierMappings);
+router.post("/bulk", authenticate, auditAdmin("admin.packagetiermap.bulk_upsert_package_tier_mappings", "packagetiermap"), authorizeRoles(Role.ADMIN), requirePermission("package_tier_map.upsert"), mappingBodyValidation, bulkUpsertPackageTierMappings);
+router.put("/replace", authenticate, auditAdmin("admin.packagetiermap.replace_package_tier_mappings", "packagetiermap"), authorizeRoles(Role.ADMIN), requirePermission("package_tier_map.replace"), mappingBodyValidation, replacePackageTierMappings);
 // ADMIN - UPDATE SINGLE PACKAGE/TIER SERVICE MAPPING
-router.patch("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package_tier_map.update"), singleBodyValdation, updatePackageTierService);
+router.patch("/", authenticate, auditAdmin("admin.packagetiermap.update_package_tier_service", "packagetiermap"), authorizeRoles(Role.ADMIN), requirePermission("package_tier_map.update"), singleBodyValdation, updatePackageTierService);
 // ADMIN - DYNAMIC PACKAGE/TIER LOOKUP
 // Keep dynamic route last.
 router.get("/:packageId/:tierId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package_tier_map.read"), packageTierValidation, getServicesByPackageAndTier);

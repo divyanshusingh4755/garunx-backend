@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { createComponent, getAllComponents, getComponentById, updateComponent, toggleComponentStatus, getAllComponentsAdmin, exportComponentsCsv } from "../controllers/component.controllers.js";
@@ -83,15 +84,15 @@ router.get("/", publicListValidation, getAllComponents);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component.read"), adminListValidation, getAllComponentsAdmin);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component.export"), exportComponentsValidation, exportComponentsCsv);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component.create"), createComponentValidation, createComponent);
+router.post("/export", authenticate, auditAdmin("admin.component.export_components_csv", "component"), authorizeRoles(Role.ADMIN), requirePermission("component.export"), exportComponentsValidation, exportComponentsCsv);
+router.post("/", authenticate, auditAdmin("admin.component.create_component", "component"), authorizeRoles(Role.ADMIN), requirePermission("component.create"), createComponentValidation, createComponent);
 
 // ADMIN - SPECIFIC COMPONENT ACTIONS
-router.patch("/:componentId/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component.status"), componentStatusValidation, toggleComponentStatus);
+router.patch("/:componentId/status", authenticate, auditAdmin("admin.component.toggle_component_status", "component", "componentId"), authorizeRoles(Role.ADMIN), requirePermission("component.status"), componentStatusValidation, toggleComponentStatus);
 
 // ADMIN - GENERIC COMPONENT ROUTES
 // Keep these after more-specific component routes.
 router.get("/:componentId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component.read"), componentIdValidation, getComponentById);
-router.patch("/:componentId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component.update"), updateComponentValidation, updateComponent);
+router.patch("/:componentId", authenticate, auditAdmin("admin.component.update_component", "component", "componentId"), authorizeRoles(Role.ADMIN), requirePermission("component.update"), updateComponentValidation, updateComponent);
 
 export default router;

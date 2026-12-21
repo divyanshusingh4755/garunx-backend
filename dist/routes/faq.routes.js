@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -82,13 +83,13 @@ const router = Router();
 router.get("/public", publicFaqValidation, getPublicFaqs);
 // ADMIN - STATIC ROUTES
 router.get("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("faq.read"), listFaqValidation, getAllFaqs);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("faq.read"), exportFaqsValidation, exportFaqsCsv);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("faq.create"), createFaqValidation, createFaq);
+router.post("/export", authenticate, auditAdmin("admin.faq.export_faqs_csv", "faq"), authorizeRoles(Role.ADMIN), requirePermission("faq.read"), exportFaqsValidation, exportFaqsCsv);
+router.post("/", authenticate, auditAdmin("admin.faq.create_faq", "faq"), authorizeRoles(Role.ADMIN), requirePermission("faq.create"), createFaqValidation, createFaq);
 // ADMIN - SPECIFIC FAQ ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("faq.status"), faqIdValidation, toggleFaqStatus);
+router.patch("/:id/status", authenticate, auditAdmin("admin.faq.toggle_faq_status", "faq", "id"), authorizeRoles(Role.ADMIN), requirePermission("faq.status"), faqIdValidation, toggleFaqStatus);
 // ADMIN - GENERIC FAQ ID ROUTES
 router.get("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("faq.read"), faqIdValidation, getFaqById);
-router.put("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("faq.update"), updateFaqValidation, updateFaq);
-router.delete("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("faq.delete"), faqIdValidation, deleteFaq);
+router.put("/:id", authenticate, auditAdmin("admin.faq.update_faq", "faq", "id"), authorizeRoles(Role.ADMIN), requirePermission("faq.update"), updateFaqValidation, updateFaq);
+router.delete("/:id", authenticate, auditAdmin("admin.faq.delete_faq", "faq", "id"), authorizeRoles(Role.ADMIN), requirePermission("faq.delete"), faqIdValidation, deleteFaq);
 export default router;
 //# sourceMappingURL=faq.routes.js.map

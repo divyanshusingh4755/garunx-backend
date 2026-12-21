@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { getFamilyResearchPricing, getFamilyResearchAdminConfig, updateFamilyResearchConfig } from "../controllers/family-research-config.controller.js";
@@ -29,7 +30,7 @@ router.use(authenticate);
 router.get("/pricing", authorizeRoles(Role.USER, Role.COORDINATOR, Role.ADMIN), getFamilyResearchPricing);
 // ADMIN
 router.get("/admin/pricing", authorizeRoles(Role.ADMIN), requirePermission("family_research.read"), getFamilyResearchAdminConfig);
-router.patch("/admin/pricing", authorizeRoles(Role.ADMIN), requirePermission("family_research.update"), body("pricePerMember").custom((value) => {
+router.patch("/admin/pricing", auditAdmin("admin.family_research.update_family_research_config", "family_research"), authorizeRoles(Role.ADMIN), requirePermission("family_research.update"), body("pricePerMember").custom((value) => {
     if (typeof value !== "number" || !Number.isFinite(value) || value < 1 || Math.abs(value * 100 - Math.round(value * 100)) >= 0.000001) {
         throw new Error("pricePerMember must be a number of at least 1 with a maximum of two decimal places");
     }
@@ -79,9 +80,9 @@ router.get("/admin/requests/:requestId", authorizeRoles(Role.ADMIN), requirePerm
 // USER / COORDINATOR Get research request details
 router.get("/:requestId", authorizeRoles(Role.USER, Role.COORDINATOR), param("requestId").isMongoId().withMessage("Invalid research request ID"), validate, getMyFamilyResearchRequestById);
 // ADMIN Complete family research request
-router.patch("/admin/requests/:requestId/complete", authorizeRoles(Role.ADMIN), requirePermission("family_research.update"), param("requestId").isMongoId().withMessage("Invalid research request ID"), body("resultMemberId").isString().withMessage("Result member ID is required").bail().isMongoId().withMessage("Invalid result member ID"), body("adminNotes").optional({ nullable: true }).isString().withMessage("Admin notes must be a string").bail().trim().isLength({ max: 5000 }).withMessage("Admin notes cannot exceed 5000 characters"), validate, completeFamilyResearchRequest);
+router.patch("/admin/requests/:requestId/complete", auditAdmin("admin.family_research.complete_family_research_request", "family_research", "requestId"), authorizeRoles(Role.ADMIN), requirePermission("family_research.update"), param("requestId").isMongoId().withMessage("Invalid research request ID"), body("resultMemberId").isString().withMessage("Result member ID is required").bail().isMongoId().withMessage("Invalid result member ID"), body("adminNotes").optional({ nullable: true }).isString().withMessage("Admin notes must be a string").bail().trim().isLength({ max: 5000 }).withMessage("Admin notes cannot exceed 5000 characters"), validate, completeFamilyResearchRequest);
 // ADMIN: Cancel research request
-router.patch("/admin/requests/:requestId/cancel", authorizeRoles(Role.ADMIN), requirePermission("family_research.update"), param("requestId").isMongoId().withMessage("Invalid research request ID"), body("reason").isString().withMessage("Cancellation reason is required").bail().trim().isLength({ min: 1, max: 1000, }).withMessage("Cancellation reason must contain 1 to 1000 characters"), validate, cancelFamilyResearchRequest);
+router.patch("/admin/requests/:requestId/cancel", auditAdmin("admin.family_research.cancel_family_research_request", "family_research", "requestId"), authorizeRoles(Role.ADMIN), requirePermission("family_research.update"), param("requestId").isMongoId().withMessage("Invalid research request ID"), body("reason").isString().withMessage("Cancellation reason is required").bail().trim().isLength({ min: 1, max: 1000, }).withMessage("Cancellation reason must contain 1 to 1000 characters"), validate, cancelFamilyResearchRequest);
 // ADMIN: Manually process research wallet refund
 router.post("/admin/requests/:requestId/refund", authorizeRoles(Role.ADMIN), requirePermission("family_research.refund"), param("requestId").isMongoId().withMessage("Invalid research request ID"), validate, processFamilyResearchRefund);
 export default router;

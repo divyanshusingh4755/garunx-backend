@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -75,8 +76,8 @@ router.get("/", getAllPackages);
 router.get("/getPackagesByLocation", getPackagesByLocation);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.read"), getAllPackagesAdmin);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.read"), exportPackagesValidation, exportPackagesToCsv);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.create"), packageValidation, createPackage);
+router.post("/export", authenticate, auditAdmin("admin.package.export_packages_to_csv", "package"), authorizeRoles(Role.ADMIN), requirePermission("package.read"), exportPackagesValidation, exportPackagesToCsv);
+router.post("/", authenticate, auditAdmin("admin.package.create_package", "package"), authorizeRoles(Role.ADMIN), requirePermission("package.create"), packageValidation, createPackage);
 // ADMIN - PREFIXED PACKAGE ROUTES
 router.get("/admin/:packageId/full", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.read"), packageIdValidation, getFullPackageAdmin);
 // PACKAGE - SPECIFIC READ ROUTES
@@ -85,14 +86,14 @@ router.get("/:packageId/full", packageIdValidation, getFullPackage);
 router.post("/:packageId/getFullPackagesByCities", packageIdValidation, getFullPackageByCities);
 router.get("/:packageId/:tierId/:locationId/relatedService", relatedServiceValidation, getRelatedPackageService);
 // PACKAGE - LOCATION MANAGEMENT
-router.post("/:id/locations", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.manage_locations"), updateLocationsValidation, updatePackageLocations);
-router.delete("/:id/locations/:locationId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.manage_locations"), removeLocationValidation, removePackageLocation);
+router.post("/:id/locations", authenticate, auditAdmin("admin.package.update_package_locations", "package", "id"), authorizeRoles(Role.ADMIN), requirePermission("package.manage_locations"), updateLocationsValidation, updatePackageLocations);
+router.delete("/:id/locations/:locationId", authenticate, auditAdmin("admin.package.remove_package_location", "package", "id"), authorizeRoles(Role.ADMIN), requirePermission("package.manage_locations"), removeLocationValidation, removePackageLocation);
 // PACKAGE - TIER MANAGEMENT
-router.post("/:id/tiers", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.manage_tiers"), updateTiersValidation, updatePackageTiers);
-router.delete("/:id/tiers/:tierId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.manage_tiers"), removeTierValidation, removePackageTier);
+router.post("/:id/tiers", authenticate, auditAdmin("admin.package.update_package_tiers", "package", "id"), authorizeRoles(Role.ADMIN), requirePermission("package.manage_tiers"), updateTiersValidation, updatePackageTiers);
+router.delete("/:id/tiers/:tierId", authenticate, auditAdmin("admin.package.remove_package_tier", "package", "id"), authorizeRoles(Role.ADMIN), requirePermission("package.manage_tiers"), removeTierValidation, removePackageTier);
 // PACKAGE - STATUS / UPDATE
-router.patch("/:packageId/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.status"), packageStatusValidation, togglePackageStatus);
-router.patch("/:packageId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.update"), updatePackageValidation, updatePackage);
+router.patch("/:packageId/status", authenticate, auditAdmin("admin.package.toggle_package_status", "package", "packageId"), authorizeRoles(Role.ADMIN), requirePermission("package.status"), packageStatusValidation, togglePackageStatus);
+router.patch("/:packageId", authenticate, auditAdmin("admin.package.update_package", "package", "packageId"), authorizeRoles(Role.ADMIN), requirePermission("package.update"), updatePackageValidation, updatePackage);
 // GENERIC PACKAGE DETAIL
 // Keep this after all more-specific /:packageId/... routes.
 router.get("/:packageId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.read"), packageIdValidation, getPackageById);

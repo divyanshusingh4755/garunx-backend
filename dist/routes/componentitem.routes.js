@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -63,15 +64,15 @@ const exportComponentItemsValidation = [
 router.get("/", publicListValidation, getAllComponentItems);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component_item.read"), adminListValidation, getAllComponentItemsAdmin);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component_item.export"), exportComponentItemsValidation, exportComponentItemsCsv);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component_item.create"), componentItemValidation, createComponentItem);
+router.post("/export", authenticate, auditAdmin("admin.componentitem.export_component_items_csv", "componentitem"), authorizeRoles(Role.ADMIN), requirePermission("component_item.export"), exportComponentItemsValidation, exportComponentItemsCsv);
+router.post("/", authenticate, auditAdmin("admin.componentitem.create_component_item", "componentitem"), authorizeRoles(Role.ADMIN), requirePermission("component_item.create"), componentItemValidation, createComponentItem);
 // ADMIN - PREFIXED DETAIL ROUTE
 // Keep this before public /:componentItemId
 router.get("/admin/:componentItemId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component_item.read"), componentItemIdValidation, getComponentItemByIdAdmin);
 // ADMIN - SPECIFIC COMPONENT ITEM ACTIONS
-router.patch("/:componentItemId/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component_item.status"), componentItemStatusValidation, updateComponentItemStatus);
+router.patch("/:componentItemId/status", authenticate, auditAdmin("admin.componentitem.update_component_item_status", "componentitem", "componentItemId"), authorizeRoles(Role.ADMIN), requirePermission("component_item.status"), componentItemStatusValidation, updateComponentItemStatus);
 // ADMIN - GENERIC UPDATE ROUTE
-router.put("/:componentItemId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component_item.update"), updateComponentItemValidation, updateComponentItem);
+router.put("/:componentItemId", authenticate, auditAdmin("admin.componentitem.update_component_item", "componentitem", "componentItemId"), authorizeRoles(Role.ADMIN), requirePermission("component_item.update"), updateComponentItemValidation, updateComponentItem);
 // PUBLIC - GENERIC COMPONENT ITEM DETAIL
 // Keep this last among dynamic GET routes.
 router.get("/:componentItemId", componentItemIdValidation, getComponentItemById);

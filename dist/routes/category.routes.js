@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -52,14 +53,14 @@ router.get("/", publicCategoryListValidation, getAllCategories);
 // Active / inactive / all categories
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("category.read"), adminCategoryListValidation, getAllCategoriesAdmin);
 // Export selected categories
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("category.export"), exportCategoriesValidation, exportCategoriesCsv);
+router.post("/export", authenticate, auditAdmin("admin.category.export_categories_csv", "category"), authorizeRoles(Role.ADMIN), requirePermission("category.export"), exportCategoriesValidation, exportCategoriesCsv);
 // Create category
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("category.create"), categoryBodyValidation, createCategory);
+router.post("/", authenticate, auditAdmin("admin.category.create_category", "category"), authorizeRoles(Role.ADMIN), requirePermission("category.create"), categoryBodyValidation, createCategory);
 // ADMIN - SPECIFIC CATEGORY ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("category.status"), categoryStatusValidation, toggleCategoryStatus);
+router.patch("/:id/status", authenticate, auditAdmin("admin.category.toggle_category_status", "category", "id"), authorizeRoles(Role.ADMIN), requirePermission("category.status"), categoryStatusValidation, toggleCategoryStatus);
 // ADMIN - GENERIC CATEGORY ID ROUTES
 router.get("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("category.read"), categoryIdValidation, getCategoryById);
-router.put("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("category.update"), categoryIdValidation.slice(0, -1), categoryBodyValidation, updateCategory);
-router.delete("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("category.delete"), categoryIdValidation, deleteCategory);
+router.put("/:id", authenticate, auditAdmin("admin.category.update_category", "category", "id"), authorizeRoles(Role.ADMIN), requirePermission("category.update"), categoryIdValidation.slice(0, -1), categoryBodyValidation, updateCategory);
+router.delete("/:id", authenticate, auditAdmin("admin.category.delete_category", "category", "id"), authorizeRoles(Role.ADMIN), requirePermission("category.delete"), categoryIdValidation, deleteCategory);
 export default router;
 //# sourceMappingURL=category.routes.js.map

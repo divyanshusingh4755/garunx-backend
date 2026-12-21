@@ -1,3 +1,5 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
+import { requirePermission } from "../middleware/rbac.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { createServiceCart, createPackageCart, getUserCarts, getCartById, updateSelectedComponents, updateAddonComponents, updateAddonServices, updateSchedule, updateCustomerDetails, updateCartNotes, recalculateCart, validateCart, checkoutCart, deleteCart, updateSelectedServices, mergeGuestCartToUser, applyCoupon, removeCoupon, reopenCart, exportCartsCsv } from "../controllers/cart.controllers.js";
@@ -46,7 +48,7 @@ router.post("/package", optionalAuthenticate, rejectCommissionFields, body("pack
 // AUTHENTICATED USER CART ACTIONS
 router.post("/merge", authenticate, authorizeRoles(Role.USER), mergeGuestCartToUser);
 // ADMIN / EXPORT
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), exportCartsValidation, exportCartsCsv);
+router.post("/export", authenticate, auditAdmin("admin.cart.export_carts_csv", "cart"), authorizeRoles(Role.ADMIN), requirePermission("cart.export"), exportCartsValidation, exportCartsCsv);
 // CART LIST
 router.get("/", optionalAuthenticate, query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer"), query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"), validate, getUserCarts);
 // SHARED VALIDATION

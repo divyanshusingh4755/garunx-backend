@@ -1,3 +1,4 @@
+import { AuditLogService } from "./audit-log.service.js";
 import { Types } from "mongoose";
 import { Role } from "../types/rbac.js";
 import { Wallet } from "../models/wallet.model.js";
@@ -142,6 +143,7 @@ export class WalletService {
             },
             session: params.session
         });
+        await AuditLogService.record({ ...(createdBy ? { actorId: createdBy.toString(), actorRole: "ADMIN" } : { actorRole: "SYSTEM" }), action: `finance.wallet.credit.${params.type.toLowerCase()}`, resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
         return transaction;
     }
     // Reserve money for withdrawal. No ledger transaction is created because money has not left the wallet yet. availableBalance decreases reservedBalance increases
@@ -223,7 +225,7 @@ export class WalletService {
         // At this point availableBalance was already reduced when withdrawal was requested. Therefore the effective wallet balance before and after the actual bank payout remains availableBalance.
         const balanceBefore = this.round(wallet.availableBalance);
         const balanceAfter = balanceBefore;
-        const createdBy = params.createdBy ? this.normalizedObjectId(params.createdBy, "created by") : undefined;
+        const createdBy = this.normalizedObjectId(params.createdBy, "created by");
         const [transaction] = await WalletTransaction.create([
             {
                 walletId: wallet._id,
@@ -260,6 +262,7 @@ export class WalletService {
             },
             session: params.session
         });
+        await AuditLogService.record({ actorRole: "ADMIN", actorId: createdBy.toString(), action: "finance.wallet.withdrawal_debit", resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
         return transaction;
     }
     // ADMIN DEBIT. Used only for controlled admin adjustments. This removes money directly from availableBalance.
@@ -329,6 +332,7 @@ export class WalletService {
             },
             session: params.session,
         });
+        await AuditLogService.record({ actorRole: "ADMIN", actorId: createdBy.toString(), action: "finance.wallet.admin_debit", resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
         return transaction;
     }
     // Convenience wrapper for booking refund

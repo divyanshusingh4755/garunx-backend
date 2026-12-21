@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -131,7 +132,7 @@ router.post("/", authenticate, createUserQueryValidation, createUserQuery);
 router.get("/my-queries", authenticate, getMyQueriesValidation, getMyQueries);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.read"), getAllUserQueriesValidation, getAllUserQueries);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.read"), exportUserQueriesValidation, exportUserQueriesCsv);
+router.post("/export", authenticate, auditAdmin("admin.userQuery.export_user_queries_csv", "userQuery"), authorizeRoles(Role.ADMIN), requirePermission("user_query.read"), exportUserQueriesValidation, exportUserQueriesCsv);
 // ADMIN - PREFIXED DETAIL ROUTE
 // Keep before generic /:queryId
 router.get("/admin/:queryId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.read"), getUserQueryByIdValidation, getAdminUserQueryById);
@@ -139,13 +140,13 @@ router.get("/admin/:queryId", authenticate, authorizeRoles(Role.ADMIN), requireP
 router.post("/:queryId/messages", authenticate, sendUserQueryMessageValidation, sendUserQueryMessage);
 router.patch("/:queryId/read", authenticate, markUserQueryAsReadValidation, markUserQueryAsRead);
 // ADMIN - QUERY-SPECIFIC ACTIONS
-router.post("/:queryId/admin-reply", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.reply"), sendAdminQueryReplyValidation, sendAdminQueryReply);
-router.patch("/:queryId/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.status"), updateUserQueryStatusValidation, updateUserQueryStatus);
-router.patch("/:queryId/priority", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.priority"), updateUserQueryPriorityValidation, updateUserQueryPriority);
-router.patch("/:queryId/category", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.category"), updateUserQueryCategoryValidation, updateUserQueryCategory);
-router.patch("/:queryId/assign", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.assign"), assignUserQueryValidation, assignUserQuery);
+router.post("/:queryId/admin-reply", authenticate, auditAdmin("admin.userQuery.send_admin_query_reply", "userQuery", "queryId"), authorizeRoles(Role.ADMIN), requirePermission("user_query.reply"), sendAdminQueryReplyValidation, sendAdminQueryReply);
+router.patch("/:queryId/status", authenticate, auditAdmin("admin.userQuery.update_user_query_status", "userQuery", "queryId"), authorizeRoles(Role.ADMIN), requirePermission("user_query.status"), updateUserQueryStatusValidation, updateUserQueryStatus);
+router.patch("/:queryId/priority", authenticate, auditAdmin("admin.userQuery.update_user_query_priority", "userQuery", "queryId"), authorizeRoles(Role.ADMIN), requirePermission("user_query.priority"), updateUserQueryPriorityValidation, updateUserQueryPriority);
+router.patch("/:queryId/category", authenticate, auditAdmin("admin.userQuery.update_user_query_category", "userQuery", "queryId"), authorizeRoles(Role.ADMIN), requirePermission("user_query.category"), updateUserQueryCategoryValidation, updateUserQueryCategory);
+router.patch("/:queryId/assign", authenticate, auditAdmin("admin.userQuery.assign_user_query", "userQuery", "queryId"), authorizeRoles(Role.ADMIN), requirePermission("user_query.assign"), assignUserQueryValidation, assignUserQuery);
 // ADMIN - DELETE
-router.delete("/:queryId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.delete"), deleteUserQueryValidation, deleteUserQuery);
+router.delete("/:queryId", authenticate, auditAdmin("admin.userQuery.delete_user_query", "userQuery", "queryId"), authorizeRoles(Role.ADMIN), requirePermission("user_query.delete"), deleteUserQueryValidation, deleteUserQuery);
 // GENERIC QUERY DETAIL
 // Keep this LAST among GET /:queryId routes.
 router.get("/:queryId", authenticate, getUserQueryByIdValidation, getUserQueryById);

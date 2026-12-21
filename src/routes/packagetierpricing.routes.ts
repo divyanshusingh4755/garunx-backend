@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -46,7 +47,7 @@ const bulkReplaceValidation = [
 const router = Router();
 
 // ADMIN - BULK PRICING UPDATE
-router.post("/bulk", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package_tier_pricing.update"), bulkUpdateValidation, bulkUpsertPackageTierPricing);
+router.post("/bulk", authenticate, auditAdmin("admin.packagetierpricing.bulk_upsert_package_tier_pricing", "packagetierpricing"), authorizeRoles(Role.ADMIN), requirePermission("package_tier_pricing.update"), bulkUpdateValidation, bulkUpsertPackageTierPricing);
 
 // USER - RESOLVE PACKAGE PRICING
 router.get("/resolve", authenticate, authorizeRoles(Role.USER), bulkReplaceValidation, resolvePackagePricing);

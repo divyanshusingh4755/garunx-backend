@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, query } from "express-validator";
 import { getReferralInfo, getReferralHistory, getReferralRewards, getReferralStats, exportReferralRewardsCsv } from "../controllers/referralreward.controllers.js";
@@ -30,6 +31,6 @@ router.get("/stats", authenticate, authorizeRoles(Role.USER), getReferralStats);
 router.get("/history", authenticate, authorizeRoles(Role.USER), paginationValidation, getReferralHistory);
 // ADMIN - REFERRAL REWARDS
 router.get("/rewards", authenticate, authorizeRoles(Role.ADMIN), requirePermission("referral_reward.read"), rewardsValidation, getReferralRewards);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("referral_reward.export"), exportRewardsValidation, exportReferralRewardsCsv);
+router.post("/export", authenticate, auditAdmin("admin.referralreward.export_referral_rewards_csv", "referralreward"), authorizeRoles(Role.ADMIN), requirePermission("referral_reward.export"), exportRewardsValidation, exportReferralRewardsCsv);
 export default router;
 //# sourceMappingURL=referralreward.routes.js.map

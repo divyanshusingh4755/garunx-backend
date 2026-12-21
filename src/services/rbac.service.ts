@@ -1,3 +1,5 @@
+import { isCapability } from "../config/rbac-capabilities.js";
+import { AuthorizationPolicy } from "../models/authorization-policy.model.js";
 import { Types } from "mongoose";
 import { Permission } from "../models/permission.model.js";
 import { RbacRole } from "../models/role.model.js";
@@ -60,7 +62,7 @@ export class RbacService {
             throw new Error("RBAC roles can only be managed for admin users");
         }
 
-        const systemRole = await RbacRole.exists({ _id: { $in: user.rbacRoles }, isSystem: true });
+        const systemRole = await RbacRole.exists({ _id: { $in: user.rbacRoles }, $or: [{ isSystem: true }, { key: "SUPER_ADMIN" }] });
         if (systemRole) {
             throw new Error("System administrator roles cannot be modified");
         }
@@ -182,6 +184,7 @@ export class RbacService {
 
         if (keyModule !== normalizedModule) { throw new Error("Permission key module must match the module field"); }
         if (normalizedKey !== permission.key) {
+            if (isCapability(permission.key) || await AuthorizationPolicy.exists({ requiredPermissions: permission.key })) { throw new Error("Mapped permission keys cannot be renamed"); }
             const existingPermission = await Permission.findOne({ key: normalizedKey, _id: { $ne: permission._id } }).lean();
             if (existingPermission) { throw new Error("Permission with this key already exists"); }
         }
@@ -211,6 +214,7 @@ export class RbacService {
         const { name, key, description, permissions = [] } = params;
 
         const normalizedKey = key.trim().toUpperCase();
+        if (normalizedKey === "SUPER_ADMIN") { throw new Error("Reserved system role key"); }
 
         const existingRole = await RbacRole.findOne({ key: normalizedKey }).lean();
         if (existingRole) { throw new Error("Role with this key already exists"); }
@@ -288,12 +292,13 @@ export class RbacService {
 
         const role = await RbacRole.findById(roleId);
         if (!role) { throw new Error("Role not found"); }
-        if (role.isSystem) { throw new Error("System role cannot be modified"); }
+        if (role.isSystem || role.key === "SUPER_ADMIN") { throw new Error("System role cannot be modified"); }
 
         if (name !== undefined) { role.name = name.trim(); }
         if (description !== undefined) { role.description = description.trim(); }
         if (key !== undefined) {
             const normalizedKey = key.trim().toUpperCase();
+            if (normalizedKey === "SUPER_ADMIN") { throw new Error("Reserved system role key"); }
             if (normalizedKey !== role.key) {
                 const existingRole = await RbacRole.findOne({ key: normalizedKey, _id: { $ne: role._id } }).lean();
                 if (existingRole) { throw new Error("Role with this key already exists"); }
@@ -311,7 +316,7 @@ export class RbacService {
 
         const role = await RbacRole.findById(roleId);
         if (!role) { throw new Error("Role not found"); }
-        if (role.isSystem) { throw new Error("System role status cannot be changed"); }
+        if (role.isSystem || role.key === "SUPER_ADMIN") { throw new Error("System role status cannot be changed"); }
 
         role.isActive = isActive;
         await role.save();
@@ -326,7 +331,7 @@ export class RbacService {
 
         const role = await RbacRole.findById(roleId);
         if (!role) { throw new Error("Role not found"); }
-        if (role.isSystem) { throw new Error("System role permissions cannot be modified"); }
+        if (role.isSystem || role.key === "SUPER_ADMIN") { throw new Error("System role permissions cannot be modified"); }
 
         const uniquePermissionIds = [...new Set(permissions)];
         const foundPermissions = await Permission.find({ _id: { $in: uniquePermissionIds }, isActive: true }).select("_id").lean();
@@ -351,7 +356,7 @@ export class RbacService {
 
         const role = await RbacRole.findById(roleId);
         if (!role) { throw new Error("Role not found"); }
-        if (role.isSystem) { throw new Error("System role permissions cannot be modified"); }
+        if (role.isSystem || role.key === "SUPER_ADMIN") { throw new Error("System role permissions cannot be modified"); }
 
         const hasPermission = role.permissions.some((id) => id.toString() === permissionId);
         if (!hasPermission) { throw new Error("Permission is not assigned to this role"); }
@@ -372,7 +377,7 @@ export class RbacService {
         if (user.role !== Role.ADMIN) { throw new Error("RBAC roles can only be assigned to admin users"); }
 
         const uniqueRoleIds = [...new Set(roleIds)];
-        const roles = await RbacRole.find({ _id: { $in: uniqueRoleIds }, isActive: true, isSystem: false }).select("_id").lean();
+        const roles = await RbacRole.find({ _id: { $in: uniqueRoleIds }, isActive: true, isSystem: false, key: { $ne: "SUPER_ADMIN" } }).select("_id").lean();
         if (roles.length !== uniqueRoleIds.length) { throw new Error("One or more roles are invalid, inactive, or cannot be assigned"); }
 
         user.rbacRoles = uniqueRoleIds.map((roleId) => new Types.ObjectId(roleId));

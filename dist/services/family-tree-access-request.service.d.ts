@@ -144,7 +144,7 @@ export declare class FamilyTreeAccessRequestService {
     }[]>;
     static decideJoinRequest(ownerId: string, requestId: string, decision: "APPROVED" | "REJECTED", confirmedFamilyMemberId?: string): Promise<{
         requestId: string;
-        status: "REJECTED" | "APPROVED";
+        status: "APPROVED" | "REJECTED";
         familyMemberId: string | null;
         accessEnabled: boolean;
     }>;

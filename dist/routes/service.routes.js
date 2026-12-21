@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { getAllServices, createService, updateService, getServiceById, toggleServiceStatus, getFullService, updateServiceLocations, removeServiceLocation, updateServiceTiers, removeServiceTier, getServicesByLocation, getFullServiceByCities, getServiceDiagnostics, getAllServicesAdmin, exportServicesCsv, getFullServiceAdmin } from "../controllers/service.controllers.js";
@@ -151,8 +152,8 @@ router.get("/", publicServiceListValidation, getAllServices);
 router.get("/getServicesByLocation", servicesByLocationValidation, getServicesByLocation);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.read"), adminServiceListValidation, getAllServicesAdmin);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.export"), exportServicesValidation, exportServicesCsv);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.create"), serviceValidation, createService);
+router.post("/export", authenticate, auditAdmin("admin.service.export_services_csv", "service"), authorizeRoles(Role.ADMIN), requirePermission("service.export"), exportServicesValidation, exportServicesCsv);
+router.post("/", authenticate, auditAdmin("admin.service.create_service", "service"), authorizeRoles(Role.ADMIN), requirePermission("service.create"), serviceValidation, createService);
 // ADMIN - PREFIXED SERVICE ROUTES
 router.get("/admin/:serviceId/full", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.read"), serviceIdValidation, getFullServiceAdmin);
 // SERVICE - SPECIFIC READ / ACTION ROUTES
@@ -160,16 +161,16 @@ router.get("/:serviceId/full", serviceIdValidation, getFullService);
 router.post("/:serviceId/getFullServiceByCities", fullServiceByCitiesValidation, getFullServiceByCities);
 router.get("/:serviceId/diagnostics", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.diagnostics"), serviceIdValidation, getServiceDiagnostics);
 // SERVICE - LOCATION MANAGEMENT
-router.post("/:id/locations", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.manage_locations"), updateLocationsValidation, updateServiceLocations);
-router.delete("/:id/locations/:locationId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.manage_locations"), removeLocationValidation, removeServiceLocation);
+router.post("/:id/locations", authenticate, auditAdmin("admin.service.update_service_locations", "service", "id"), authorizeRoles(Role.ADMIN), requirePermission("service.manage_locations"), updateLocationsValidation, updateServiceLocations);
+router.delete("/:id/locations/:locationId", authenticate, auditAdmin("admin.service.remove_service_location", "service", "id"), authorizeRoles(Role.ADMIN), requirePermission("service.manage_locations"), removeLocationValidation, removeServiceLocation);
 // SERVICE - TIER MANAGEMENT
-router.post("/:id/tiers", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.manage_tiers"), updateTiersValidation, updateServiceTiers);
-router.delete("/:id/tiers/:tierId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.manage_tiers"), removeTierValidation, removeServiceTier);
+router.post("/:id/tiers", authenticate, auditAdmin("admin.service.update_service_tiers", "service", "id"), authorizeRoles(Role.ADMIN), requirePermission("service.manage_tiers"), updateTiersValidation, updateServiceTiers);
+router.delete("/:id/tiers/:tierId", authenticate, auditAdmin("admin.service.remove_service_tier", "service", "id"), authorizeRoles(Role.ADMIN), requirePermission("service.manage_tiers"), removeTierValidation, removeServiceTier);
 // SERVICE - STATUS
-router.patch("/:serviceId/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.status"), serviceStatusValidation, toggleServiceStatus);
+router.patch("/:serviceId/status", authenticate, auditAdmin("admin.service.toggle_service_status", "service", "serviceId"), authorizeRoles(Role.ADMIN), requirePermission("service.status"), serviceStatusValidation, toggleServiceStatus);
 // SERVICE - GENERIC ID ROUTES
 // Keep these last.
 router.get("/:serviceId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.read"), serviceIdValidation, getServiceById);
-router.patch("/:serviceId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.update"), updateServiceValidation, updateService);
+router.patch("/:serviceId", authenticate, auditAdmin("admin.service.update_service", "service", "serviceId"), authorizeRoles(Role.ADMIN), requirePermission("service.update"), updateServiceValidation, updateService);
 export default router;
 //# sourceMappingURL=service.routes.js.map

@@ -1,3 +1,4 @@
+import { AuditLogService } from "./audit-log.service.js";
 import { Wallet } from "../models/wallet.model.js";
 import { WalletTransaction } from "../models/wallet-transaction.model.js";
 import mongoose, { Types } from "mongoose";
@@ -92,6 +93,7 @@ export class WithdrawalService {
                     throw new Error("Failed to created withdrawal request");
                 }
                 withdrawal = createdWithdrawal;
+                await AuditLogService.record({ actorId: ownerObjectId.toString(), actorRole: ownerRole, action: "finance.withdrawal.requested", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.REQUESTED:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_REQUESTED,
@@ -142,6 +144,7 @@ export class WithdrawalService {
                     withdrawal.cancellationReason = reason;
                 }
                 await withdrawal.save({ session });
+                await AuditLogService.record({ actorId: ownerId.toString(), actorRole: params.ownerRole, action: "finance.withdrawal.cancelled", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.CANCELLED:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_CANCELLED,
@@ -181,6 +184,7 @@ export class WithdrawalService {
                 withdrawal.approvedAt = now;
                 withdrawal.approvedBy = adminId;
                 await withdrawal.save({ session });
+                await AuditLogService.record({ actorId: adminId.toString(), actorRole: "ADMIN", action: "finance.withdrawal.approved", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.APPROVED:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_APPROVED,
@@ -224,6 +228,7 @@ export class WithdrawalService {
                     withdrawal.adminNotes = params.adminNotes.trim();
                 }
                 await withdrawal.save({ session });
+                await AuditLogService.record({ actorId: adminId.toString(), actorRole: "ADMIN", action: "finance.withdrawal.processing", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.PROCESSING:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_PROCESSING,
@@ -279,6 +284,7 @@ export class WithdrawalService {
                     withdrawal.adminNotes = params.adminNotes.trim();
                 }
                 await withdrawal.save({ session });
+                await AuditLogService.record({ actorId: adminId.toString(), actorRole: "ADMIN", action: "finance.withdrawal.rejected", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.REJECTED:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_REJECTED,
@@ -353,6 +359,7 @@ export class WithdrawalService {
                     withdrawal.adminNotes = params.adminNotes.trim();
                 }
                 await withdrawal.save({ session });
+                await AuditLogService.record({ actorId: adminId.toString(), actorRole: "ADMIN", action: "finance.withdrawal.paid", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.PAID:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_PAID,

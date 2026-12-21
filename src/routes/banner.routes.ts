@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { type Request, type Response, type NextFunction, Router } from "express";
 import { body, param, query, validationResult } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -127,16 +128,16 @@ router.get("/", listPublicBannerValidation, getPublicBanners);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("banner.read"), listBannerValidation, getAllBanners);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("banner.read"), exportBannersValidation, exportBannersCsv);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("banner.create"), createBannerValidation, createBanner);
+router.post("/export", authenticate, auditAdmin("admin.banner.export_banners_csv", "banner"), authorizeRoles(Role.ADMIN), requirePermission("banner.read"), exportBannersValidation, exportBannersCsv);
+router.post("/", authenticate, auditAdmin("admin.banner.create_banner", "banner"), authorizeRoles(Role.ADMIN), requirePermission("banner.create"), createBannerValidation, createBanner);
 
 // ADMIN - SPECIFIC ID ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("banner.status"), bannerIdValidation, toggleBannerStatus);
+router.patch("/:id/status", authenticate, auditAdmin("admin.banner.toggle_banner_status", "banner", "id"), authorizeRoles(Role.ADMIN), requirePermission("banner.status"), bannerIdValidation, toggleBannerStatus);
 
 // ADMIN - GENERIC ID ROUTES
 router.get("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("banner.read"), bannerIdValidation, getBannerById);
-router.put("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("banner.update"), updateBannerValidation, updateBanner);
-router.delete("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("banner.delete"), bannerIdValidation, deleteBanner);
+router.put("/:id", authenticate, auditAdmin("admin.banner.update_banner", "banner", "id"), authorizeRoles(Role.ADMIN), requirePermission("banner.update"), updateBannerValidation, updateBanner);
+router.delete("/:id", authenticate, auditAdmin("admin.banner.delete_banner", "banner", "id"), authorizeRoles(Role.ADMIN), requirePermission("banner.delete"), bannerIdValidation, deleteBanner);
 
 
 export default router;

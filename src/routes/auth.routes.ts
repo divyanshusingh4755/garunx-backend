@@ -1,3 +1,9 @@
+import { invalidateAuthorizationShadow } from "../middleware/authorization-invalidation.js";
+import { auditAdmin } from "../middleware/admin-audit.js";
+import rateLimit from "express-rate-limit";
+import { User } from "../models/user.model.js";
+import { grantDigest } from "../utils/emailOtp.js";
+import type { Request, Response, NextFunction } from "express";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { Role } from "../types/rbac.js";
@@ -269,7 +275,7 @@ router.post("/logout", logout);
 // Admin Application
 router.post("/admin/applications", authRateLimiter, publicAdminApplicationValidation, submitAdminApplication);
 router.get("/admin/applications", authenticate, authorizeRoles(Role.ADMIN), requirePermission("admin.create"), listAdminApplications);
-router.patch("/admin/applications/:id/decision", authenticate, authorizeRoles(Role.ADMIN), requirePermission("admin.create"), adminApplicationDecisionValidation, decideAdminApplication);
+router.patch("/admin/applications/:id/decision", authenticate, auditAdmin("admin.auth.decide_admin_application", "auth", "id"), authorizeRoles(Role.ADMIN), requirePermission("admin.create"), adminApplicationDecisionValidation, decideAdminApplication);
 
 // PASSWORD RECOVERY
 router.post("/forgot-password", passwordResetRateLimiter, forgotPasswordValidation, forgotPassword);
@@ -291,31 +297,42 @@ router.put("/coordinator/unavailable-dates", authenticate, authorizeRoles(Role.C
 router.put("/coordinator/serviceable-locations", authenticate, authorizeRoles(Role.COORDINATOR), serviceableLocationsValidation, updateServiceableLocations);
 
 // ADMIN - STATIC ROUTES
-router.post("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("admin.create"), createAdminValidation, createAdmin);
-router.post("/export-users", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.export"), exportUsersValidation, exportUsersCsv);
+router.post("/admin", authenticate, invalidateAuthorizationShadow, auditAdmin("admin.auth.create_admin", "auth"), authorizeRoles(Role.ADMIN), requirePermission("admin.create"), createAdminValidation, createAdmin);
+router.post("/export-users", authenticate, auditAdmin("admin.auth.export_users_csv", "auth"), authorizeRoles(Role.ADMIN), requirePermission("user.export"), exportUsersValidation, exportUsersCsv);
 router.get("/get-all-user", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.read"), getAllUsers);
-router.patch("/verify-documents", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.verify_documents"), verificationStatusValidation, approveOrRejectDocs);
+router.patch("/verify-documents", authenticate, auditAdmin("admin.auth.approve_or_reject_docs", "auth"), authorizeRoles(Role.ADMIN), requirePermission("user.verify_documents"), verificationStatusValidation, approveOrRejectDocs);
 
 
 // ADMIN - USER PARAMETERIZED ROUTES
 router.get("/get-user-by-email-or-phone/:identifier", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.read"), getUserByEmailOrPhone);
 router.get("/get-user-by-id/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.read"), getUserById);
-router.patch("/deactivate-user/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.status"), body("status").isBoolean().withMessage("Status must be boolean").toBoolean(), validate, deactivateUser);
+router.patch("/deactivate-user/:id", authenticate, invalidateAuthorizationShadow, auditAdmin("admin.auth.deactivate_user", "auth", "id"), authorizeRoles(Role.ADMIN), requirePermission("user.status"), body("status").isBoolean().withMessage("Status must be boolean").toBoolean(), validate, deactivateUser);
 
 // ADMIN - COORDINATORS
 // Static coordinator collection route first.
 router.get("/coordinators", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coordinator.read"), coordinatorListValidation, getCoordinators);
 
 // More specific coordinator actions before the generic /:coordinatorId route.
-router.patch("/coordinators/:coordinatorId/approval", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coordinator.approve"), coordinatorApprovalValidation, updateCoordinatorApproval);
-router.patch("/coordinators/:coordinatorId/settings", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coordinator.settings"), coordinatorSettingsValidation, updateCoordinatorSettings);
+router.patch("/coordinators/:coordinatorId/approval", authenticate, auditAdmin("admin.auth.update_coordinator_approval", "auth", "coordinatorId"), authorizeRoles(Role.ADMIN), requirePermission("coordinator.approve"), coordinatorApprovalValidation, updateCoordinatorApproval);
+router.patch("/coordinators/:coordinatorId/settings", authenticate, auditAdmin("admin.auth.update_coordinator_settings", "auth", "coordinatorId"), authorizeRoles(Role.ADMIN), requirePermission("coordinator.settings"), coordinatorSettingsValidation, updateCoordinatorSettings);
 
 // Generic coordinator detail route last.
 router.get("/coordinators/:coordinatorId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coordinator.read"), coordinatorIdValidation, getCoordinatorById);
 
 
 // UPLOADS
-router.post("/upload-single", upload.single("image"), uploadSingle);
-router.post("/upload-multiple", upload.array("images", 5), uploadMutliple);
+const uploadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false });
+const authorizeUpload = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  if (req.user) { next(); return; }
+  const token = req.get("X-Registration-Token");
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) { res.status(401).json({ success: false, message: "Authentication or verified registration required" }); return; }
+  try {
+    const account = await User.exists({ otp: grantDigest("profile", token), otpExpiresAt: { $gt: new Date() }, isActive: true, isComplete: false, isOtpVerified: true, role: { $in: [Role.USER, Role.COORDINATOR] } });
+    if (!account) { res.status(401).json({ success: false, message: "Invalid or expired registration credential" }); return; }
+    next();
+  } catch (error) { next(error); }
+};
+router.post("/upload-single", uploadLimiter, optionalAuthenticate, authorizeUpload, upload.single("image"), uploadSingle);
+router.post("/upload-multiple", uploadLimiter, optionalAuthenticate, authorizeUpload, upload.array("images", 5), uploadMutliple);
 
 export default router;

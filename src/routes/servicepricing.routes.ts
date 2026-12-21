@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, query, type ValidationChain } from "express-validator";
 import { bulkUpsertTierPricing, resolvePricing } from "../controllers/servicepricing.controllers.js";
@@ -22,7 +23,7 @@ const bulkPricingValidation: ValidationChain[] = [
 ];
 
 // ADMIN - BULK SERVICE PRICING UPDATE
-router.post("/bulk", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service_pricing.update"), ...bulkPricingValidation, validate, bulkUpsertTierPricing);
+router.post("/bulk", authenticate, auditAdmin("admin.servicepricing.bulk_upsert_tier_pricing", "servicepricing"), authorizeRoles(Role.ADMIN), requirePermission("service_pricing.update"), ...bulkPricingValidation, validate, bulkUpsertTierPricing);
 
 // USER - RESOLVE SERVICE PRICING
 router.get("/resolve", authenticate, authorizeRoles(Role.USER), query("serviceId").notEmpty().withMessage("serviceId is required").isMongoId().withMessage("Invalid serviceId"), query("tierId").notEmpty().withMessage("tierId is required").isMongoId().withMessage("Invalid tierId"), query("locationId").notEmpty().withMessage("locationId is required").isMongoId().withMessage("Invalid locationId"), validate, resolvePricing);

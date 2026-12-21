@@ -2,7 +2,7 @@ import type { Server as HttpServer } from "node:http";
 import { Server, type Socket } from "socket.io";
 import type { ClientToServerEvents, InterServerEvents, ServerToClientEvents, SocketData } from "./socket.types.js";
 import { allowedOrigins } from "../config/cors.js";
-import { verifyAccessToken } from "../utils/accessToken.js";
+import { verifyAccessToken, hasLiveAccess } from "../utils/accessToken.js";
 import { registerBookingUnreadCountHandlers, registerConversationHandlers, registerDeliveryHandlers, registerMessageHandlers, registerPresenceHandlers, registerReadHandlers, registerTypingHandlers } from "./handlers/conversation.handler.js";
 import { getUserRoom } from "./socket.rooms.js";
 import { addUserSocket, removeUserSocket } from "./socket.presence.js";
@@ -29,7 +29,7 @@ export const initializeSocket = (httpServer: HttpServer): ChatSocketServer => {
 
   setSocketServer(io);
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
 
@@ -39,7 +39,7 @@ export const initializeSocket = (httpServer: HttpServer): ChatSocketServer => {
       }
 
       const decoded = verifyAccessToken(token);
-      if (!decoded) {
+      if (!decoded || !(await hasLiveAccess(decoded))) {
         next(new Error("Invalid access token payload"));
         return;
       }

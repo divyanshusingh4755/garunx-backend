@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { createTier, exportTiersCsv, getAllTier, getAllTierAdmin, getTierById, toggleTierStatus, updateTier } from "../controllers/tier.controllers.js";
@@ -69,15 +70,15 @@ router.get("/", publicTierListValidation, getAllTier);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("tier.read"), adminTierListValidation, getAllTierAdmin);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("tier.export"), exportTiersValidation, exportTiersCsv);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("tier.create"), createTierValidation, createTier);
+router.post("/export", authenticate, auditAdmin("admin.tier.export_tiers_csv", "tier"), authorizeRoles(Role.ADMIN), requirePermission("tier.export"), exportTiersValidation, exportTiersCsv);
+router.post("/", authenticate, auditAdmin("admin.tier.create_tier", "tier"), authorizeRoles(Role.ADMIN), requirePermission("tier.create"), createTierValidation, createTier);
 
 // ADMIN - SPECIFIC ID ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("tier.status"), toggleTierStatusValidation, toggleTierStatus);
+router.patch("/:id/status", authenticate, auditAdmin("admin.tier.toggle_tier_status", "tier", "id"), authorizeRoles(Role.ADMIN), requirePermission("tier.status"), toggleTierStatusValidation, toggleTierStatus);
 
 // ADMIN - GENERIC ID ROUTES
 // Keep these after more-specific /:id/... routes.
 router.get("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("tier.read"), tierIdValidation, getTierById);
-router.put("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("tier.update"), updateTierValidation, updateTier);
+router.put("/:id", authenticate, auditAdmin("admin.tier.update_tier", "tier", "id"), authorizeRoles(Role.ADMIN), requirePermission("tier.update"), updateTierValidation, updateTier);
 
 export default router;

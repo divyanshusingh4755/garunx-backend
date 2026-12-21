@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { verifyAccessToken } from "../utils/accessToken.js";
+import { verifyAccessToken, hasLiveAccess } from "../utils/accessToken.js";
 
 const extractBearerToken = (authorization: string | undefined): string | null => {
   if (!authorization) { return null; }
@@ -10,7 +10,7 @@ const extractBearerToken = (authorization: string | undefined): string | null =>
   return token;
 };
 
-export const authenticate = (req: Request, res: Response, next: NextFunction): void => {
+export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const token = extractBearerToken(req.headers.authorization);
 
   if (!token) {
@@ -33,6 +33,10 @@ export const authenticate = (req: Request, res: Response, next: NextFunction): v
       return;
     }
 
+    let live: boolean;
+    try { live = await hasLiveAccess(decoded); }
+    catch { res.status(503).json({ success: false, message: "Authentication temporarily unavailable" }); return; }
+    if (!live) { res.status(401).json({ success: false, message: "Account or session no longer active" }); return; }
     req.user = { userId: decoded.userId, role: decoded.role };
     next();
   } catch (error: unknown) {
@@ -52,7 +56,7 @@ export const authenticate = (req: Request, res: Response, next: NextFunction): v
   }
 };
 
-export const optionalAuthenticate = (req: Request, res: Response, next: NextFunction): void => {
+export const optionalAuthenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const authorization = req.headers.authorization;
 
   if (!authorization) { next(); return; }
@@ -78,6 +82,10 @@ export const optionalAuthenticate = (req: Request, res: Response, next: NextFunc
       return;
     }
 
+    let live: boolean;
+    try { live = await hasLiveAccess(decoded); }
+    catch { res.status(503).json({ success: false, message: "Authentication temporarily unavailable" }); return; }
+    if (!live) { res.status(401).json({ success: false, message: "Account or session no longer active" }); return; }
     req.user = { userId: decoded.userId, role: decoded.role };
     next();
   } catch (error: unknown) {

@@ -1,3 +1,4 @@
+import { AuditLogService } from "./audit-log.service.js";
 import mongoose, {} from "mongoose";
 import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { OutboxService } from "./outbox.service.js";
@@ -9,6 +10,9 @@ export async function withResearchEmailEvent(eventType, mutate, changedRequestId
             const result = await mutate(session);
             const requestId = changedRequestId(result);
             if (requestId) {
+                if (eventType === DOMAIN_EVENTS.FAMILY_RESEARCH_PAYMENT_CONFIRMED || eventType === DOMAIN_EVENTS.FAMILY_RESEARCH_REFUND_PENDING) {
+                    await AuditLogService.record({ actorRole: "SYSTEM", action: eventType === DOMAIN_EVENTS.FAMILY_RESEARCH_PAYMENT_CONFIRMED ? "finance.research.payment_confirmed" : "finance.research.refund_pending", resourceType: "family_research_request", resourceId: requestId, outcome: "SUCCESS" }, session);
+                }
                 await OutboxService.createEvent({
                     eventId: eventType + ":" + requestId, eventType,
                     aggregateType: "FAMILY_RESEARCH_REQUEST", aggregateId: requestId,

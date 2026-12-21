@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { addFamilyMember, addSharedFamilyMember, deleteFamilyMember, deleteSharedChildMember, discoverExistingFamilyTrees, exportFamilyMembersCsv, getDeletedFamilyMembers, getFamilyMemberActivities, getFamilyMemberById, getFamilyMembers, getFamilyTree, getFamilyTreeActivities, getSharedFamilyTree, getSharedFamilyTreeAccess, linkFamilyRelationship, restoreFamilyMember, unlinkFamilyRelationship, updateFamilyMember, updateSharedBranchMember, updateSharedSelfMember } from "../controllers/family-tree-controllers.js";
@@ -11,7 +12,7 @@ import { requirePermission } from "../middleware/rbac.js";
 import { acceptFamilyTreeInvitation, activateFamilyTreeJoinRequest, createFamilyTreeInvitation, decideFamilyTreeJoinRequest, getFamilyTreeInvitationHistory, getFamilyTreeJoinRequestHistory, getPendingFamilyTreeInvitations, getPendingFamilyTreeJoinRequests, rejectFamilyTreeInvitation, requestDiscoveredFamilyTreeJoin, requestFamilyTreeJoin, validateFamilyTreeInvitation } from "../controllers/family-tree-access-request.controller.js";
 import { getAdminFamilyTreeLinkedUsers, getAdminFamilyTrees } from "../controllers/family-tree-admin.controller.js";
 const router = Router();
-const requireResearchUpdateForRequest = (req, res, next) => req.body.researchRequestId
+const requireResearchUpdateForRequest = (req, res, next) => req.body.researchRequestId !== undefined
     ? requirePermission("family_research.update")(req, res, next)
     : next();
 const FAMILY_TREE_ACTIVITY_ACTIONS = ["MEMBER_ADDED", "MEMBER_UPDATED", "MEMBER_DELETED", "MEMBER_RESTORED", "RELATIONSHIP_LINKED", "RELATIONSHIP_UNLINKED"];
@@ -30,7 +31,7 @@ const addFamilyMemberValidation = [
     body("caste").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isIn(Object.values(Caste)).withMessage("Invalid caste"),
     body("gotra").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isIn(Object.values(Gotra)).withMessage("Invalid gotra"),
     body("designatedPandit").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Designated pandit must be a string").trim().isLength({ max: 120 }).withMessage("Designated pandit cannot exceed 120 characters"),
-    body("visitors").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isArray().withMessage("Visitors must be an array"),
+    body("visitors").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isArray({ max: 100 }).withMessage("Visitors must be an array"),
     body("visitors.*").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Visitor must be a string").trim().isLength({ min: 1, max: 120 }).withMessage("Visitor must be between 1 and 120 characters"),
     body("profileImage").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isString().withMessage("Profile image must be a string"),
     body("notes").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Notes must be a string").trim().isLength({ max: 1000 }).withMessage("Notes cannot exceed 1000 characters"),
@@ -78,7 +79,7 @@ const updateFamilyMemberBodyValidation = [
     body("caste").optional({ nullable: true, checkFalsy: true, }).isIn(Object.values(Caste)).withMessage("Invalid caste"),
     body("gotra").optional({ nullable: true, checkFalsy: true, }).isIn(Object.values(Gotra)).withMessage("Invalid gotra"),
     body("designatedPandit").optional().isString().withMessage("Designated pandit must be a string").trim().isLength({ max: 120 }).withMessage("Designated pandit cannot exceed 120 characters"),
-    body("visitors").optional().isArray().withMessage("Visitors must be an array"),
+    body("visitors").optional().isArray({ max: 100 }).withMessage("Visitors must be an array"),
     body("visitors.*").optional().isString().withMessage("Visitor must be a string").trim().isLength({ min: 1, max: 120 }).withMessage("Visitor must be between 1 and 120 characters"),
     body("profileImage").optional({ nullable: true, checkFalsy: true, }).isString().withMessage("Profile image must be a string"),
     body("notes").optional().isString().withMessage("Notes must be a string").trim().isLength({ max: 1000 }).withMessage("Notes cannot exceed 1000 characters"),
@@ -296,9 +297,9 @@ router.patch("/restore-member/:id", authorizeRoles(Role.USER), restoreFamilyMemb
 router.delete("/delete-member/:id", authorizeRoles(Role.USER), deleteFamilyMemberValidation, deleteFamilyMember);
 router.delete("/family-members/:id/relationships/:relatedMemberId", authorizeRoles(Role.USER), unlinkFamilyRelationshipValidation, unlinkFamilyRelationship);
 // ADMIN / COORDINATOR - USER FAMILY TREE
-router.post("/users/:ownerId/add-member", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.create_any"), familyTreeOwnerIdValidation, addFamilyMemberValidation, requireResearchUpdateForRequest, addFamilyMember);
-router.post("/users/:ownerId/export", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, exportFamilyMembersValidation, exportFamilyMembersCsv);
-router.post("/users/:ownerId/family-members/:id/relationships", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.update_any"), linkFamilyRelationshipValidation, linkFamilyRelationship);
+router.post("/users/:ownerId/add-member", auditAdmin("admin.family_tree.add_family_member", "family_tree", "ownerId"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.create_any"), familyTreeOwnerIdValidation, addFamilyMemberValidation, requireResearchUpdateForRequest, addFamilyMember);
+router.post("/users/:ownerId/export", auditAdmin("admin.family_tree.export_family_members_csv", "family_tree", "ownerId"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, exportFamilyMembersValidation, exportFamilyMembersCsv);
+router.post("/users/:ownerId/family-members/:id/relationships", auditAdmin("admin.family_tree.link_family_relationship", "family_tree", "id"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.update_any"), familyTreeOwnerIdValidation, linkFamilyRelationshipValidation, linkFamilyRelationship);
 router.get("/users/:ownerId/get-family-tree", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, getFamilyTree);
 router.get("/users/:ownerId/get-members", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, getFamilyMembersValidation, getFamilyMembers);
 router.get("/users/:ownerId/get-deleted-members", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, getFamilyMembersValidation, getDeletedFamilyMembers);
@@ -307,9 +308,9 @@ router.get("/users/:ownerId/activities", authorizeRoles(Role.ADMIN, Role.COORDIN
 // Keep the more-specific activity route before the generic member detail route.
 router.get("/users/:ownerId/get-member/:id/activities", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, getFamilyMemberActivitiesValidation, getFamilyMemberActivities);
 router.get("/users/:ownerId/get-member/:id", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, familyMemberIdValidation, getFamilyMemberById);
-router.patch("/users/:ownerId/update-member/:id", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.update_any"), familyTreeOwnerIdValidation, updateFamilyMemberValidation, updateFamilyMember);
-router.patch("/users/:ownerId/restore-member/:id", authorizeRoles(Role.ADMIN), requirePermission("family_tree.restore_any"), familyTreeOwnerIdValidation, restoreFamilyMemberValidation, restoreFamilyMember);
-router.delete("/users/:ownerId/delete-member/:id", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.delete_any"), familyTreeOwnerIdValidation, deleteFamilyMemberValidation, deleteFamilyMember);
-router.delete("/users/:ownerId/family-members/:id/relationships/:relatedMemberId", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.update_any"), unlinkFamilyRelationshipValidation, unlinkFamilyRelationship);
+router.patch("/users/:ownerId/update-member/:id", auditAdmin("admin.family_tree.update_family_member", "family_tree", "id"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.update_any"), familyTreeOwnerIdValidation, updateFamilyMemberValidation, updateFamilyMember);
+router.patch("/users/:ownerId/restore-member/:id", auditAdmin("admin.family_tree.restore_family_member", "family_tree", "id"), authorizeRoles(Role.ADMIN), requirePermission("family_tree.restore_any"), familyTreeOwnerIdValidation, restoreFamilyMemberValidation, restoreFamilyMember);
+router.delete("/users/:ownerId/delete-member/:id", auditAdmin("admin.family_tree.delete_family_member", "family_tree", "id"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.delete_any"), familyTreeOwnerIdValidation, deleteFamilyMemberValidation, deleteFamilyMember);
+router.delete("/users/:ownerId/family-members/:id/relationships/:relatedMemberId", auditAdmin("admin.family_tree.unlink_family_relationship", "family_tree", "id"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.update_any"), familyTreeOwnerIdValidation, unlinkFamilyRelationshipValidation, unlinkFamilyRelationship);
 export default router;
 //# sourceMappingURL=family-tree.routes.js.map

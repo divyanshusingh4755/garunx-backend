@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -123,14 +124,14 @@ router.get("/get-all-state", publicStateListValidation, getAllState);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("state.read"), adminStateListValidation, getAllStatesAdmin);
-router.post("/create-state", authenticate, authorizeRoles(Role.ADMIN), requirePermission("state.create"), createStateValidation, createState);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("state.export"), exportStatesValidation, exportStatesCsv);
+router.post("/create-state", authenticate, auditAdmin("admin.state.create_state", "state"), authorizeRoles(Role.ADMIN), requirePermission("state.create"), createStateValidation, createState);
+router.post("/export", authenticate, auditAdmin("admin.state.export_states_csv", "state"), authorizeRoles(Role.ADMIN), requirePermission("state.export"), exportStatesValidation, exportStatesCsv);
 
 // ADMIN - PREFIXED STATE ACTIONS
-router.patch("/update-state/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("state.update"), updateStateValidation, updateState);
+router.patch("/update-state/:id", authenticate, auditAdmin("admin.state.update_state", "state", "id"), authorizeRoles(Role.ADMIN), requirePermission("state.update"), updateStateValidation, updateState);
 
 // ADMIN - SPECIFIC ID ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("state.status"), statusValidation, deleteState);
+router.patch("/:id/status", authenticate, auditAdmin("admin.state.delete_state", "state", "id"), authorizeRoles(Role.ADMIN), requirePermission("state.status"), statusValidation, deleteState);
 
 // ADMIN - GENERIC STATE DETAIL
 // Keep this last among dynamic GET routes.

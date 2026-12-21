@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { getEmailLogs, getEmailHealth, getEmailFailures, verifyEmailSMTP, retryExternalEmail } from "../controllers/email-monitoring.controller.js";
 import { EMAIL_LOG_STATUSES, EMAIL_LOG_KINDS } from "../utils/emailAuditPolicy.js";
 import { queueCouponPromotion } from "../controllers/promotion-campaign.controller.js";
@@ -184,13 +185,13 @@ router.delete("/devices", authenticate, unregisterNotificationDeviceValidation, 
 router.patch("/read-all", authenticate, markAllAsRead);
 
 //  Admin Routes - Static / Collection
-router.post("/admin/coupon-email", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send"),
+router.post("/admin/coupon-email", authenticate, auditAdmin("admin.notification.queue_coupon_promotion", "notification"), authorizeRoles(Role.ADMIN), requirePermission("notifications.send"),
     body("couponId").isMongoId().withMessage("Invalid coupon ID"),
     body("recipientIds").isArray({ min: 1, max: 100 }).withMessage("Select 1 to 100 customer IDs"),
     body("recipientIds.*").isMongoId().withMessage("Invalid customer ID"),
     validate, queueCouponPromotion);
-router.post("/admin/send", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), sendAdminNotificationValidation, sendAdminNotification);
-router.post("/admin/templates", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), createNotificationTemplateValidation, createNotificationTemplate);
+router.post("/admin/send", authenticate, auditAdmin("admin.notification.send_admin_notification", "notification"), authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), sendAdminNotificationValidation, sendAdminNotification);
+router.post("/admin/templates", authenticate, auditAdmin("admin.notification.create_notification_template", "notification"), authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), createNotificationTemplateValidation, createNotificationTemplate);
 router.get("/admin/templates", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), getNotificationTemplatesValidation, getNotificationTemplates);
 
 // Email monitoring: same admin role and sending permission as the existing retry API.
@@ -208,16 +209,16 @@ router.get("/admin/email-logs", ...emailMonitorAccess, ...emailMonitorPagination
     validate, getEmailLogs);
 router.get("/admin/email-failures", ...emailMonitorAccess, ...emailMonitorPagination, validate, getEmailFailures);
 router.get("/admin/email-health", ...emailMonitorAccess, getEmailHealth);
-router.post("/admin/email-health/verify", ...emailMonitorAccess, verifyEmailSMTP);
-router.post("/admin/email-logs/:id/retry", ...emailMonitorAccess, notificationIdValidation, retryExternalEmail);
+router.post("/admin/email-health/verify", ...emailMonitorAccess, auditAdmin("admin.notification.verify_email_smtp", "notification"), verifyEmailSMTP);
+router.post("/admin/email-logs/:id/retry", ...emailMonitorAccess, auditAdmin("admin.notification.retry_external_email", "notification", "id"), notificationIdValidation, retryExternalEmail);
 
 // Admin Routes - Specific Notification Actions
-router.post("/admin/:id/retry-push", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), notificationIdValidation, retryNotificationPush);
-router.post("/admin/:id/retry-email", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), notificationIdValidation, retryNotificationEmail);
+router.post("/admin/:id/retry-push", authenticate, auditAdmin("admin.notification.retry_notification_push", "notification", "id"), authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), notificationIdValidation, retryNotificationPush);
+router.post("/admin/:id/retry-email", authenticate, auditAdmin("admin.notification.retry_notification_email", "notification", "id"), authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), notificationIdValidation, retryNotificationEmail);
 
 // Admin Routes - Template Detail / Update
 router.get("/admin/templates/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), notificationTemplateIdValidation, getNotificationTemplateById);
-router.patch("/admin/templates/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), updateNotificationTemplateValidation, updateNotificationTemplate);
+router.patch("/admin/templates/:id", authenticate, auditAdmin("admin.notification.update_notification_template", "notification", "id"), authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), updateNotificationTemplateValidation, updateNotificationTemplate);
 
 // User Routes - Generic Notification ID
 // Keep dynamic user notification routes at the bottom.

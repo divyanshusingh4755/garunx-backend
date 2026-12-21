@@ -213,6 +213,7 @@ const userSchema = new Schema({
     googleSubject: { type: String },
     password: {
         type: String,
+        select: false,
     },
     role: {
         type: String,

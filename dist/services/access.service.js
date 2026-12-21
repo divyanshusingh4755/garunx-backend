@@ -8,18 +8,20 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
     }
     const normalizedActorRole = actorRole?.trim().toUpperCase();
     if (!requestedOwnerId) {
+        if (normalizedActorRole !== Role.USER)
+            throw new Error("Family tree owner is required");
         return { ownerId: actorId };
     }
     if (!Types.ObjectId.isValid(requestedOwnerId)) {
         throw new Error("Invalid family tree owner ID");
     }
-    if (requestedOwnerId === actorId) {
+    if (requestedOwnerId === actorId && normalizedActorRole === Role.USER) {
         return { ownerId: actorId };
     }
     if (normalizedActorRole !== Role.ADMIN && normalizedActorRole !== Role.COORDINATOR) {
         throw new Error("You are not authorized to manage this family tree");
     }
-    const targetUser = await User.findOne({ _id: new Types.ObjectId(requestedOwnerId), isActive: true }).select("_id").lean();
+    const targetUser = await User.findOne({ _id: new Types.ObjectId(requestedOwnerId), isActive: true, role: Role.USER }).select("_id").lean();
     if (!targetUser) {
         throw new Error("Family tree owner not found");
     }

@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { createReview, editReview, moderateReview, getAllReviews, getMyBookingReview, getMyReviews, getCoordinatorReviews, exportReviewsCsv, getMyReceivedReviews } from "../controllers/review.controllers.js";
@@ -130,13 +131,13 @@ router.get("/my-reviews", authenticate, authorizeRoles(Role.USER, Role.COORDINAT
 router.get("/get-all-reviews", authenticate, authorizeRoles(Role.ADMIN), requirePermission("review.read_all"), getAllReviewsValidation, getAllReviews);
 // AUTHENTICATED USER - REVIEWS RECEIVED FROM COORDINATORS
 router.get("/my-received-reviews", authenticate, authorizeRoles(Role.USER), getMyReceivedReviewsValidation, getMyReceivedReviews);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("review.read_all"), exportReviewsValidation, exportReviewsCsv);
+router.post("/export", authenticate, auditAdmin("admin.review.export_reviews_csv", "review"), authorizeRoles(Role.ADMIN), requirePermission("review.read_all"), exportReviewsValidation, exportReviewsCsv);
 
 // USER / COORDINATOR - CREATE REVIEW
 router.post("/booking/:bookingId", authenticate, authorizeRoles(Role.USER, Role.COORDINATOR), createReviewValidation, createReview);
 
 // ADMIN - SPECIFIC REVIEW ACTION
-router.patch("/:reviewId/moderation", authenticate, authorizeRoles(Role.ADMIN), requirePermission("review.moderate"), moderateReviewValidation, moderateReview);
+router.patch("/:reviewId/moderation", authenticate, auditAdmin("admin.review.moderate_review", "review", "reviewId"), authorizeRoles(Role.ADMIN), requirePermission("review.moderate"), moderateReviewValidation, moderateReview);
 
 // USER / COORDINATOR - GENERIC REVIEW UPDATE
 // Keep this last among /:reviewId routes.

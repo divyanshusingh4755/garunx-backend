@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { getFamilyResearchPricing, getFamilyResearchAdminConfig, updateFamilyResearchConfig } from "../controllers/family-research-config.controller.js";
@@ -35,7 +36,7 @@ router.get("/pricing", authorizeRoles(Role.USER, Role.COORDINATOR, Role.ADMIN), 
 
 // ADMIN
 router.get("/admin/pricing", authorizeRoles(Role.ADMIN), requirePermission("family_research.read"), getFamilyResearchAdminConfig);
-router.patch("/admin/pricing", authorizeRoles(Role.ADMIN), requirePermission("family_research.update"),
+router.patch("/admin/pricing", auditAdmin("admin.family_research.update_family_research_config", "family_research"), authorizeRoles(Role.ADMIN), requirePermission("family_research.update"),
     body("pricePerMember").custom((value) => {
         if (typeof value !== "number" || !Number.isFinite(value) || value < 1 || Math.abs(value * 100 - Math.round(value * 100)) >= 0.000001) {
             throw new Error("pricePerMember must be a number of at least 1 with a maximum of two decimal places");
@@ -111,7 +112,7 @@ router.get("/:requestId", authorizeRoles(Role.USER, Role.COORDINATOR), param("re
 
 // ADMIN Complete family research request
 router.patch(
-    "/admin/requests/:requestId/complete",
+    "/admin/requests/:requestId/complete", auditAdmin("admin.family_research.complete_family_research_request", "family_research", "requestId"),
 
     authorizeRoles(Role.ADMIN),
     requirePermission("family_research.update"),
@@ -127,7 +128,7 @@ router.patch(
 
 // ADMIN: Cancel research request
 router.patch(
-    "/admin/requests/:requestId/cancel",
+    "/admin/requests/:requestId/cancel", auditAdmin("admin.family_research.cancel_family_research_request", "family_research", "requestId"),
 
     authorizeRoles(Role.ADMIN),
     requirePermission("family_research.update"),

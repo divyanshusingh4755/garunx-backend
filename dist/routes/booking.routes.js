@@ -1,3 +1,5 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
+import { requireAdminPermission } from "../middleware/requireAdminPermission.js";
 import { getAdminReconciliation } from "../controllers/admin-reconciliation.controller.js";
 import { getFinanceOverview } from "../controllers/admin-finance-overview.controller.js";
 import { listAdminRefunds, getAdminRefund } from "../controllers/admin-refund.controller.js";
@@ -58,12 +60,12 @@ router.get("/my-bookings/:bookingId", authenticate, authorizeRoles(Role.USER, Ro
 router.get("/coordinator/bookings", authenticate, authorizeRoles(Role.COORDINATOR), getCoordinatorBookingList);
 // ADMIN - CONFIGURATION
 router.get("/admin/coordinator-selection-config", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.config_read"), getCoordinatorSelectionConfig);
-router.put("/admin/coordinator-selection-config", authenticate, authorizeRoles(Role.ADMIN), coordinatorSelectionConfigValidation, requirePermission("booking.config_change"), updateCoordinatorSelectionConfig);
+router.put("/admin/coordinator-selection-config", authenticate, auditAdmin("admin.booking.update_coordinator_selection_config", "booking"), authorizeRoles(Role.ADMIN), coordinatorSelectionConfigValidation, requirePermission("booking.config_change"), updateCoordinatorSelectionConfig);
 // ADMIN - SYSTEM ACTIONS
 router.post("/system/expire-payments", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.expire_payments"), expirePayments);
 // ADMIN - EXPORT / STATS / SEARCH / LIST
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.export"), exportBookingsValidation, exportBookingsCsv);
-router.get("/stats", authenticate, authorizeRoles(Role.ADMIN, Role.COORDINATOR), bookingStatsValidation, getBookingStats);
+router.post("/export", authenticate, auditAdmin("admin.booking.export_bookings_csv", "booking"), authorizeRoles(Role.ADMIN), requirePermission("booking.export"), exportBookingsValidation, exportBookingsCsv);
+router.get("/stats", authenticate, authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("booking.read"), bookingStatsValidation, getBookingStats);
 router.get("/search", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.search"), query("query").isString().trim().notEmpty().withMessage("Search query is required"), validate, searchBookings);
 router.get("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.read"), query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer"), query("limit").optional().isInt({ min: 1, max: 100, }).withMessage("limit must be between 1 and 100"), query("sortOrder").optional().isIn(["asc", "desc",]).withMessage("sortOrder must be asc or desc"), validate, getAllBookings);
 router.get("/admin/finance-reconciliation", authenticate, authorizeRoles(Role.ADMIN), requirePermission("finance.overview_read"), requirePermission("finance.wallet_read"), requirePermission("finance.ledger_read"), requirePermission("finance.refund_read"), requirePermission("wallet.withdrawal.read"), requirePermission("booking.read"), getAdminReconciliation);
@@ -99,7 +101,7 @@ router.post("/:bookingId/execution/complete", authenticate, authorizeRoles(Role.
 // Keep after more-specific execution routes.
 router.get("/:bookingId/execution", authenticate, authorizeRoles(Role.USER, Role.COORDINATOR), bookingIdValidation, getBookingExecution);
 // ADMIN - BOOKING ACTIONS
-router.patch("/:bookingId/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.status"), param("bookingId").isMongoId().withMessage("Invalid booking ID"), body("reason").optional().isString().trim().isLength({ max: 500, }).withMessage("Reason cannot exceed 500 characters"), body("status").isIn(["PENDING_PAYMENT", "CONFIRMED", "ASSIGNMENT_PENDING", "ASSIGNED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "EXPIRED"]).withMessage("Invalid booking status"), validate, updateBookingStatus);
+router.patch("/:bookingId/status", authenticate, auditAdmin("admin.booking.update_booking_status", "booking", "bookingId"), authorizeRoles(Role.ADMIN), requirePermission("booking.status"), param("bookingId").isMongoId().withMessage("Invalid booking ID"), body("reason").optional().isString().trim().isLength({ max: 500, }).withMessage("Reason cannot exceed 500 characters"), body("status").isIn(["PENDING_PAYMENT", "CONFIRMED", "ASSIGNMENT_PENDING", "ASSIGNED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "EXPIRED"]).withMessage("Invalid booking status"), validate, updateBookingStatus);
 router.post("/:bookingId/refund", authenticate, authorizeRoles(Role.ADMIN), requirePermission("booking.refund"), param("bookingId").isMongoId().withMessage("Invalid booking ID"), body("amount").isFloat({ gt: 0, }).withMessage("Refund amount must be greater than zero").toFloat(), body("reason").isString().trim().notEmpty().withMessage("Refund reason is required").isLength({ max: 500 }).withMessage("Refund reason cannot exceed 500 characters"), validate, refundBooking);
 // USER - INVOICE
 router.get("/:bookingId/invoice", authenticate, authorizeRoles(Role.USER), bookingIdValidation, getBookingInvoice);

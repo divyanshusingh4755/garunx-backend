@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -153,15 +154,15 @@ router.post("/validate", authenticate, authorizeRoles(Role.USER), couponLookupVa
 
 // ADMIN - STATIC ROUTES
 router.get("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coupon.read"), listCouponValidation, getAllCoupons);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coupon.export"), exportCouponsValidation, exportCouponsCsv);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coupon.create"), createCouponValidation, createCoupon);
+router.post("/export", authenticate, auditAdmin("admin.coupon.export_coupons_csv", "coupon"), authorizeRoles(Role.ADMIN), requirePermission("coupon.export"), exportCouponsValidation, exportCouponsCsv);
+router.post("/", authenticate, auditAdmin("admin.coupon.create_coupon", "coupon"), authorizeRoles(Role.ADMIN), requirePermission("coupon.create"), createCouponValidation, createCoupon);
 
 // ADMIN - SPECIFIC COUPON ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coupon.status"), couponIdValidation, toggleCouponStatus);
+router.patch("/:id/status", authenticate, auditAdmin("admin.coupon.toggle_coupon_status", "coupon", "id"), authorizeRoles(Role.ADMIN), requirePermission("coupon.status"), couponIdValidation, toggleCouponStatus);
 
 // ADMIN - GENERIC COUPON ID ROUTES
 router.get("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coupon.read"), couponIdValidation, getCouponById);
-router.put("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coupon.update"), updateCouponValidation, updateCoupon);
-router.delete("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coupon.delete"), couponIdValidation, deleteCoupon);
+router.put("/:id", authenticate, auditAdmin("admin.coupon.update_coupon", "coupon", "id"), authorizeRoles(Role.ADMIN), requirePermission("coupon.update"), updateCouponValidation, updateCoupon);
+router.delete("/:id", authenticate, auditAdmin("admin.coupon.delete_coupon", "coupon", "id"), authorizeRoles(Role.ADMIN), requirePermission("coupon.delete"), couponIdValidation, deleteCoupon);
 
 export default router;

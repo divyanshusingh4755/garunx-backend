@@ -1,6 +1,6 @@
 import { Server } from "socket.io";
 import { allowedOrigins } from "../config/cors.js";
-import { verifyAccessToken } from "../utils/accessToken.js";
+import { verifyAccessToken, hasLiveAccess } from "../utils/accessToken.js";
 import { registerBookingUnreadCountHandlers, registerConversationHandlers, registerDeliveryHandlers, registerMessageHandlers, registerPresenceHandlers, registerReadHandlers, registerTypingHandlers } from "./handlers/conversation.handler.js";
 import { getUserRoom } from "./socket.rooms.js";
 import { addUserSocket, removeUserSocket } from "./socket.presence.js";
@@ -20,7 +20,7 @@ export const initializeSocket = (httpServer) => {
         }
     });
     setSocketServer(io);
-    io.use((socket, next) => {
+    io.use(async (socket, next) => {
         try {
             const token = socket.handshake.auth?.token;
             if (typeof token !== "string" || !token.trim()) {
@@ -28,7 +28,7 @@ export const initializeSocket = (httpServer) => {
                 return;
             }
             const decoded = verifyAccessToken(token);
-            if (!decoded) {
+            if (!decoded || !(await hasLiveAccess(decoded))) {
                 next(new Error("Invalid access token payload"));
                 return;
             }

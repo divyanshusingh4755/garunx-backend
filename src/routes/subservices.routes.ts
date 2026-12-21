@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -76,14 +77,14 @@ router.get("/", publicListValidation, getAllSubServiceComponents);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("sub_service_component.read"), adminListValidation, getAllSubServiceComponentsAdmin);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("sub_service_component.create"), createSubServiceComponentValidation, createSubServiceComponent);
+router.post("/", authenticate, auditAdmin("admin.subservices.create_sub_service_component", "subservices"), authorizeRoles(Role.ADMIN), requirePermission("sub_service_component.create"), createSubServiceComponentValidation, createSubServiceComponent);
 
 // ADMIN - SPECIFIC ID ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("sub_service_component.status"), statusValidation, toggleSubServiceComponent);
+router.patch("/:id/status", authenticate, auditAdmin("admin.subservices.toggle_sub_service_component", "subservices", "id"), authorizeRoles(Role.ADMIN), requirePermission("sub_service_component.status"), statusValidation, toggleSubServiceComponent);
 
 // ADMIN - GENERIC ID ROUTES
 // Keep these after more-specific /:id/... routes.
 router.get("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("sub_service_component.read"), idValidation, getSubServiceComponentById);
-router.patch("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("sub_service_component.update"), updateSubServiceComponentValidation, updateSubServiceComponent);
+router.patch("/:id", authenticate, auditAdmin("admin.subservices.update_sub_service_component", "subservices", "id"), authorizeRoles(Role.ADMIN), requirePermission("sub_service_component.update"), updateSubServiceComponentValidation, updateSubServiceComponent);
 
 export default router;

@@ -285,7 +285,7 @@ export declare class BookingService {
         assignmentStatus?: string;
         executionStage?: string;
     }>;
-    static refundBooking(bookingId: string, amount: number, reason: string, refundedBy?: string): Promise<{
+    static refundBooking(bookingId: string, amount: number, reason: string, refundedBy: string, idempotencyKey: string): Promise<{
         bookingId: Types.ObjectId;
         bookingReference: string;
         paymentStatus: "PARTIAL_REFUND" | "REFUNDED";

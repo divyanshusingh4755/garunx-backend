@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { createPolicy, updatePolicy, getAllPolicies, togglePolicyStatus, getPolicyByType, exportPoliciesCsv } from "../controllers/policy.controllers.js";
@@ -84,12 +85,12 @@ const getPolicyByTypeValidation = [
 
 // ADMIN - STATIC ROUTES
 router.get("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("policy.read"), getPoliciesValidation, getAllPolicies);
-router.post("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("policy.create"), createPolicyValidation, createPolicy);
-router.post("/export", authenticate, authorizeRoles(Role.ADMIN), requirePermission("policy.read"), exportPoliciesValidation, exportPoliciesCsv);
+router.post("/", authenticate, auditAdmin("admin.policy.create_policy", "policy"), authorizeRoles(Role.ADMIN), requirePermission("policy.create"), createPolicyValidation, createPolicy);
+router.post("/export", authenticate, auditAdmin("admin.policy.export_policies_csv", "policy"), authorizeRoles(Role.ADMIN), requirePermission("policy.read"), exportPoliciesValidation, exportPoliciesCsv);
 
 // ADMIN - SPECIFIC POLICY ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("policy.status"), statusValidation, togglePolicyStatus);
-router.put("/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("policy.update"), updatePolicyValidation, updatePolicy);
+router.patch("/:id/status", authenticate, auditAdmin("admin.policy.toggle_policy_status", "policy", "id"), authorizeRoles(Role.ADMIN), requirePermission("policy.status"), statusValidation, togglePolicyStatus);
+router.put("/:id", authenticate, auditAdmin("admin.policy.update_policy", "policy", "id"), authorizeRoles(Role.ADMIN), requirePermission("policy.update"), updatePolicyValidation, updatePolicy);
 
 // PUBLIC - POLICY BY TYPE
 // Keep this dynamic route last.

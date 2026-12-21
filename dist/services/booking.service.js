@@ -1,3 +1,4 @@
+import { AuditLogService } from "./audit-log.service.js";
 import { indianLeaveDateRange, indianBookingDayRange, bookingRangeForLeaveLabel } from "../utils/coordinatorBookingDate.js";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
@@ -353,6 +354,7 @@ export class BookingService {
                         session,
                     });
                 }
+                await AuditLogService.record({ actorRole: "SYSTEM", action: "finance.booking.payment_confirmed", resourceType: "booking", resourceId: booking._id.toString(), outcome: "SUCCESS" }, session);
                 paymentConfirmed = true;
             });
         }
@@ -1657,7 +1659,7 @@ export class BookingService {
         await this.invalidateBookingCache(bookingId);
         return result;
     }
-    static async refundBooking(bookingId, amount, reason, refundedBy) {
+    static async refundBooking(bookingId, amount, reason, refundedBy, idempotencyKey) {
         if (!Types.ObjectId.isValid(bookingId)) {
             throw new Error("Invalid booking ID");
         }
@@ -1668,7 +1670,15 @@ export class BookingService {
         if (!normalizedReason) {
             throw new Error("Refund reason is required");
         }
-        const refundReference = `REF-${crypto.randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase()}`;
+        if (!/^[A-Za-z0-9_-]{16,100}$/.test(idempotencyKey ?? ""))
+            throw new Error("A valid Idempotency-Key is required");
+        if (!Types.ObjectId.isValid(refundedBy))
+            throw new Error("Invalid refund administrator");
+        const amountPaise = Math.round(amount * 100);
+        if (!Number.isSafeInteger(amountPaise) || Math.abs(amount * 100 - amountPaise) > 0.000001)
+            throw new Error("Refund amount must have at most two decimal places");
+        amount = amountPaise / 100;
+        const refundReference = `REF-${crypto.createHash("sha256").update(`${bookingId.toLowerCase()}:${idempotencyKey}`).digest("hex").slice(0, 40).toUpperCase()}`;
         const session = await mongoose.startSession();
         let result;
         try {
@@ -1676,6 +1686,18 @@ export class BookingService {
                 const booking = await Booking.findOne({ _id: bookingId, isDeleted: false, }).session(session);
                 if (!booking) {
                     throw new Error("Booking not found");
+                }
+                const paid = booking.payment.amountPaid;
+                if (typeof paid !== "number" || !Number.isFinite(paid) || paid <= 0)
+                    throw new Error("Recorded paid amount is missing or invalid; review payment before refunding");
+                const paidPaise = Math.round(paid * 100);
+                const prior = booking.payment.refunds?.find(r => r.refundId === refundReference);
+                if (prior) {
+                    if (prior.amount !== amount || prior.reason !== normalizedReason || String(prior.refundedBy) !== refundedBy)
+                        throw new Error("Refund idempotency conflict");
+                    const totalRefunded = booking.payment.refundAmount ?? 0;
+                    result = { bookingId: booking._id, bookingReference: booking.bookingReference, paymentStatus: Math.round(totalRefunded * 100) >= paidPaise ? "REFUNDED" : "PARTIAL_REFUND", refundedAmount: prior.amount, totalRefunded, remainingAmount: Math.max(0, paidPaise - Math.round(totalRefunded * 100)) / 100, refundId: refundReference };
+                    return;
                 }
                 // Only successfully paid bookings can receive a refund.
                 if (booking.payment.status !== "PAID" && booking.payment.status !== "PARTIAL_REFUND") {
@@ -1686,7 +1708,10 @@ export class BookingService {
                     throw new Error("Booking user not found");
                 }
                 const alreadyRefunded = booking.payment.refundAmount ?? 0;
-                const remainingRefundableAmount = Math.max(0, booking.pricing.grandTotal - alreadyRefunded);
+                const refundedPaise = Math.round(alreadyRefunded * 100);
+                if (!Number.isSafeInteger(paidPaise) || !Number.isSafeInteger(refundedPaise) || refundedPaise < 0 || refundedPaise > paidPaise)
+                    throw new Error("Invalid recorded refund balance");
+                const remainingRefundableAmount = (paidPaise - refundedPaise) / 100;
                 if (amount > remainingRefundableAmount) {
                     throw new Error(`Maximum refundable amount is ₹${remainingRefundableAmount}`);
                 }
@@ -1703,7 +1728,7 @@ export class BookingService {
                     session,
                 });
                 const now = new Date();
-                const finalTotalRefunded = alreadyRefunded + amount;
+                const finalTotalRefunded = (refundedPaise + amountPaise) / 100;
                 booking.payment.refundAmount = finalTotalRefunded;
                 booking.payment.refundedAt = now;
                 booking.payment.refunds ??= [];
@@ -1716,7 +1741,7 @@ export class BookingService {
                     refundedAt: now,
                     ...(createdBy ? { refundedBy: createdBy, } : {}),
                 });
-                const finalPaymentStatus = finalTotalRefunded >= booking.pricing.grandTotal ? "REFUNDED" : "PARTIAL_REFUND";
+                const finalPaymentStatus = refundedPaise + amountPaise >= paidPaise ? "REFUNDED" : "PARTIAL_REFUND";
                 booking.payment.status = finalPaymentStatus;
                 await booking.save({ session, });
                 // Refund is already completed once the wallet credit succeeds. There is no PENDING gateway refund state anymore.
@@ -1732,7 +1757,7 @@ export class BookingService {
                         refundId: refundReference,
                         refundedAmount: amount,
                         totalRefunded: finalTotalRefunded,
-                        remainingAmount: Math.max(0, booking.pricing.grandTotal - finalTotalRefunded),
+                        remainingAmount: (paidPaise - refundedPaise - amountPaise) / 100,
                         paymentStatus: finalPaymentStatus,
                         refundDestination: "WALLET",
                         reason: normalizedReason,
@@ -1745,7 +1770,7 @@ export class BookingService {
                     paymentStatus: finalPaymentStatus,
                     refundedAmount: amount,
                     totalRefunded: finalTotalRefunded,
-                    remainingAmount: Math.max(0, booking.pricing.grandTotal - finalTotalRefunded),
+                    remainingAmount: (paidPaise - refundedPaise - amountPaise) / 100,
                     refundId: refundReference,
                 };
             });

@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -121,14 +122,14 @@ router.get("/get-all-city", publicCityListValidation, getAllCity);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("city.read"), adminCityListValidation, getAllCitiesAdmin);
-router.post("/create-city", authenticate, authorizeRoles(Role.ADMIN), requirePermission("city.create"), createCityValidation, createCity);
-router.post("/export-cities", authenticate, authorizeRoles(Role.ADMIN), requirePermission("city.export"), exportCitiesValidation, exportCitiesCsv);
+router.post("/create-city", authenticate, auditAdmin("admin.city.create_city", "city"), authorizeRoles(Role.ADMIN), requirePermission("city.create"), createCityValidation, createCity);
+router.post("/export-cities", authenticate, auditAdmin("admin.city.export_cities_csv", "city"), authorizeRoles(Role.ADMIN), requirePermission("city.export"), exportCitiesValidation, exportCitiesCsv);
 
 // ADMIN - PREFIXED CITY ACTIONS
-router.patch("/update-city/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("city.update"), updateCityValidation, updateCity);
+router.patch("/update-city/:id", authenticate, auditAdmin("admin.city.update_city", "city", "id"), authorizeRoles(Role.ADMIN), requirePermission("city.update"), updateCityValidation, updateCity);
 
 // ADMIN - SPECIFIC ID ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("city.status"), statusValidation, deleteCity);
+router.patch("/:id/status", authenticate, auditAdmin("admin.city.delete_city", "city", "id"), authorizeRoles(Role.ADMIN), requirePermission("city.status"), statusValidation, deleteCity);
 
 // ADMIN - GENERIC CITY DETAIL
 // Keep this last among /:id routes.

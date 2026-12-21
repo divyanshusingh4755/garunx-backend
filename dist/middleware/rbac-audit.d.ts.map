@@ -1,0 +1,1 @@
+{"version":3,"file":"rbac-audit.d.ts","sourceRoot":"","sources":["../../src/middleware/rbac-audit.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAAE,cAAc,EAAE,MAAM,SAAS,CAAC;AAO9C,wBAAgB,SAAS,CAAC,MAAM,EAAE,MAAM,EAAE,YAAY,EAAE,MAAM,EAAE,MAAM,CAAC,EAAE,IAAI,GAAG,QAAQ,GAAG,YAAY,GAAG,cAAc,CAiBvH"}

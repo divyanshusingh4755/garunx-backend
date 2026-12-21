@@ -1,3 +1,4 @@
+import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
@@ -121,14 +122,14 @@ router.post("/get-location-by-ids", locationIdsValidation, getLocationIds);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("location.read"), adminListValidation, getAllLocationsAdmin);
-router.post("/export-locations", authenticate, authorizeRoles(Role.ADMIN), requirePermission("location.export"), exportLocationsValidation, exportLocationsCsv);
-router.post("/create-location", authenticate, authorizeRoles(Role.ADMIN), requirePermission("location.create"), createLocationValidation, createLocation);
+router.post("/export-locations", authenticate, auditAdmin("admin.location.export_locations_csv", "location"), authorizeRoles(Role.ADMIN), requirePermission("location.export"), exportLocationsValidation, exportLocationsCsv);
+router.post("/create-location", authenticate, auditAdmin("admin.location.create_location", "location"), authorizeRoles(Role.ADMIN), requirePermission("location.create"), createLocationValidation, createLocation);
 
 // ADMIN - PREFIXED LOCATION ACTIONS
-router.patch("/update-location/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("location.update"), updateLocationValidation, updateLocation);
+router.patch("/update-location/:id", authenticate, auditAdmin("admin.location.update_location", "location", "id"), authorizeRoles(Role.ADMIN), requirePermission("location.update"), updateLocationValidation, updateLocation);
 
 // ADMIN - SPECIFIC ID ACTIONS
-router.patch("/:id/status", authenticate, authorizeRoles(Role.ADMIN), requirePermission("location.status"), statusValidation, deleteLocation);
+router.patch("/:id/status", authenticate, auditAdmin("admin.location.delete_location", "location", "id"), authorizeRoles(Role.ADMIN), requirePermission("location.status"), statusValidation, deleteLocation);
 
 // ADMIN - GENERIC LOCATION DETAIL
 // Keep this last among dynamic GET routes.

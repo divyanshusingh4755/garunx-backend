@@ -1,3 +1,4 @@
+import { AuditLogService } from "./audit-log.service.js";
 import { Types, type ClientSession } from "mongoose";
 import { Role } from "../types/rbac.js";
 import { Wallet, type IWallet } from "../models/wallet.model.js";
@@ -217,6 +218,7 @@ export class WalletService {
             session: params.session
         });
 
+        await AuditLogService.record({ ...(createdBy ? { actorId: createdBy.toString(), actorRole: "ADMIN" as const } : { actorRole: "SYSTEM" as const }), action: `finance.wallet.credit.${params.type.toLowerCase()}`, resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
         return transaction;
     }
 
@@ -320,7 +322,7 @@ export class WalletService {
         // At this point availableBalance was already reduced when withdrawal was requested. Therefore the effective wallet balance before and after the actual bank payout remains availableBalance.
         const balanceBefore = this.round(wallet.availableBalance)
         const balanceAfter = balanceBefore;
-        const createdBy = params.createdBy ? this.normalizedObjectId(params.createdBy, "created by") : undefined;
+        const createdBy = this.normalizedObjectId(params.createdBy, "created by");
         const [transaction] = await WalletTransaction.create(
             [
                 {
@@ -362,6 +364,7 @@ export class WalletService {
             },
             session: params.session
         })
+        await AuditLogService.record({ actorRole: "ADMIN", actorId: createdBy.toString(), action: "finance.wallet.withdrawal_debit", resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
         return transaction;
     }
 
@@ -439,6 +442,7 @@ export class WalletService {
             session: params.session,
         });
 
+        await AuditLogService.record({ actorRole: "ADMIN", actorId: createdBy.toString(), action: "finance.wallet.admin_debit", resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
         return transaction
     }
 
