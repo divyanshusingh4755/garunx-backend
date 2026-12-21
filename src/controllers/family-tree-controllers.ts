@@ -315,16 +315,27 @@ export const getFamilyTree = async (req: Request, res: Response) => {
     res.setHeader("X-Family-Tree-Resolver", "shared-graph-v2");
     res.setHeader("Cache-Control", "no-store");
     const { access } = await resolveTreeAccess(req, true);
-    const graphMode = access.sharedCustomerId ? "shared" : "owner";
-    res.setHeader("X-Family-Tree-Mode", graphMode);
-    const familyTree = access.sharedCustomerId
-      ? await FamilyTreeService.getSharedFamilyTree(access.sharedCustomerId)
-      : await FamilyTreeService.getFamilyTree(access.ownerId);
 
-    console.info("family-tree.graph.v2", {
-      role: authenticatedUser.role,
-      mode: graphMode,
+    console.log("[FAMILY_TREE_CONTROLLER]", {
+      requestedOwnerId: req.params.ownerId,
+      access,
+      mode: access.sharedCustomerId
+        ? "SHARED_TREE"
+        : "OWNER_TREE",
+    });
+
+    const familyTree = access.sharedCustomerId
+      ? await FamilyTreeService.getSharedFamilyTree(
+        access.sharedCustomerId
+      )
+      : await FamilyTreeService.getFamilyTree(
+        access.ownerId
+      );
+
+    console.log("[FAMILY_TREE_RESULT]", {
       totalMembers: familyTree.totalMembers,
+      nodes: familyTree.nodes.length,
+      edges: familyTree.edges.length,
     });
     return res.status(200).json({
       success: true,

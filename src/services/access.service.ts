@@ -56,6 +56,19 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
     ownerId: { $ne: targetUser._id },
   }).select("ownerId isDeleted").lean();
 
+  console.log("[FAMILY_TREE_ACCESS]", {
+  actorId,
+  actorRole: normalizedActorRole,
+  requestedOwnerId,
+  allowSharedGraph,
+  targetUserId: targetUser._id.toString(),
+  bookingId: activeBooking._id.toString(),
+  linkedMember,
+  resolvedOwnerId: linkedMember
+    ? linkedMember.ownerId.toString()
+    : targetUser._id.toString(),
+});
+
   if (allowSharedGraph) {
     console.info("family-tree.coordinator.resolve.v2", {
       bookingAuthorized: true,
