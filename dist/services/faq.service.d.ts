@@ -48,7 +48,7 @@ export declare class FAQService {
         limit: number;
         totalPages: number;
     }>;
-    static exportFaqsToCsv(faqIds: string[]): Promise<{
+    static exportFaqsToCsv(faqIds: string[], queryReasons?: boolean): Promise<{
         csv: string;
         total: number;
     }>;

@@ -32,10 +32,12 @@ export async function currentAccessState(request: AccessRequest, type: string, s
 }
 
 export async function findInvitationRecipient(request: AccessRequest) {
-  // Prefer the explicit email if both contacts were supplied. Never send to a second account.
-  const contact = request.invitedEmail ? { email: request.invitedEmail, isEmailVerified: { $ne: false } } :
-    request.invitedPhoneNumber ? { phoneNumber: request.invitedPhoneNumber, verifiedPhoneNumber: request.invitedPhoneNumber } : null;
-  if (!contact) return null;
+  // Match only explicitly supplied contacts; when both exist require the same account.
+  if (!request.invitedEmail && !request.invitedPhoneNumber) return null;
+  const contact = {
+    ...(request.invitedEmail ? { email: request.invitedEmail, isEmailVerified: { $ne: false } } : {}),
+    ...(request.invitedPhoneNumber ? { phoneNumber: request.invitedPhoneNumber, verifiedPhoneNumber: request.invitedPhoneNumber } : {}),
+  };
   return User.findOne({ ...activeUser, ...contact, _id: { $ne: request.treeOwnerId } }).select("_id email").lean();
 }
 
@@ -65,7 +67,7 @@ export async function isFamilyTreeEmailEligible(code: string, referenceId: strin
 async function externalAddress(request: AccessRequest) {
   if (!externalEnabled() || !await currentAccessState(request, "INVITATION", "PENDING")) return null;
   const to = request.invitedEmail?.trim().toLowerCase();
-  if (!to || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to) || to.length > 254) return null;
+  if (request.invitedPhoneNumber || !to || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to) || to.length > 254) return null;
   if (await User.exists({ email: to })) return null;
   // Limit external invite mail to the first 10 invitations per owner in the preceding rolling day.
   // Count older requests, not job attempts; avoid changing invitation creation/access behavior.

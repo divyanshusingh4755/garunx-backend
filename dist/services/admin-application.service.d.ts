@@ -7,7 +7,7 @@ export declare class AdminApplicationService {
         password: string;
     }): Promise<{
         applicationId: string;
-        status: "PENDING" | "APPROVED" | "REJECTED";
+        status: "PENDING" | "REJECTED" | "APPROVED";
     }>;
     static list(status?: string): Promise<(import("../models/admin-application.model.js").IAdminApplication & {
         _id: Types.ObjectId;
@@ -16,7 +16,7 @@ export declare class AdminApplicationService {
     })[]>;
     static decide(applicationId: string, adminId: string, decision: "APPROVED" | "REJECTED"): Promise<{
         applicationId: string;
-        status: "APPROVED" | "REJECTED";
+        status: "REJECTED" | "APPROVED";
         adminId: string | null;
     }>;
 }

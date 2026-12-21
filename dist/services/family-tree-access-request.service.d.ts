@@ -9,6 +9,7 @@ export declare class FamilyTreeAccessRequestService {
     private static emitAccessEvent;
     private static createAccessRequest;
     private static getVerifiedInvitationContacts;
+    private static invitationContactConditions;
     private static requireMember;
     private static getRequestUserMap;
     private static formatRequestUser;
@@ -143,7 +144,7 @@ export declare class FamilyTreeAccessRequestService {
     }[]>;
     static decideJoinRequest(ownerId: string, requestId: string, decision: "APPROVED" | "REJECTED", confirmedFamilyMemberId?: string): Promise<{
         requestId: string;
-        status: "APPROVED" | "REJECTED";
+        status: "REJECTED" | "APPROVED";
         familyMemberId: string | null;
         accessEnabled: boolean;
     }>;

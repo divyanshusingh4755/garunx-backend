@@ -6,7 +6,7 @@ import { Booking } from "../models/booking.model.js";
 import { FamilyResearchRequest } from "../models/family-research-request.model.js";
 import { FamilyResearchConfigService } from "./family-research-config.service.js";
 import { resolveCustomerFamilyTreeAccess } from "./resolve-customer-family-tree-access.service.js";
-import { FamilyLinkRelation } from "../types/enums.js";
+import { FamilyLinkRelation, Gender } from "../types/enums.js";
 import { Role } from "../types/rbac.js";
 import { HttpError } from "../utils/httpError.js";
 export class FamilyResearchRequestService {
@@ -103,10 +103,20 @@ export class FamilyResearchRequestService {
             ownerId: treeOwnerObjectId,
             isDeleted: false,
         })
-            .select("_id fullName fatherId motherId")
+            .select("_id fullName fatherId motherId gender")
             .lean();
         if (!relatedMember) {
             throw new HttpError(404, "Related family member not found");
+        }
+        if ([FamilyLinkRelation.BROTHER, FamilyLinkRelation.SISTER].includes(relationshipToMember)) {
+            const parentIds = [relatedMember.fatherId, relatedMember.motherId]
+                .filter((id) => id != null);
+            const parent = await FamilyMember.exists({ _id: { $in: parentIds }, ownerId: treeOwnerObjectId, isDeleted: false });
+            if (!parent)
+                throw new HttpError(409, "Add or research the related member's father or mother before requesting a brother or sister.");
+        }
+        if ([FamilyLinkRelation.SON, FamilyLinkRelation.DAUGHTER].includes(relationshipToMember) && ![Gender.MALE, Gender.FEMALE].includes(relatedMember.gender)) {
+            throw new HttpError(409, "Specify the related member's gender before requesting a son or daughter.");
         }
         // 3. Prevent research for an already recorded active father or mother.
         const existingParentId = relationshipToMember === FamilyLinkRelation.FATHER ? relatedMember.fatherId : relationshipToMember === FamilyLinkRelation.MOTHER ? relatedMember.motherId : null;

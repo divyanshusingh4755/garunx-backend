@@ -1,3 +1,6 @@
+import { FamilyResearchRequest } from "../models/family-research-request.model.js";
+import { FamilyResearchNotificationService } from "./family-research-notification.service.js";
+import { HttpError } from "../utils/httpError.js";
 import mongoose, { type ClientSession, type QueryFilter, Types } from "mongoose";
 import { FamilyMember, type IFamilyMember } from "../models/family-member.model.js";
 import { FamilyTreeActivity, type FamilyTreeActivityAction, type FamilyTreeActivitySource } from "../models/family-tree-activity.model.js";
@@ -46,6 +49,8 @@ export interface FamilyTreeActorContext {
 }
 
 interface AddFamilyMemberPayload {
+  researchRequestId?: string;
+  researchAdminNotes?: string;
   fullName: string;
   relation: FamilyRelation;
   relatedToMemberId?: string;
@@ -878,6 +883,20 @@ class FamilyTreeService {
     try {
       const { fullName, relation, relatedToMemberId, relationshipToMember, gender, dob, lifeStatus = MemberLifeStatus.ALIVE, dateOfDeath, nativeVillage, state, district, caste, gotra, designatedPandit, visitors = [], profileImage, notes } = payload;
 
+      const researchId = payload.researchRequestId;
+      if (researchId) {
+        if (context.actorRole !== "ADMIN" || context.source !== "ADMIN_MANUAL" || !Types.ObjectId.isValid(researchId)) throw new HttpError(403, "Invalid research creation access");
+        const research = await FamilyResearchRequest.findOne({ _id: researchId, treeOwnerId: context.ownerId }).session(session);
+        if (!research) throw new HttpError(404, "Research request not found");
+        if (research.status === "COMPLETED" && research.resultMemberId) {
+          await session.abortTransaction();
+          return FamilyTreeService.populateMember(context.ownerId, research.resultMemberId);
+        }
+        if (research.status !== "IN_PROGRESS" || research.payment.status !== "PAID" || !research.payment.providerPaymentId || !research.payment.paidAt || research.refund != null || research.resultMemberId || relation === FamilyRelation.SELF || research.relatedToMemberId.toString() !== relatedToMemberId || research.relationshipToMember !== relationshipToMember) throw new HttpError(409, "Research request is not eligible for member creation");
+        const access = await resolveCustomerFamilyTreeAccess(research.customerId.toString());
+        if (!access.hasFamilyTree || access.ownerId !== context.ownerId) throw new HttpError(409, "Customer no longer has access to the research family tree");
+        if (!gender) throw new HttpError(400, "Research member gender is required");
+      }
       const hasRelatedMember = Boolean(relatedToMemberId);
       const hasRelationship = Boolean(relationshipToMember);
 
@@ -1007,11 +1026,17 @@ class FamilyTreeService {
         });
       }
 
+      if (researchId) {
+        const completed = await FamilyResearchRequest.findOneAndUpdate({ _id: researchId, status: "IN_PROGRESS", "payment.status": "PAID", resultMemberId: null, refund: null }, { $set: { status: "COMPLETED", resultMemberId: familyMember._id, completedBy: new Types.ObjectId(context.actorId), completedAt: new Date(), adminNotes: payload.researchAdminNotes?.trim() || null } }, { session, new: true, runValidators: true });
+        if (!completed) throw new HttpError(409, "Research request is no longer eligible for completion");
+        await OutboxService.createEvent({ eventId: DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED + ":" + researchId, eventType: DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED, aggregateType: "FAMILY_RESEARCH_REQUEST", aggregateId: researchId, payload: { requestId: researchId }, session });
+      }
       await session.commitTransaction();
+      if (researchId) await FamilyResearchNotificationService.syncNotifications(researchId).catch(error => console.error("Research notification sync failed", error));
       await this.invalidateFamilyTreeCache(context.ownerId);
       return FamilyTreeService.populateMember(context.ownerId, familyMember._id);
     } catch (error) {
-      await session.abortTransaction();
+      if (session.inTransaction()) await session.abortTransaction();
       throw error;
     } finally {
       await session.endSession();

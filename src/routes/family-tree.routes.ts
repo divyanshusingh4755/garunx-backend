@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { body, param, query } from "express-validator";
 import { addFamilyMember, addSharedFamilyMember, deleteFamilyMember, deleteSharedChildMember, discoverExistingFamilyTrees, exportFamilyMembersCsv, getDeletedFamilyMembers, getFamilyMemberActivities, getFamilyMemberById, getFamilyMembers, getFamilyTree, getFamilyTreeActivities, getSharedFamilyTree, getSharedFamilyTreeAccess, linkFamilyRelationship, restoreFamilyMember, unlinkFamilyRelationship, updateFamilyMember, updateSharedBranchMember, updateSharedSelfMember } from "../controllers/family-tree-controllers.js";
 import { authenticate } from "../middleware/authenticate.js";
@@ -12,6 +12,11 @@ import { acceptFamilyTreeInvitation, activateFamilyTreeJoinRequest, createFamily
 import { getAdminFamilyTreeLinkedUsers, getAdminFamilyTrees } from "../controllers/family-tree-admin.controller.js";
 
 const router = Router();
+
+const requireResearchUpdateForRequest: RequestHandler = (req, res, next) =>
+  req.body.researchRequestId
+    ? requirePermission("family_research.update")(req, res, next)
+    : next();
 
 const FAMILY_TREE_ACTIVITY_ACTIONS = ["MEMBER_ADDED", "MEMBER_UPDATED", "MEMBER_DELETED", "MEMBER_RESTORED", "RELATIONSHIP_LINKED", "RELATIONSHIP_UNLINKED"] as const;
 
@@ -34,6 +39,8 @@ const addFamilyMemberValidation = [
   body("visitors.*").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Visitor must be a string").trim().isLength({ min: 1, max: 120 }).withMessage("Visitor must be between 1 and 120 characters"),
   body("profileImage").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isString().withMessage("Profile image must be a string"),
   body("notes").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Notes must be a string").trim().isLength({ max: 1000 }).withMessage("Notes cannot exceed 1000 characters"),
+  body("researchRequestId").optional().isMongoId(),
+  body("researchAdminNotes").optional().isString().trim().isLength({ max: 5000 }),
   body("restoreMemberId").optional().isString().withMessage("Restore member ID must be a string").bail().isMongoId().withMessage("Invalid restore member ID"),
   body().custom((value, { req }) => {
     if (req.body.restoreMemberId !== undefined) return true;
@@ -344,7 +351,7 @@ router.delete("/delete-member/:id", authorizeRoles(Role.USER), deleteFamilyMembe
 router.delete("/family-members/:id/relationships/:relatedMemberId", authorizeRoles(Role.USER), unlinkFamilyRelationshipValidation, unlinkFamilyRelationship);
 
 // ADMIN / COORDINATOR - USER FAMILY TREE
-router.post("/users/:ownerId/add-member", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.create_any"), familyTreeOwnerIdValidation, addFamilyMemberValidation, addFamilyMember);
+router.post("/users/:ownerId/add-member", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.create_any"), familyTreeOwnerIdValidation, addFamilyMemberValidation, requireResearchUpdateForRequest, addFamilyMember);
 router.post("/users/:ownerId/export", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, exportFamilyMembersValidation, exportFamilyMembersCsv);
 router.post("/users/:ownerId/family-members/:id/relationships", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.update_any"), linkFamilyRelationshipValidation, linkFamilyRelationship);
 router.get("/users/:ownerId/get-family-tree", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, getFamilyTree);

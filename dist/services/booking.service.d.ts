@@ -267,7 +267,7 @@ export declare class BookingService {
         bookingReference: string;
         previousScheduledAt: Date | undefined;
         scheduledAt: Date;
-        bookingStatus: "CANCELLED" | "PENDING_PAYMENT" | "COMPLETED" | "EXPIRED" | "CONFIRMED" | "ASSIGNMENT_PENDING" | "ASSIGNED";
+        bookingStatus: "EXPIRED" | "CANCELLED" | "COMPLETED" | "PENDING_PAYMENT" | "CONFIRMED" | "ASSIGNMENT_PENDING" | "ASSIGNED";
         coordinatorId: Types.ObjectId | null;
         rescheduledAt: Date;
         message: string;
@@ -473,7 +473,7 @@ export declare class BookingService {
     static getAvailableCoordinators(bookingId: string, userId: string, options?: CoordinatorAvailabilityOptions): Promise<{
         bookingId: Types.ObjectId;
         bookingLocationIds: Types.ObjectId[];
-        scheduledAt: Date | null;
+        scheduledAt: Date;
         isRescheduleSelection: boolean;
         bookingPreferences: {
             caste: string | undefined;

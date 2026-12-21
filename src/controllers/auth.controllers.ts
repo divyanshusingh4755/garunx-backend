@@ -179,7 +179,7 @@ export const login = async (req: Request, res: Response) => {
 };
 
 export const refreshToken = async (req: Request, res: Response) => {
-  const oldToken = req.cookies?.refreshToken || req.body?.refreshToken;
+  const oldToken = req.body?.refreshToken || req.cookies?.refreshToken;
   if (!oldToken) {
     return res.status(401).json({
       success: false,
@@ -200,6 +200,9 @@ export const refreshToken = async (req: Request, res: Response) => {
 
     res.json({ success: true, accessToken, refreshToken: newRefreshToken });
   } catch (error: any) {
+    if (error.message === "Refresh already rotated. Use the latest token.") {
+      return res.status(409).json({ success: false, message: error.message });
+    }
     res.clearCookie("refreshToken", {
       httpOnly: true,
       secure: true,

@@ -147,7 +147,7 @@ export class FAQService {
     });
   }
 
-  static async exportFaqsToCsv(faqIds: string[]) {
+  static async exportFaqsToCsv(faqIds: string[], queryReasons = false) {
     if (!Array.isArray(faqIds) || faqIds.length === 0) { throw new Error("At least one FAQ ID is required"); }
     if (faqIds.length > 1000) { throw new Error("A maximum of 1000 FAQs can be exported at once"); }
 
@@ -160,6 +160,7 @@ export class FAQService {
     const faqObjectIds = uniqueFaqIds.map((faqId) => new Types.ObjectId(faqId));
     const faqs = await FAQ.find({
       _id: { $in: faqObjectIds },
+      ...(queryReasons ? { faqType: { $in: ["User_Query", "Coordinator_Query"] } } : {}),
     }).select(["version", "name", "question", "answer", "faqType", "isActive", "displayOrder", "createdAt", "updatedAt",].join(" ")).lean();
 
     if (faqs.length === 0) { throw new Error("No FAQs found for export"); }
@@ -192,9 +193,9 @@ export class FAQService {
       return date.toISOString();
     };
 
-    const headers = ["FAQ ID", "Version", "Name", "Question", "Answer", "FAQ Type", "Active", "Display Order", "Created At", "Updated At",];
+    const headers = queryReasons ? ["FAQ ID", "Version", "Query Reason", "FAQ Type", "Active", "Display Order", "Created At", "Updated At"] : ["FAQ ID", "Version", "Name", "Question", "Answer", "FAQ Type", "Active", "Display Order", "Created At", "Updated At",];
 
-    const rows = orderedFaqs.map((faq) => [faq._id.toString(), faq.version, faq.name, faq.question, faq.answer, faq.faqType, faq.isActive, faq.displayOrder, formatDate(faq.createdAt), formatDate(faq.updatedAt),]);
+    const rows = orderedFaqs.map((faq) => queryReasons ? [faq._id.toString(), faq.version, faq.name || faq.question, faq.faqType, faq.isActive, faq.displayOrder, formatDate(faq.createdAt), formatDate(faq.updatedAt)] : [faq._id.toString(), faq.version, faq.name, faq.question, faq.answer, faq.faqType, faq.isActive, faq.displayOrder, formatDate(faq.createdAt), formatDate(faq.updatedAt),]);
 
     const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(",")),].join("\n");
 

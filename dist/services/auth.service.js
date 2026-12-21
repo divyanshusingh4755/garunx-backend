@@ -1,3 +1,5 @@
+import { Booking } from "../models/booking.model.js";
+import { bookingRangeForLeaveLabel } from "../utils/coordinatorBookingDate.js";
 import { verifyGoogleIdentity, SocialAuthError } from "../utils/googleAuth.js";
 import { normalizeIndianPhone, phoneAliases, sendRegistrationSms, SmsDeliveryError } from "../utils/sendSms.js";
 import { AccountEmailService } from "./account-email.service.js";
@@ -365,13 +367,18 @@ class AuthService {
             if (!user || !user.isActive)
                 throw new Error("User inactive or not found.");
             const newAccessToken = jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_ACCESS_SECRET, { expiresIn: "15m" });
-            const newRefreshToken = jwt.sign({ userId: user._id, familyId: decoded.familyId }, process.env.JWT_REFRESH_SECRET, { expiresIn: "30d" });
+            const newRefreshToken = jwt.sign({ userId: user._id, familyId: decoded.familyId, jti: crypto.randomUUID() }, process.env.JWT_REFRESH_SECRET, { expiresIn: "30d" });
             // Rotation: Replace old token with the new one in the same session document
-            session.refreshToken = newRefreshToken;
-            session.deviceInfo = userAgent;
-            session.ipAddress = ip ?? session.ipAddress ?? "unknown";
-            // keep the same family Id so we can track the lineage
-            await session.save();
+            const rotated = await Session.updateOne({ _id: session._id, refreshToken: oldRefreshToken }, {
+                $set: {
+                    refreshToken: newRefreshToken, deviceInfo: userAgent,
+                    ipAddress: ip ?? session.ipAddress ?? "unknown",
+                    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+                }
+            });
+            if (rotated.modifiedCount !== 1) {
+                throw new Error("Refresh already rotated. Use the latest token.");
+            }
             return { accessToken: newAccessToken, refreshToken: newRefreshToken };
         }
         catch (error) {
@@ -1195,7 +1202,19 @@ class AuthService {
         for (const date of normalizeDates) {
             uniquedates.set(date.toISOString().slice(0, 10), date);
         }
-        coordinator.coordinatorProfile.unavailableDates = Array.from(uniquedates.values()).sort((a, b) => a.getTime() - b.getTime());
+        const leaveDates = Array.from(uniquedates.values()).sort((a, b) => a.getTime() - b.getTime());
+        // Do not silently abandon an already accepted booking when setting leave.
+        if (leaveDates.length) {
+            const conflict = await Booking.findOne({
+                isDeleted: false,
+                "assignment.assignedCoordinatorId": coordinator._id,
+                status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
+                $or: leaveDates.map(date => ({ scheduledAt: bookingRangeForLeaveLabel(date) })),
+            }).select("bookingReference").lean();
+            if (conflict)
+                throw new Error(`Cannot set leave: booking ${conflict.bookingReference} is already assigned on a selected date. Arrange reassignment first.`);
+        }
+        coordinator.coordinatorProfile.unavailableDates = leaveDates;
         await coordinator.save();
         await this.invalidateUserCache(coordinatorId);
         return { unavailableDates: coordinator.coordinatorProfile.unavailableDates };

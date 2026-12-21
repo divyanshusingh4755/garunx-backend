@@ -1,3 +1,4 @@
+import { indianLeaveDateRange, indianBookingDayRange, bookingRangeForLeaveLabel } from "../utils/coordinatorBookingDate.js";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { CashfreeService } from "./cashfree.service.js";
@@ -175,10 +176,7 @@ export class BookingService {
         if (!coordinator) {
             throw new Error("Replacement coordinator is not available for this booking");
         }
-        const startOfDay = new Date(booking.scheduledAt);
-        startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date(booking.scheduledAt);
-        endOfDay.setHours(23, 59, 59, 999);
+        const { startOfDay, endOfDay } = indianBookingDayRange(booking.scheduledAt);
         const bookedCountQuery = Booking.countDocuments({
             _id: { $ne: booking._id },
             isDeleted: false,
@@ -458,22 +456,11 @@ export class BookingService {
         const requests = booking.assignment?.requests ?? [];
         const currentRound = assignmentRound ?? booking.assignment?.currentRound ?? 1;
         const targetDate = new Date(scheduledAt);
-        const startOfDay = new Date(targetDate);
-        startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date(targetDate);
-        endOfDay.setHours(23, 59, 59, 999);
+        const { startOfDay, endOfDay } = indianBookingDayRange(targetDate);
         return requests.filter((request) => (request.assignmentRound ?? 1) === currentRound && request.scheduledAt && request.scheduledAt >= startOfDay && request.scheduledAt <= endOfDay).map((request) => request.coordinatorId).filter(Boolean).map((coordinatorId) => new Types.ObjectId(coordinatorId.toString()));
     }
     static getUnavailableDateRange(scheduledAt) {
-        const date = new Date(scheduledAt);
-        if (Number.isNaN(date.getTime())) {
-            throw new Error("Invalid scheduled date");
-        }
-        // UnavailableDates are stored as normalized UTC calendar dates: 2026-09-10 => 2026-09-10T00:00:00.000Z. Therefore use UTC boundaries here
-        const startOfDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-        const endOfDay = new Date(startOfDay);
-        endOfDay.setUTCDate(endOfDay.getUTCDate() + 1);
-        return { startOfDay, endOfDay };
+        return indianLeaveDateRange(scheduledAt);
     }
     static buildCoordinatorUnavailableDateFilter(scheduledAt) {
         const { startOfDay, endOfDay } = this.getUnavailableDateRange(scheduledAt);
@@ -505,10 +492,7 @@ export class BookingService {
             return null;
         }
         const scheduledDate = new Date(targetScheduledAt);
-        const startOfDay = new Date(scheduledDate);
-        startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date(scheduledDate);
-        endOfDay.setHours(23, 59, 59, 999);
+        const { startOfDay, endOfDay } = indianBookingDayRange(scheduledDate);
         for (const coordinator of candidates) {
             const assignedBookings = await Booking.countDocuments({
                 isDeleted: false,
@@ -575,6 +559,15 @@ export class BookingService {
         const session = await mongoose.startSession();
         try {
             await session.withTransaction(async () => {
+                const eligible = await User.exists({
+                    _id: coordinatorObjectId, role: "COORDINATOR", isActive: true, isDocumentVerified: true,
+                    "coordinatorProfile.approvalStatus": "APPROVED",
+                    "coordinatorProfile.availabilityStatus": "AVAILABLE",
+                    "coordinatorProfile.unavailableDates": this.buildCoordinatorUnavailableDateFilter(targetScheduledAt),
+                    ...(assignmentType === "AUTO" ? { "coordinatorProfile.autoAssignmentEnabled": true } : {}),
+                }).session(session);
+                if (!eligible)
+                    throw new Error("Coordinator is not available for the selected booking date");
                 await booking.save({ session });
                 await OutboxService.createEvent({
                     eventId: `BOOKING.ASSIGNMENT_REQUESTED:${booking._id.toString()}:${booking.assignment.currentRound}:${coordinatorObjectId.toString()}`,
@@ -1320,10 +1313,7 @@ export class BookingService {
             // Check daily booking capacity on the requested NEW schedule date.
             let hasScheduleCapacity = false;
             if (coordinatorOperationallyAvailable) {
-                const startOfDay = new Date(newSchedule);
-                startOfDay.setHours(0, 0, 0, 0);
-                const endOfDay = new Date(newSchedule);
-                endOfDay.setHours(23, 59, 59, 999);
+                const { startOfDay, endOfDay } = indianBookingDayRange(newSchedule);
                 const assignedBookings = await Booking.countDocuments({
                     // Do not count the same booking.
                     _id: { $ne: booking._id },
@@ -2119,10 +2109,10 @@ export class BookingService {
             "coordinatorProfile.approvalStatus": "APPROVED",
             "coordinatorProfile.availabilityStatus": "AVAILABLE",
         };
-        // Date-specific coordinator availability
-        if (targetScheduledAt) {
-            query["coordinatorProfile.unavailableDates"] = this.buildCoordinatorUnavailableDateFilter(targetScheduledAt);
-        }
+        // Never return a date-unfiltered selection list.
+        if (!targetScheduledAt)
+            throw new Error("Booking schedule is required");
+        query["coordinatorProfile.unavailableDates"] = this.buildCoordinatorUnavailableDateFilter(targetScheduledAt);
         const normalizedSearchTerm = options.searchTerm?.trim();
         if (normalizedSearchTerm) {
             const escapedSearchTerm = normalizedSearchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -2206,10 +2196,7 @@ export class BookingService {
         // 16. CHECK DAILY BOOKING CAPACITY
         let availableCoordinators = coordinators;
         if (targetScheduledAt && coordinators.length > 0) {
-            const startOfDay = new Date(targetScheduledAt);
-            startOfDay.setHours(0, 0, 0, 0);
-            const endOfDay = new Date(targetScheduledAt);
-            endOfDay.setHours(23, 59, 59, 999);
+            const { startOfDay, endOfDay } = indianBookingDayRange(targetScheduledAt);
             // Fetch all assigned/in-progress bookings for these coordinators in one aggregation instead of performing one countDocuments() query per coordinator. This avoids the N+1 query problem.
             const coordinatorIds = coordinators.map((coordinator) => coordinator._id);
             const bookingCounts = await Booking.aggregate([
@@ -2394,10 +2381,7 @@ export class BookingService {
             throw new Error("Selected coordinator is not available for the selected booking date");
         }
         // CHECK CAPACITY ON TARGET DATE
-        const startOfDay = new Date(targetScheduledAt);
-        startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date(targetScheduledAt);
-        endOfDay.setHours(23, 59, 59, 999);
+        const { startOfDay, endOfDay } = indianBookingDayRange(targetScheduledAt);
         const bookedCount = await Booking.countDocuments({
             // Never count this booking itself.
             _id: { $ne: booking._id },
@@ -2631,10 +2615,7 @@ export class BookingService {
                 }
                 // ACCEPT-TIME DAILY CAPACITY CHECK
                 const capacityDate = new Date(requestScheduledAt);
-                const capacityStartOfDay = new Date(capacityDate);
-                capacityStartOfDay.setHours(0, 0, 0, 0);
-                const capacityEndOfDay = new Date(capacityDate);
-                capacityEndOfDay.setHours(23, 59, 59, 999);
+                const { startOfDay: capacityStartOfDay, endOfDay: capacityEndOfDay } = indianBookingDayRange(capacityDate);
                 const assignedBookingCount = await Booking.countDocuments({
                     _id: { $ne: booking._id },
                     isDeleted: false,
@@ -2996,7 +2977,25 @@ export class BookingService {
                 { status: "ASSIGNMENT_PENDING", "assignment.status": "PENDING_RESPONSE" },
                 { status: "ASSIGNED", "assignment.reassignment.status": "REPLACEMENT_REQUESTED" },
             ];
-            query["assignment.requests"] = { $elemMatch: { coordinatorId: coordinatorObjectId, status: "PENDING", responseDeadlineAt: { $gt: new Date() } } };
+            const coordinator = await User.findById(coordinatorObjectId).select("coordinatorProfile.availabilityStatus coordinatorProfile.unavailableDates").lean();
+            if (!coordinator || coordinator.coordinatorProfile?.availabilityStatus !== "AVAILABLE") {
+                return { view, data: [], total: 0, page: safePage, limit: safeLimit, totalPages: 0 };
+            }
+            const leaveRanges = (coordinator.coordinatorProfile?.unavailableDates ?? []).map(bookingRangeForLeaveLabel);
+            const pending = { coordinatorId: coordinatorObjectId, status: "PENDING", responseDeadlineAt: { $gt: new Date() } };
+            // Match the request schedule (which may differ from the booking during rescheduling).
+            // Legacy requests without a schedule use the booking date, as in acceptance.
+            if (leaveRanges.length) {
+                query.$and = [{
+                        $or: [
+                            { "assignment.requests": { $elemMatch: { ...pending, scheduledAt: { $type: "date" }, $and: leaveRanges.map(range => ({ scheduledAt: { $not: range } })) } } },
+                            { "assignment.requests": { $elemMatch: { ...pending, scheduledAt: null } }, $nor: leaveRanges.map(range => ({ scheduledAt: range })) },
+                        ]
+                    }];
+            }
+            else {
+                query["assignment.requests"] = { $elemMatch: pending };
+            }
             selectFields = {
                 userId: 1,
                 bookingReference: 1,

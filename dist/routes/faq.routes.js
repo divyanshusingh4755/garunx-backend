@@ -62,6 +62,7 @@ const publicFaqValidation = [
     validate,
 ];
 const exportFaqsValidation = [
+    body("format").optional().isIn(["queryReasons"]).withMessage("Invalid export format"),
     body("faqIds").isArray({ min: 1, max: 1000, }).withMessage("faqIds must contain between 1 and 1000 FAQ IDs"),
     body("faqIds.*").isMongoId().withMessage("Each faqId must be a valid MongoDB ID"),
     body("faqIds").custom((faqIds) => {

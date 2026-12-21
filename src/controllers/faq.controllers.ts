@@ -179,8 +179,8 @@ export const getPublicFaqs = async (req: Request, res: Response) => {
 
 export const exportFaqsCsv = async (req: Request, res: Response) => {
   try {
-    const { faqIds }: { faqIds: string[] } = req.body;
-    const result = await FAQService.exportFaqsToCsv(faqIds);
+    const { faqIds, format }: { faqIds: string[]; format?: string } = req.body;
+    const result = await FAQService.exportFaqsToCsv(faqIds, format === "queryReasons");
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 

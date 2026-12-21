@@ -28,7 +28,7 @@ export declare const ACCESS_EVENTS: {
 export declare function accessEventPolicy(eventType: string): readonly ["INVITATION", "PENDING", readonly [readonly ["FAMILY_TREE_INVITATION_RECEIVED", "invitee"]]] | readonly ["INVITATION", "APPROVED", readonly [readonly ["FAMILY_TREE_INVITATION_ACCEPTED", "owner"], readonly ["FAMILY_TREE_INVITATION_ACCESS_GRANTED", "requester"]]] | readonly ["INVITATION", "REJECTED", readonly [readonly ["FAMILY_TREE_INVITATION_REJECTED", "owner"]]] | readonly ["JOIN_REQUEST", "PENDING", readonly [readonly ["FAMILY_TREE_JOIN_REQUEST_RECEIVED", "owner"], readonly ["FAMILY_TREE_JOIN_REQUEST_SUBMITTED", "requester"]]] | readonly ["JOIN_REQUEST", "APPROVED", readonly [readonly ["FAMILY_TREE_JOIN_REQUEST_APPROVED", "requester"]]] | readonly ["JOIN_REQUEST", "REJECTED", readonly [readonly ["FAMILY_TREE_JOIN_REQUEST_REJECTED", "requester"]]] | null;
 export declare function accessCodePolicy(code: string): {
     type: "INVITATION" | "JOIN_REQUEST";
-    status: "PENDING" | "APPROVED" | "REJECTED";
+    status: "PENDING" | "REJECTED" | "APPROVED";
     target: "invitee" | "owner" | "requester";
 } | null;
 //# sourceMappingURL=familyTreeEmail.d.ts.map

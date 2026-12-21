@@ -68,6 +68,14 @@ export class FamilyTreeAccessRequestService {
         };
     }
 
+    private static invitationContactConditions(contacts: { email: string | null; phoneNumber: string | null }): QueryFilter<IFamilyTreeAccessRequest>[] {
+        const conditions: QueryFilter<IFamilyTreeAccessRequest>[] = [];
+        if (contacts.email) conditions.push({ invitedEmail: contacts.email, invitedPhoneNumber: null });
+        if (contacts.phoneNumber) conditions.push({ invitedEmail: null, invitedPhoneNumber: contacts.phoneNumber });
+        if (contacts.email && contacts.phoneNumber) conditions.push({ invitedEmail: contacts.email, invitedPhoneNumber: contacts.phoneNumber });
+        return conditions;
+    }
+
     private static async requireMember(treeOwnerId: string, familyMemberId: string) {
         const member = await FamilyMember.findOne({
             _id: objectId(familyMemberId, "family member ID"),
@@ -278,15 +286,7 @@ export class FamilyTreeAccessRequestService {
 
         const contacts = this.getVerifiedInvitationContacts(user);
 
-        const recipientConditions: Array<{ invitedEmail: string } | { invitedPhoneNumber: string }> = [];
-
-        if (contacts.email) {
-            recipientConditions.push({ invitedEmail: contacts.email });
-        }
-
-        if (contacts.phoneNumber) {
-            recipientConditions.push({ invitedPhoneNumber: contacts.phoneNumber });
-        }
+        const recipientConditions = this.invitationContactConditions(contacts);
 
         const conditions = [{ treeOwnerId: userId }, ...recipientConditions,];
 
@@ -326,7 +326,7 @@ export class FamilyTreeAccessRequestService {
             const memberAvailable = Boolean(member && member.ownerId.toString() === invitation.treeOwnerId.toString());
             const emailMatches = Boolean(contacts.email && invitation.invitedEmail === contacts.email);
             const phoneMatches = Boolean(contacts.phoneNumber && invitation.invitedPhoneNumber === contacts.phoneNumber);
-            const isIncoming = !isOutgoing && (emailMatches || phoneMatches);
+            const isIncoming = !isOutgoing && ((emailMatches || phoneMatches) && (!invitation.invitedEmail || emailMatches) && (!invitation.invitedPhoneNumber || phoneMatches));
             if (!isOutgoing && !isIncoming) {
                 return [];
             }
@@ -725,15 +725,7 @@ export class FamilyTreeAccessRequestService {
             }
 
             const contacts = this.getVerifiedInvitationContacts(user);
-            const recipientConditions: Array<{ invitedEmail: string } | { invitedPhoneNumber: string }> = [];
-
-            if (contacts.email) {
-                recipientConditions.push({ invitedEmail: contacts.email });
-            }
-
-            if (contacts.phoneNumber) {
-                recipientConditions.push({ invitedPhoneNumber: contacts.phoneNumber });
-            }
+            const recipientConditions = this.invitationContactConditions(contacts);
 
             if (recipientConditions.length === 0) {
                 throw new Error("Verified email or phone number required");
@@ -829,15 +821,7 @@ export class FamilyTreeAccessRequestService {
 
         const contacts = this.getVerifiedInvitationContacts(user);
 
-        const recipientConditions: Array<{ invitedEmail: string } | { invitedPhoneNumber: string }> = [];
-
-        if (contacts.email) {
-            recipientConditions.push({ invitedEmail: contacts.email });
-        }
-
-        if (contacts.phoneNumber) {
-            recipientConditions.push({ invitedPhoneNumber: contacts.phoneNumber });
-        }
+        const recipientConditions = this.invitationContactConditions(contacts);
 
         if (recipientConditions.length === 0) {
             throw new Error("Verified email or phone number required");
@@ -1123,15 +1107,7 @@ export class FamilyTreeAccessRequestService {
 
         const contacts = this.getVerifiedInvitationContacts(user);
         const now = new Date();
-        const contactConditions: Array<{ invitedEmail: string } | { invitedPhoneNumber: string }> = [];
-
-        if (contacts.email) {
-            contactConditions.push({ invitedEmail: contacts.email });
-        }
-
-        if (contacts.phoneNumber) {
-            contactConditions.push({ invitedPhoneNumber: contacts.phoneNumber });
-        }
+        const contactConditions = this.invitationContactConditions(contacts);
 
         // Processed invitations belong to the actual recipient account, not future contact holders.
         const incomingConditions: QueryFilter<IFamilyTreeAccessRequest>[] = [
@@ -1218,9 +1194,9 @@ export class FamilyTreeAccessRequestService {
             const emailMatches = Boolean(contacts.email && contacts.email === invitation.invitedEmail);
             const phoneMatches = Boolean(contacts.phoneNumber && contacts.phoneNumber === invitation.invitedPhoneNumber);
             const isPending = effectiveStatus === "PENDING" && Boolean(invitation.invitationExpiresAt && invitation.invitationExpiresAt > now);
-            const canDecide = Boolean(!isOutgoing && isPending && (emailMatches || phoneMatches));
+            const canDecide = Boolean(!isOutgoing && isPending && ((emailMatches || phoneMatches) && (!invitation.invitedEmail || emailMatches) && (!invitation.invitedPhoneNumber || phoneMatches)));
             const senderId = invitation.createdBy ?? invitation.treeOwnerId;
-            const receiverId = invitation.requesterId ?? (!isOutgoing && (emailMatches || phoneMatches) ? userId : null);
+            const receiverId = invitation.requesterId ?? (!isOutgoing && ((emailMatches || phoneMatches) && (!invitation.invitedEmail || emailMatches) && (!invitation.invitedPhoneNumber || phoneMatches)) ? userId : null);
             const sender = this.formatRequestUser(userMap.get(senderId.toString()));
             const receiver = receiverId ? this.formatRequestUser(userMap.get(receiverId.toString())) : null;
 

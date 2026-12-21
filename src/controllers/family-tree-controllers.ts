@@ -207,6 +207,9 @@ export const addFamilyMember = async (req: Request, res: Response) => {
     }
 
     const payload = { ...req.body };
+    if (payload.researchRequestId && (authenticatedUser.role !== Role.ADMIN || !req.params.ownerId)) {
+      return res.status(403).json({ success: false, message: "Research completion requires admin access" });
+    }
 
     // New customer must first create SELF.
     if (customerAccess?.type === "NONE") {

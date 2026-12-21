@@ -31,6 +31,8 @@ export interface FamilyTreeActorContext {
     bookingReference?: string;
 }
 interface AddFamilyMemberPayload {
+    researchRequestId?: string;
+    researchAdminNotes?: string;
     fullName: string;
     relation: FamilyRelation;
     relatedToMemberId?: string;

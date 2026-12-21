@@ -141,8 +141,8 @@ export const getPublicFaqs = async (req, res) => {
 };
 export const exportFaqsCsv = async (req, res) => {
     try {
-        const { faqIds } = req.body;
-        const result = await FAQService.exportFaqsToCsv(faqIds);
+        const { faqIds, format } = req.body;
+        const result = await FAQService.exportFaqsToCsv(faqIds, format === "queryReasons");
         const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="faqs-${timestamp}.csv"`);
