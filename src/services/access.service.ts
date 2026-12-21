@@ -56,6 +56,14 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
     ownerId: { $ne: targetUser._id },
   }).select("ownerId isDeleted").lean();
 
+  if (allowSharedGraph) {
+    console.info("family-tree.coordinator.resolve.v2", {
+      bookingAuthorized: true,
+      linkedMemberFound: Boolean(linkedMember),
+      linkedMemberDeleted: linkedMember?.isDeleted === true,
+    });
+  }
+
   if (linkedMember && (linkedMember.isDeleted || !allowSharedGraph)) {
     throw new Error("Not authorized to manage this shared family tree through a joined member booking");
   }

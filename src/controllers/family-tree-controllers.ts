@@ -312,11 +312,20 @@ export const getFamilyTree = async (req: Request, res: Response) => {
     }
 
     // Preserve the existing admin and coordinator access workflow.
+    res.setHeader("X-Family-Tree-Resolver", "shared-graph-v2");
+    res.setHeader("Cache-Control", "no-store");
     const { access } = await resolveTreeAccess(req, true);
+    const graphMode = access.sharedCustomerId ? "shared" : "owner";
+    res.setHeader("X-Family-Tree-Mode", graphMode);
     const familyTree = access.sharedCustomerId
       ? await FamilyTreeService.getSharedFamilyTree(access.sharedCustomerId)
       : await FamilyTreeService.getFamilyTree(access.ownerId);
 
+    console.info("family-tree.graph.v2", {
+      role: authenticatedUser.role,
+      mode: graphMode,
+      totalMembers: familyTree.totalMembers,
+    });
     return res.status(200).json({
       success: true,
       message: familyTree.totalMembers > 0 ? "Family tree fetched successfully" : "No family members found",
