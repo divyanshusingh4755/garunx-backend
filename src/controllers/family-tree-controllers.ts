@@ -267,6 +267,14 @@ export const addFamilyMember = async (req: Request, res: Response) => {
 };
 
 export const getFamilyTree = async (req: Request, res: Response) => {
+  console.log("[FAMILY_TREE_ENTRY]", {
+    method: req.method,
+    url: req.originalUrl,
+    ownerId: req.params.ownerId,
+  });
+
+  res.setHeader("X-Family-Tree-Debug", "v2");
+
   try {
     const authenticatedUser = getAuthenticatedUser(req);
     if (!authenticatedUser) {
