@@ -1,5 +1,6 @@
 import { Types } from "mongoose";
 import { User } from "../models/user.model.js";
+import { FamilyMember } from "../models/family-member.model.js";
 import { Booking } from "../models/booking.model.js";
 import { Role } from "../types/rbac.js";
 
@@ -7,15 +8,17 @@ interface ResolveTreeOwnerParams {
   actorId: string;
   actorRole?: string;
   requestedOwnerId?: string;
+  allowSharedGraph?: boolean;
 }
 
 export interface ResolvedFamilyTreeAccess {
   ownerId: string;
+  sharedCustomerId?: string;
   bookingId?: string;
   bookingReference?: string;
 }
 
-export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOwnerId }: ResolveTreeOwnerParams): Promise<ResolvedFamilyTreeAccess> => {
+export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOwnerId, allowSharedGraph = false }: ResolveTreeOwnerParams): Promise<ResolvedFamilyTreeAccess> => {
   if (!Types.ObjectId.isValid(actorId)) { throw new Error("Invalid authenticated user ID"); }
 
   const normalizedActorRole = actorRole?.trim().toUpperCase();
@@ -47,8 +50,19 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
 
   if (!activeBooking) { throw new Error("You are not authorized to manage this user's family tree"); }
 
+  // Authorize against the booking customer before resolving any shared tree.
+  const linkedMember = await FamilyMember.findOne({
+    linkedUserId: targetUser._id,
+    ownerId: { $ne: targetUser._id },
+  }).select("ownerId isDeleted").lean();
+
+  if (linkedMember && (linkedMember.isDeleted || !allowSharedGraph)) {
+    throw new Error("Not authorized to manage this shared family tree through a joined member booking");
+  }
+
   return {
-    ownerId: targetUser._id.toString(),
+    ownerId: linkedMember ? linkedMember.ownerId.toString() : targetUser._id.toString(),
+    ...(linkedMember && { sharedCustomerId: targetUser._id.toString() }),
     bookingId: activeBooking._id.toString(),
     ...(activeBooking.bookingReference && { bookingReference: activeBooking.bookingReference }),
   };

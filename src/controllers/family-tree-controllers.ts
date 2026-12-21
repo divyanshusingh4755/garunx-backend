@@ -44,7 +44,7 @@ const getSourceFromRole = (role: string): FamilyTreeActorContext["source"] => {
   }
 };
 
-const resolveTreeAccess = async (req: Request): Promise<{ authenticatedUser: AuthenticatedUser; access: ResolvedFamilyTreeAccess; }> => {
+const resolveTreeAccess = async (req: Request, allowSharedGraph = false): Promise<{ authenticatedUser: AuthenticatedUser; access: ResolvedFamilyTreeAccess; }> => {
   const authenticatedUser = getAuthenticatedUser(req);
 
   if (!authenticatedUser) { throw new Error("Unauthorized"); }
@@ -54,6 +54,7 @@ const resolveTreeAccess = async (req: Request): Promise<{ authenticatedUser: Aut
   const access = await resolveFamilyTreeOwnerId({
     actorId: authenticatedUser.userId,
     actorRole: authenticatedUser.role,
+    allowSharedGraph,
     ...(requestedOwnerId && { requestedOwnerId }),
   });
 
@@ -311,8 +312,10 @@ export const getFamilyTree = async (req: Request, res: Response) => {
     }
 
     // Preserve the existing admin and coordinator access workflow.
-    const { access } = await resolveTreeAccess(req);
-    const familyTree = await FamilyTreeService.getFamilyTree(access.ownerId,);
+    const { access } = await resolveTreeAccess(req, true);
+    const familyTree = access.sharedCustomerId
+      ? await FamilyTreeService.getSharedFamilyTree(access.sharedCustomerId)
+      : await FamilyTreeService.getFamilyTree(access.ownerId);
 
     return res.status(200).json({
       success: true,
