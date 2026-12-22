@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import { User } from "../models/user.model.js";
 import { FamilyMember } from "../models/family-member.model.js";
 import { Booking } from "../models/booking.model.js";
+import { FamilyTreeAccessRequest } from "../models/family-tree-access-request.model.js";
 import { Role } from "../types/rbac.js";
 
 interface ResolveTreeOwnerParams {
@@ -38,53 +39,47 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
 
   if (!targetUser) { throw new Error("Family tree owner not found"); }
 
-  if (normalizedActorRole === Role.ADMIN) { return { ownerId: targetUser._id.toString() }; }
+  const isAdmin = normalizedActorRole === Role.ADMIN;
+  // Preserve existing admin mutation semantics.
+  if (isAdmin && !allowSharedGraph) return { ownerId: targetUser._id.toString() };
 
-  const activeBooking = await Booking.findOne({
-    userId: new Types.ObjectId(requestedOwnerId),
+  const activeBooking = isAdmin ? null : await Booking.findOne({
+    userId: targetUser._id,
     isDeleted: false,
     status: "IN_PROGRESS",
     "assignment.status": "ACCEPTED",
     "assignment.assignedCoordinatorId": new Types.ObjectId(actorId),
   }).select("_id bookingReference").sort({ scheduledAt: -1, createdAt: -1 }).lean();
 
-  if (!activeBooking) { throw new Error("You are not authorized to manage this user's family tree"); }
+  if (!isAdmin && !activeBooking) {
+    throw new Error("You are not authorized to manage this user's family tree");
+  }
 
-  // Authorize against the booking customer before resolving any shared tree.
   const linkedMember = await FamilyMember.findOne({
     linkedUserId: targetUser._id,
     ownerId: { $ne: targetUser._id },
   }).select("ownerId isDeleted").lean();
 
-  console.log("[FAMILY_TREE_ACCESS]", {
-  actorId,
-  actorRole: normalizedActorRole,
-  requestedOwnerId,
-  allowSharedGraph,
-  targetUserId: targetUser._id.toString(),
-  bookingId: activeBooking._id.toString(),
-  linkedMember,
-  resolvedOwnerId: linkedMember
-    ? linkedMember.ownerId.toString()
-    : targetUser._id.toString(),
-});
-
-  if (allowSharedGraph) {
-    console.info("family-tree.coordinator.resolve.v2", {
-      bookingAuthorized: true,
-      linkedMemberFound: Boolean(linkedMember),
-      linkedMemberDeleted: linkedMember?.isDeleted === true,
-    });
-  }
-
   if (linkedMember && (linkedMember.isDeleted || !allowSharedGraph)) {
     throw new Error("Not authorized to manage this shared family tree through a joined member booking");
+  }
+
+  // An approved request alone does not grant access to another person's tree.
+  if (allowSharedGraph && !linkedMember) {
+    const approvedRequest = await FamilyTreeAccessRequest.exists({
+      requesterId: targetUser._id,
+      type: "JOIN_REQUEST",
+      status: "APPROVED",
+    });
+    if (approvedRequest) {
+      throw new Error("Approved family tree request has no active member linkage");
+    }
   }
 
   return {
     ownerId: linkedMember ? linkedMember.ownerId.toString() : targetUser._id.toString(),
     ...(linkedMember && { sharedCustomerId: targetUser._id.toString() }),
-    bookingId: activeBooking._id.toString(),
-    ...(activeBooking.bookingReference && { bookingReference: activeBooking.bookingReference }),
+    ...(activeBooking && { bookingId: activeBooking._id.toString() }),
+    ...(activeBooking?.bookingReference && { bookingReference: activeBooking.bookingReference }),
   };
 };

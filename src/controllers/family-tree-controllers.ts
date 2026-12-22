@@ -134,6 +134,8 @@ const getErrorStatusCode = (error: unknown, defaultStatusCode = 400): number => 
 
   const message = error.message.toLowerCase();
 
+  if (message === "approved family tree request has no active member linkage") return 409;
+
   if (message === "unauthorized") {
     return 401;
   }
@@ -267,13 +269,8 @@ export const addFamilyMember = async (req: Request, res: Response) => {
 };
 
 export const getFamilyTree = async (req: Request, res: Response) => {
-  console.log("[FAMILY_TREE_ENTRY]", {
-    method: req.method,
-    url: req.originalUrl,
-    ownerId: req.params.ownerId,
-  });
-
-  res.setHeader("X-Family-Tree-Debug", "v2");
+  res.setHeader("X-Family-Tree-Debug", "v3");
+  res.setHeader("Cache-Control", "no-store");
 
   try {
     const authenticatedUser = getAuthenticatedUser(req);
@@ -319,32 +316,11 @@ export const getFamilyTree = async (req: Request, res: Response) => {
       });
     }
 
-    // Preserve the existing admin and coordinator access workflow.
-    res.setHeader("X-Family-Tree-Resolver", "shared-graph-v2");
-    res.setHeader("Cache-Control", "no-store");
+    // Resolve the booked customer's perspective before reading the graph.
     const { access } = await resolveTreeAccess(req, true);
-
-    console.log("[FAMILY_TREE_CONTROLLER]", {
-      requestedOwnerId: req.params.ownerId,
-      access,
-      mode: access.sharedCustomerId
-        ? "SHARED_TREE"
-        : "OWNER_TREE",
-    });
-
     const familyTree = access.sharedCustomerId
-      ? await FamilyTreeService.getSharedFamilyTree(
-        access.sharedCustomerId
-      )
-      : await FamilyTreeService.getFamilyTree(
-        access.ownerId
-      );
-
-    console.log("[FAMILY_TREE_RESULT]", {
-      totalMembers: familyTree.totalMembers,
-      nodes: familyTree.nodes.length,
-      edges: familyTree.edges.length,
-    });
+      ? await FamilyTreeService.getSharedFamilyTree(access.sharedCustomerId)
+      : await FamilyTreeService.getFamilyTree(access.ownerId, true);
     return res.status(200).json({
       success: true,
       message: familyTree.totalMembers > 0 ? "Family tree fetched successfully" : "No family members found",
