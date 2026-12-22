@@ -1,6 +1,6 @@
 import { model, Schema, Types, Document, Model } from "mongoose";
 import { Role } from "../types/rbac.js";
-export const PUSH_DELIVERY_STATUSES = ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "PARTIAL", "FAILED"];
+export const PUSH_DELIVERY_STATUSES = ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "PARTIAL", "FAILED", "SKIPPED"];
 export const EMAIL_DELIVERY_STATUSES = ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "FAILED"];
 export const NOTIFICATION_TYPES = ["BOOKING", "PAYMENT", "QUERY", "REVIEW", "SYSTEM"];
 const notificationSchema = new Schema({
@@ -100,6 +100,8 @@ const notificationSchema = new Schema({
         failedAt: {
             type: Date,
         },
+        skippedAt: Date,
+        skipReason: { type: String, enum: ["NO_ACTIVE_DEVICES"] },
         error: {
             type: String,
             maxlength: 1000,

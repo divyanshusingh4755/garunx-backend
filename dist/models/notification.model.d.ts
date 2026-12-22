@@ -1,6 +1,6 @@
 import { Types, Document, Model } from "mongoose";
 import { Role } from "../types/rbac.js";
-export declare const PUSH_DELIVERY_STATUSES: readonly ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "PARTIAL", "FAILED"];
+export declare const PUSH_DELIVERY_STATUSES: readonly ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "PARTIAL", "FAILED", "SKIPPED"];
 export type PushDeliveryStatus = (typeof PUSH_DELIVERY_STATUSES)[number];
 export declare const EMAIL_DELIVERY_STATUSES: readonly ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "FAILED"];
 export type EmailDeliveryStatus = (typeof EMAIL_DELIVERY_STATUSES)[number];
@@ -35,6 +35,8 @@ export interface INotification extends Document {
         sentAt?: Date;
         failedAt?: Date;
         error?: string;
+        skippedAt?: Date;
+        skipReason?: "NO_ACTIVE_DEVICES";
     };
     isRead: boolean;
     readAt?: Date;

@@ -3,6 +3,10 @@ import { Role } from "../types/rbac.js";
 import type { HydratedDocument, Types } from "mongoose";
 import mongoose from "mongoose";
 import { ApprovalStatus, AvailabilityStatus, VerificationStatus, type Caste, type Gender, type Gotra } from "../types/enums.js";
+export declare class RefreshAuthError extends Error {
+    readonly statusCode: 403 | 409;
+    constructor(statusCode: 403 | 409, message: string);
+}
 declare class AuthService {
     private static registrationOtpTestMode;
     private static invalidateUserCache;

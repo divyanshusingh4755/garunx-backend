@@ -24,6 +24,16 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 
+// Prefix distinguishes hashed credentials from legacy JWTs during migration.
+const refreshDigest = (token: string): string => crypto.createHash("sha256").update(token).digest("hex");
+const storedRefreshToken = (token: string): string => `sha256:${refreshDigest(token)}`;
+const matchesRefreshToken = (stored: string, token: string): boolean =>
+  stored === storedRefreshToken(token) || stored === token;
+
+export class RefreshAuthError extends Error {
+  constructor(public readonly statusCode: 403 | 409, message: string) { super(message); }
+}
+
 class AuthService {
   private static registrationOtpTestMode(): boolean {
     return process.env.NODE_ENV !== "production" && process.env.OTP_TEST_MODE === "true";
@@ -73,22 +83,18 @@ class AuthService {
     );
 
     const refreshToken = jwt.sign(
-      { userId: user._id, familyId },
+      { userId: user._id, familyId, jti: crypto.randomUUID() },
       process.env.JWT_REFRESH_SECRET as string,
       { expiresIn: "30d" },
     );
 
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-    const query = Session.findOneAndUpdate(
-      { userId: user._id, deviceInfo: userAgent || "unknown" },
-      { refreshToken, familyId, expiresAt, ...(ip && { ipAddress: ip }) },
-      { upsert: true, new: true },
-    );
-
-    if (mongoSession) { query.session(mongoSession); }
-
-    await query;
+    // A user agent is descriptive metadata, not a unique device identity.
+    await Session.create([{
+      userId: user._id, refreshToken: storedRefreshToken(refreshToken), familyId, expiresAt,
+      deviceInfo: userAgent || "unknown", ...(ip && { ipAddress: ip }),
+    }], mongoSession ? { session: mongoSession } : {});
 
     const userObject = user.toObject();
     delete userObject.password;
@@ -367,37 +373,42 @@ class AuthService {
 
   static async refreshAccesToken(oldRefreshToken: string, userAgent: string, ip?: string) {
     try {
+      if (!process.env.JWT_REFRESH_SECRET || !process.env.JWT_ACCESS_SECRET) throw new Error("Authentication configuration missing");
       // Verify JWT string
       const decoded = jwt.verify(oldRefreshToken, process.env.JWT_REFRESH_SECRET as string, { algorithms: ["HS256"] }) as unknown as { userId: string; familyId: string };
 
-      if (!decoded || typeof decoded.userId !== "string" || !/^[a-fA-F0-9]{24}$/.test(decoded.userId) || typeof decoded.familyId !== "string" || !decoded.familyId) throw new Error("Invalid refresh token payload");
-      // Find the session
-      const session = await Session.findOne({ refreshToken: oldRefreshToken, userId: decoded.userId, familyId: decoded.familyId, expiresAt: { $gt: new Date() } });
+      if (!decoded || typeof decoded.userId !== "string" || !/^[a-fA-F0-9]{24}$/.test(decoded.userId) || typeof decoded.familyId !== "string" || !decoded.familyId) throw new RefreshAuthError(403, "Invalid refresh token payload");
+      const family = { userId: decoded.userId, familyId: decoded.familyId };
+      const digest = refreshDigest(oldRefreshToken);
+      const session = await Session.findOne({ ...family, expiresAt: { $gt: new Date() } });
+      if (!session) throw new RefreshAuthError(403, "Session expired. Please login again.");
 
-      // Reuse detection: if token not found, someone might have stolen and used it already!
-      if (!session) {
-        await Session.deleteMany({ userId: decoded.userId, familyId: decoded.familyId });
-
+      if (!matchesRefreshToken(session.refreshToken, oldRefreshToken)) {
+        // A bounded conflict window suppresses false revocation only. It never
+        // returns credentials or accepts a previously rotated token.
+        if (session.previousRefreshDigest === digest && session.rotatedAt &&
+          Date.now() - session.rotatedAt.getTime() < 5000) {
+          throw new RefreshAuthError(409, "Refresh already rotated. Use the latest token.");
+        }
+        // Compare-and-delete prevents a stale read from revoking a changed session.
+        const revoked = await Session.deleteOne({ _id: session._id, refreshToken: session.refreshToken, expiresAt: { $gt: new Date() } });
+        if (revoked.deletedCount !== 1) throw new RefreshAuthError(409, "Refresh already rotated. Use the latest token.");
         await AuditLogService.record({ actorRole: "SYSTEM", action: "security.refresh.reuse_detected", resourceType: "user", resourceId: decoded.userId, outcome: "SUCCESS" }).catch(() => console.error("Security audit write failed"));
         const affectedUser = await User.findById(decoded.userId).select("_id role email");
-
         if (affectedUser) {
           await this.sendAuthNotificationSafely({
-            recipientId: affectedUser._id.toString(),
-            recipientRole: affectedUser.role,
+            recipientId: affectedUser._id.toString(), recipientRole: affectedUser.role,
             templateCode: "AUTH_SECURITY_SESSION_REVOKED",
             dedupeKey: `AUTH:SECURITY:REFRESH_REUSE:${decoded.familyId}`,
-            email: Boolean(affectedUser.email),
-            push: true,
+            email: Boolean(affectedUser.email), push: true,
           });
         }
-
-        throw new Error("Security Alert: Refresh token reuse detected. All sessions revoked");
+        throw new RefreshAuthError(403, "Security Alert: Refresh token reuse detected. Affected session revoked");
       }
 
       // Generate New Pair
       const user = await User.findById(decoded.userId);
-      if (!user || !user.isActive) throw new Error("User inactive or not found.");
+      if (!user || !user.isActive) throw new RefreshAuthError(403, "User inactive or not found.");
 
       const newAccessToken = jwt.sign(
         { userId: user._id, role: user.role, familyId: decoded.familyId },
@@ -413,43 +424,46 @@ class AuthService {
 
       // Rotation: Replace old token with the new one in the same session document
       const rotated = await Session.updateOne(
-        { _id: session._id, refreshToken: oldRefreshToken, expiresAt: { $gt: new Date() } },
+        { _id: session._id, refreshToken: session.refreshToken, expiresAt: { $gt: new Date() } },
         {
           $set: {
-            refreshToken: newRefreshToken, deviceInfo: userAgent,
+            refreshToken: storedRefreshToken(newRefreshToken), previousRefreshDigest: digest, rotatedAt: new Date(), deviceInfo: userAgent,
             ipAddress: ip ?? session.ipAddress ?? "unknown",
             expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
           }
         },
       );
       if (rotated.modifiedCount !== 1) {
-        throw new Error("Refresh already rotated. Use the latest token.");
+        throw new RefreshAuthError(409, "Refresh already rotated. Use the latest token.");
       }
 
       return { accessToken: newAccessToken, refreshToken: newRefreshToken };
     } catch (error: any) {
       if (error.name === "TokenExpiredError") {
-        await Session.deleteOne({ refreshToken: oldRefreshToken });
+        await Session.deleteOne({ refreshToken: { $in: [oldRefreshToken, storedRefreshToken(oldRefreshToken)] }, expiresAt: { $lte: new Date() } });
       }
-      throw new Error(error.message || "Inavlid refresh token");
+      if (error instanceof jwt.JsonWebTokenError) throw new RefreshAuthError(403, "Invalid or expired refresh token");
+      throw error;
     }
   }
 
   static async logoutUser(refreshToken: string, allDevices: boolean = false) {
+    if (typeof refreshToken !== "string" || !refreshToken) return { success: true };
+    let decoded: { userId: string; familyId: string };
     try {
-      const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET as string) as { userId: string; familyId: string };
-
-      if (allDevices && decoded.userId) {
-        await Session.deleteMany({ userId: decoded.userId });
-      } else {
-        await Session.deleteOne({ refreshToken });
-      }
-
-      return { success: true };
-    } catch (error: any) {
-      await Session.deleteOne({ refreshToken });
-      return { success: true };
+      decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET as string, { algorithms: ["HS256"] }) as typeof decoded;
+    } catch (error) {
+      if (error instanceof jwt.JsonWebTokenError) return { success: true };
+      throw error;
     }
+    if (!decoded || typeof decoded.userId !== "string" || !/^[a-fA-F0-9]{24}$/.test(decoded.userId) || typeof decoded.familyId !== "string" || !decoded.familyId) return { success: true };
+    const current = { userId: decoded.userId, familyId: decoded.familyId, refreshToken: { $in: [refreshToken, storedRefreshToken(refreshToken)] }, expiresAt: { $gt: new Date() } };
+    // A stale or revoked credential must not authorize global logout.
+    const revoked = await Session.deleteOne(current);
+    if (allDevices === true && revoked.deletedCount === 1) {
+      await Session.deleteMany({ userId: decoded.userId });
+    }
+    return { success: true };
   }
 
   static async forgotPassword(email: string, role: Role) {
@@ -772,7 +786,7 @@ class AuthService {
       const familyId = crypto.randomUUID();
 
       const accessToken = jwt.sign({ userId: updatedUser._id, role: updatedUser.role, familyId }, process.env.JWT_ACCESS_SECRET as string, { expiresIn: "15m" });
-      const refreshToken = jwt.sign({ userId: updatedUser._id, familyId: familyId }, process.env.JWT_REFRESH_SECRET as string, { expiresIn: "30d" });
+      const refreshToken = jwt.sign({ userId: updatedUser._id, familyId: familyId, jti: crypto.randomUUID() }, process.env.JWT_REFRESH_SECRET as string, { expiresIn: "30d" });
 
       const expiresAt = new Date();
       expiresAt.setDate(expiresAt.getDate() + 30);
@@ -781,7 +795,7 @@ class AuthService {
         [
           {
             userId: updatedUser._id,
-            refreshToken,
+            refreshToken: storedRefreshToken(refreshToken),
             deviceInfo: userAgent || "unknown",
             familyId: familyId,
             expiresAt,

@@ -1,7 +1,7 @@
 import { model, Schema, Types, Document, Model } from "mongoose";
 import { Role } from "../types/rbac.js";
 
-export const PUSH_DELIVERY_STATUSES = ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "PARTIAL", "FAILED"] as const;
+export const PUSH_DELIVERY_STATUSES = ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "PARTIAL", "FAILED", "SKIPPED"] as const;
 export type PushDeliveryStatus = (typeof PUSH_DELIVERY_STATUSES)[number];
 
 export const EMAIL_DELIVERY_STATUSES = ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "FAILED"] as const;
@@ -39,6 +39,8 @@ export interface INotification extends Document {
         sentAt?: Date;
         failedAt?: Date;
         error?: string;
+        skippedAt?: Date;
+        skipReason?: "NO_ACTIVE_DEVICES";
     };
     isRead: boolean;
     readAt?: Date;
@@ -163,6 +165,8 @@ const notificationSchema = new Schema<INotification>(
                 type: Date,
             },
 
+            skippedAt: Date,
+            skipReason: { type: String, enum: ["NO_ACTIVE_DEVICES"] },
             error: {
                 type: String,
                 maxlength: 1000,

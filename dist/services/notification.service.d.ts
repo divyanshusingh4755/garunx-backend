@@ -175,6 +175,14 @@ export declare class NotificationService {
         deactivatedCount: number;
         skipped?: never;
         reason?: never;
+    } | {
+        status: "FAILED";
+        reason: string;
+        skipped?: never;
+        attempted?: never;
+        successCount?: never;
+        failureCount?: never;
+        deactivatedCount?: never;
     }>;
     static markEmailDeliveryFailed(notificationId: string, error: unknown): Promise<void>;
     static markPushDeliveryFailed(notificationId: string, error: unknown): Promise<void>;

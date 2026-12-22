@@ -489,12 +489,15 @@ export class NotificationService {
         if (!notification) {
             throw new Error("Notification not found");
         }
+        if (notification.isDeleted) {
+            return { skipped: true, reason: "NOTIFICATION_DELETED" };
+        }
         if (notification.pushDelivery.status === "NOT_REQUESTED") {
             return { skipped: true, reason: "PUSH_NOT_REQUESTED" };
         }
         // Prevent resending an already successful push notification.
-        if (notification.pushDelivery.status === "SENT") {
-            return { skipped: true, reason: "PUSH_ALREADY_SENT" };
+        if (["SENT", "PARTIAL", "SKIPPED"].includes(notification.pushDelivery.status)) {
+            return { skipped: true, reason: "PUSH_ALREADY_FINALIZED" };
         }
         const { title, message } = notification.pushDelivery;
         if (!title || !message) {
@@ -528,14 +531,14 @@ export class NotificationService {
         if (result.attempted === 0) {
             await Notification.updateOne({ _id: notification._id }, {
                 $set: {
-                    "pushDelivery.status": "FAILED",
+                    "pushDelivery.status": "SKIPPED",
                     "pushDelivery.attemptedCount": 0,
                     "pushDelivery.successCount": 0,
                     "pushDelivery.failureCount": 0,
-                    "pushDelivery.failedAt": new Date(),
-                    "pushDelivery.error": "No active notification devices found",
+                    "pushDelivery.skippedAt": new Date(),
+                    "pushDelivery.skipReason": "NO_ACTIVE_DEVICES",
                 },
-                $unset: { "pushDelivery.sentAt": "" },
+                $unset: { "pushDelivery.sentAt": "", "pushDelivery.failedAt": "", "pushDelivery.error": "" },
             });
             return { skipped: true, reason: "NO_ACTIVE_DEVICES" };
         }
@@ -585,6 +588,20 @@ export class NotificationService {
                 deactivatedCount: result.deactivatedCount,
             };
         }
+        // All invalid registrations are permanent failures; do not retry them.
+        if (result.deactivatedCount === result.attempted) {
+            await Notification.updateOne({ _id: notification._id }, {
+                $set: {
+                    "pushDelivery.status": "FAILED",
+                    "pushDelivery.attemptedCount": result.attempted,
+                    "pushDelivery.successCount": 0,
+                    "pushDelivery.failureCount": result.failureCount,
+                    "pushDelivery.failedAt": new Date(),
+                    "pushDelivery.error": "All device registrations invalid",
+                },
+            });
+            return { status: "FAILED", reason: "INVALID_DEVICE_REGISTRATIONS" };
+        }
         // We attempted delivery but EVERY device failed. Save the counts but keep PENDING. Then throw so BullMQ retries.
         await Notification.updateOne({ _id: notification._id }, {
             $set: {
@@ -619,8 +636,8 @@ export class NotificationService {
         });
     }
     static async markPushDeliveryFailed(notificationId, error) {
-        const errorMessage = error instanceof Error ? error.message : "Failed to send push notification";
-        await Notification.updateOne({ _id: notificationId }, {
+        const errorMessage = error instanceof Error && error.message === "Push delivery failed for all active devices" ? error.message : "Failed to send push notification";
+        await Notification.updateOne({ _id: notificationId, isDeleted: false, "pushDelivery.status": { $in: ["PENDING", "RETRYING"] } }, {
             $set: {
                 "pushDelivery.status": "FAILED",
                 "pushDelivery.failedAt": new Date(),
@@ -672,25 +689,31 @@ export class NotificationService {
         if (!Types.ObjectId.isValid(notificationId)) {
             throw new Error("Invalid notification ID");
         }
-        const notification = await Notification.findOne({ _id: notificationId, isDeleted: false });
+        // Partial delivery cannot be retried safely without per-device receipts.
+        const notification = await Notification.findOneAndUpdate({
+            _id: notificationId, isDeleted: false, "pushDelivery.status": "FAILED",
+            "pushDelivery.title": { $exists: true, $nin: [null, ""] },
+            "pushDelivery.message": { $exists: true, $nin: [null, ""] }
+        }, {
+            $set: { "pushDelivery.status": "RETRYING" },
+            $unset: { "pushDelivery.failedAt": "", "pushDelivery.error": "" }
+        }, { new: true });
         if (!notification) {
-            throw new Error("Notification not found");
+            throw new Error("Only failed push notifications with valid content can be retried");
         }
-        if (!["FAILED", "PARTIAL",].includes(notification.pushDelivery.status)) {
-            throw new Error("Only failed or partially delivered push notifications can be retried");
+        try {
+            await NotificationQueueService.enqueuePushRetry(notification._id.toString());
+            return { queued: true, notificationId: notification._id };
         }
-        if (!notification.pushDelivery.title || !notification.pushDelivery.message) {
-            throw new Error("Push notification content not found");
+        catch {
+            await Notification.updateOne({ _id: notification._id, "pushDelivery.status": "RETRYING" }, {
+                $set: {
+                    "pushDelivery.status": "FAILED", "pushDelivery.failedAt": new Date(),
+                    "pushDelivery.error": "Failed to queue push retry"
+                }
+            });
+            throw new Error("Failed to queue push retry");
         }
-        await Notification.updateOne({ _id: notification._id }, {
-            $set: { "pushDelivery.status": "PENDING" },
-            $unset: {
-                "pushDelivery.failedAt": "",
-                "pushDelivery.error": "",
-            },
-        });
-        await NotificationQueueService.enqueuePushRetry(notification._id.toString());
-        return { queued: true, notificationId: notification._id };
     }
 }
 //# sourceMappingURL=notification.service.js.map

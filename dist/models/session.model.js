@@ -10,6 +10,8 @@ const sessionSchema = new Schema({
         type: String,
         required: true,
     },
+    previousRefreshDigest: { type: String },
+    rotatedAt: { type: Date },
     familyId: {
         type: String,
         required: true,

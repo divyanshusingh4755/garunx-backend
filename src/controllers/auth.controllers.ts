@@ -1,6 +1,6 @@
 import { SocialAuthError } from "../utils/googleAuth.js";
 import type { Request, Response } from "express";
-import AuthService from "../services/auth.service.js";
+import AuthService, { RefreshAuthError } from "../services/auth.service.js";
 import { Role } from "../types/rbac.js";
 import { getClientIp } from "../utils/clientIp.js";
 import { ApprovalStatus, AvailabilityStatus, type Caste, type Gotra } from "../types/enums.js";
@@ -179,8 +179,9 @@ export const login = async (req: Request, res: Response) => {
 };
 
 export const refreshToken = async (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
   const oldToken = req.body?.refreshToken || req.cookies?.refreshToken;
-  if (!oldToken) {
+  if (typeof oldToken !== "string" || !oldToken) {
     return res.status(401).json({
       success: false,
       message: "Session expired. Please login again.",
@@ -199,28 +200,20 @@ export const refreshToken = async (req: Request, res: Response) => {
     });
 
     res.json({ success: true, accessToken, refreshToken: newRefreshToken });
-  } catch (error: any) {
-    if (error.message === "Refresh already rotated. Use the latest token.") {
-      return res.status(409).json({ success: false, message: error.message });
+  } catch (error: unknown) {
+    if (error instanceof RefreshAuthError) {
+      return res.status(error.statusCode).json({ success: false, message: error.message });
     }
-    res.clearCookie("refreshToken", {
-      httpOnly: true,
-      secure: true,
-      sameSite: "none",
-      path: "/",
-    });
-
-    res.status(403).json({
-      success: false,
-      message: error.message || "Invalid refresh attempt",
-    });
+    // Do not clear credentials or expose database/provider errors on outages.
+    return res.status(503).json({ success: false, message: "Authentication temporarily unavailable. Please retry." });
   }
 };
 
 export const logout = async (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
-    const refreshToken = req.cookies?.refreshToken || req.body.refreshToken;
-    const { allDevices } = req.body; // Boolean from frontend
+    const refreshToken = req.body?.refreshToken || req.cookies?.refreshToken;
+    const allDevices = req.body?.allDevices === true;
 
     if (refreshToken) {
       await AuthService.logoutUser(refreshToken, allDevices);
@@ -238,13 +231,7 @@ export const logout = async (req: Request, res: Response) => {
       message: allDevices ? "Logged out from all devices for this role" : "Logged out successfully",
     });
   } catch (error: any) {
-    res.clearCookie("refreshToken", {
-      httpOnly: true,
-      secure: true,
-      sameSite: "none",
-      path: "/",
-    });
-    res.status(200).json({ success: true, message: "Logged out" });
+    res.status(503).json({ success: false, message: "Session revocation could not be completed. Please retry." });
   }
 };
 

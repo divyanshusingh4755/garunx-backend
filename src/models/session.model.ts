@@ -3,6 +3,8 @@ import { model, Schema, Types, type Document } from "mongoose";
 export interface ISession extends Document {
   userId: Types.ObjectId;
   refreshToken: string;
+  previousRefreshDigest?: string;
+  rotatedAt?: Date;
   deviceInfo?: string;
   ipAddress?: string;
   familyId: string;
@@ -24,6 +26,9 @@ const sessionSchema = new Schema<ISession>(
       type: String,
       required: true,
     },
+
+    previousRefreshDigest: { type: String },
+    rotatedAt: { type: Date },
 
     familyId: {
       type: String,
