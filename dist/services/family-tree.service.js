@@ -817,212 +817,215 @@ class FamilyTreeService {
             familyTree: { ...familyTree, nodes },
         };
     }
-    static async getFamilyTree(ownerId) {
+    static async getFamilyTree(ownerId, bypassCache = false) {
         if (!Types.ObjectId.isValid(ownerId)) {
             throw new Error("Invalid family tree owner ID");
         }
+        const loader = async () => {
+            const allMembers = await FamilyMember.find({ ...FamilyTreeService.treeMemberFilter(ownerId) })
+                .select(["fullName", "relation", "gender", "dob", "lifeStatus", "dateOfDeath", "fatherId", "motherId", "spouseIds", "nativeVillage", "state", "district", "caste", "gotra", "designatedPandit", "visitors", "profileImage", "notes", "createdBy", "updatedBy", "source", "sourceBookingId", "sourceBookingReference", "createdAt", "updatedAt", "isDeleted"].join(" ")).populate("createdBy", "fullName role userReference")
+                .populate("updatedBy", "fullName role userReference")
+                .sort({ createdAt: 1 })
+                .lean();
+            const members = allMembers.filter((member) => !member.isDeleted);
+            const allMemberMap = new Map(allMembers.map((member) => [member._id.toString(), member]));
+            const visibleMemberIds = new Set(members.map((member) => member._id.toString()));
+            // Build connectivity from existing relationships.
+            const adjacency = new Map();
+            const connect = (first, second) => {
+                if (!allMemberMap.has(second))
+                    return;
+                if (!adjacency.has(first)) {
+                    adjacency.set(first, new Set());
+                }
+                if (!adjacency.has(second)) {
+                    adjacency.set(second, new Set());
+                }
+                adjacency.get(first).add(second);
+                adjacency.get(second).add(first);
+            };
+            for (const member of allMembers) {
+                const memberId = member._id.toString();
+                if (member.fatherId) {
+                    connect(memberId, member.fatherId.toString());
+                }
+                if (member.motherId) {
+                    connect(memberId, member.motherId.toString());
+                }
+                for (const spouseId of member.spouseIds ?? []) {
+                    connect(memberId, spouseId.toString());
+                }
+            }
+            // Find deleted members connected to surviving family members.
+            const reachable = new Set(visibleMemberIds);
+            const queue = [...visibleMemberIds];
+            for (let index = 0; index < queue.length; index++) {
+                const currentId = queue[index];
+                for (const relatedId of adjacency.get(currentId) ?? []) {
+                    if (reachable.has(relatedId))
+                        continue;
+                    reachable.add(relatedId);
+                    queue.push(relatedId);
+                }
+            }
+            const hiddenMembers = allMembers.filter((member) => member.isDeleted && reachable.has(member._id.toString()));
+            const graphMembers = [...members, ...hiddenMembers];
+            const memberIdSet = new Set(graphMembers.map((member) => member._id.toString()));
+            const memberMap = new Map(graphMembers.map((member) => [member._id.toString(), member]));
+            const edges = [];
+            const marriageEdgeSet = new Set();
+            for (const member of graphMembers) {
+                const memberId = member._id.toString();
+                if (member.fatherId && memberIdSet.has(member.fatherId.toString())) {
+                    const fatherId = member.fatherId.toString();
+                    const fatherMember = memberMap.get(fatherId);
+                    edges.push({
+                        id: `father-${fatherId}-${memberId}`,
+                        source: fatherId,
+                        target: memberId,
+                        relationType: FamilyEdgeType.PARENT,
+                        parentType: "FATHER", ...(fatherMember && { sourceRelation: fatherMember.relation }),
+                        targetRelation: member.relation,
+                    });
+                }
+                if (member.motherId && memberIdSet.has(member.motherId.toString())) {
+                    const motherId = member.motherId.toString();
+                    const motherMember = memberMap.get(motherId);
+                    edges.push({
+                        id: `mother-${motherId}-${memberId}`,
+                        source: motherId,
+                        target: memberId,
+                        relationType: FamilyEdgeType.PARENT,
+                        parentType: "MOTHER",
+                        ...(motherMember && { sourceRelation: motherMember.relation }),
+                        targetRelation: member.relation,
+                    });
+                }
+                for (const spouseObjectId of member.spouseIds ?? []) {
+                    const spouseId = spouseObjectId.toString();
+                    if (!memberIdSet.has(spouseId)) {
+                        continue;
+                    }
+                    const [source, target,] = memberId < spouseId ? [memberId, spouseId,] : [spouseId, memberId,];
+                    const marriageKey = `${source}-${target}`;
+                    if (marriageEdgeSet.has(marriageKey)) {
+                        continue;
+                    }
+                    marriageEdgeSet.add(marriageKey);
+                    const sourceMember = memberMap.get(source);
+                    const targetMember = memberMap.get(target);
+                    edges.push({
+                        id: `marriage-${marriageKey}`,
+                        source,
+                        target,
+                        relationType: FamilyEdgeType.MARRIAGE,
+                        ...(sourceMember && { sourceRelation: sourceMember.relation }),
+                        ...(targetMember && { targetRelation: targetMember.relation }),
+                    });
+                }
+            }
+            const nodes = graphMembers.map((member) => {
+                const id = member._id.toString();
+                if (member.isDeleted) {
+                    return {
+                        id,
+                        hidden: true,
+                        data: { hidden: true },
+                    };
+                }
+                return {
+                    id,
+                    hidden: false,
+                    data: {
+                        fullName: member.fullName,
+                        relation: member.relation,
+                        gender: member.gender,
+                        dob: member.dob,
+                        lifeStatus: member.lifeStatus,
+                        dateOfDeath: member.dateOfDeath,
+                        fatherId: member.fatherId?.toString() &&
+                            memberIdSet.has(member.fatherId.toString())
+                            ? member.fatherId.toString()
+                            : null,
+                        motherId: member.motherId?.toString() &&
+                            memberIdSet.has(member.motherId.toString())
+                            ? member.motherId.toString()
+                            : null,
+                        spouseIds: (member.spouseIds ?? [])
+                            .map((spouseId) => spouseId.toString())
+                            .filter((spouseId) => memberIdSet.has(spouseId)),
+                        nativeVillage: member.nativeVillage,
+                        state: member.state,
+                        district: member.district,
+                        caste: member.caste,
+                        gotra: member.gotra,
+                        designatedPandit: member.designatedPandit,
+                        visitors: member.visitors,
+                        profileImage: member.profileImage,
+                        notes: member.notes,
+                        audit: {
+                            createdAt: member.createdAt,
+                            createdBy: member.createdBy,
+                            updatedAt: member.updatedAt,
+                            updatedBy: member.updatedBy,
+                            source: member.source,
+                            bookingId: member.sourceBookingId,
+                            bookingReference: member.sourceBookingReference,
+                        },
+                    },
+                };
+            });
+            const selfMember = members.find((member) => member.relation === FamilyRelation.SELF);
+            const derivedRelationships = selfMember ? deriveRelationships(allMembers.map((member) => ({
+                id: member._id.toString(),
+                fatherId: member.fatherId?.toString() ?? null,
+                motherId: member.motherId?.toString() ?? null,
+                gender: member.gender ?? null,
+            })), selfMember._id.toString()).filter((relationship) => visibleMemberIds.has(relationship.memberId)) : [];
+            const integrityIssues = checkFamilyTreeIntegrity(members.map((member) => ({
+                id: member._id.toString(),
+                relation: member.relation,
+                gender: member.gender ?? null,
+                fatherId: member.fatherId?.toString() ?? null,
+                motherId: member.motherId?.toString() ?? null,
+                spouseIds: (member.spouseIds ?? []).map((id) => id.toString()),
+            })));
+            const integrity = {
+                isValid: !integrityIssues.some((issue) => issue.severity === "ERROR"),
+                errorCount: integrityIssues.filter((issue) => issue.severity === "ERROR").length,
+                warningCount: integrityIssues.filter((issue) => issue.severity === "WARNING").length,
+                issues: integrityIssues,
+            };
+            const rootMembers = members.filter((member) => {
+                const hasValidFather = Boolean(member.fatherId && memberIdSet.has(member.fatherId.toString()));
+                const hasValidMother = Boolean(member.motherId && memberIdSet.has(member.motherId.toString()));
+                return !hasValidFather && !hasValidMother;
+            }).map((member) => ({
+                id: member._id.toString(),
+                fullName: member.fullName,
+                relation: member.relation,
+            }));
+            return {
+                nodes,
+                edges,
+                selfMember: selfMember
+                    ? {
+                        id: selfMember._id.toString(),
+                        fullName: selfMember.fullName,
+                        relation: selfMember.relation,
+                    } : null,
+                rootMembers,
+                totalMembers: members.length,
+                derivedRelationships,
+                integrity,
+            };
+        };
+        if (bypassCache)
+            return loader();
         return RedisCacheService.getOrSet({
             key: CacheKeys.familyTree(ownerId),
             ttlSeconds: CACHE_TTL_SECONDS.FAMILY_TREE,
-            loader: async () => {
-                const allMembers = await FamilyMember.find({ ...FamilyTreeService.treeMemberFilter(ownerId) })
-                    .select(["fullName", "relation", "gender", "dob", "lifeStatus", "dateOfDeath", "fatherId", "motherId", "spouseIds", "nativeVillage", "state", "district", "caste", "gotra", "designatedPandit", "visitors", "profileImage", "notes", "createdBy", "updatedBy", "source", "sourceBookingId", "sourceBookingReference", "createdAt", "updatedAt", "isDeleted"].join(" ")).populate("createdBy", "fullName role userReference")
-                    .populate("updatedBy", "fullName role userReference")
-                    .sort({ createdAt: 1 })
-                    .lean();
-                const members = allMembers.filter((member) => !member.isDeleted);
-                const allMemberMap = new Map(allMembers.map((member) => [member._id.toString(), member]));
-                const visibleMemberIds = new Set(members.map((member) => member._id.toString()));
-                // Build connectivity from existing relationships.
-                const adjacency = new Map();
-                const connect = (first, second) => {
-                    if (!allMemberMap.has(second))
-                        return;
-                    if (!adjacency.has(first)) {
-                        adjacency.set(first, new Set());
-                    }
-                    if (!adjacency.has(second)) {
-                        adjacency.set(second, new Set());
-                    }
-                    adjacency.get(first).add(second);
-                    adjacency.get(second).add(first);
-                };
-                for (const member of allMembers) {
-                    const memberId = member._id.toString();
-                    if (member.fatherId) {
-                        connect(memberId, member.fatherId.toString());
-                    }
-                    if (member.motherId) {
-                        connect(memberId, member.motherId.toString());
-                    }
-                    for (const spouseId of member.spouseIds ?? []) {
-                        connect(memberId, spouseId.toString());
-                    }
-                }
-                // Find deleted members connected to surviving family members.
-                const reachable = new Set(visibleMemberIds);
-                const queue = [...visibleMemberIds];
-                for (let index = 0; index < queue.length; index++) {
-                    const currentId = queue[index];
-                    for (const relatedId of adjacency.get(currentId) ?? []) {
-                        if (reachable.has(relatedId))
-                            continue;
-                        reachable.add(relatedId);
-                        queue.push(relatedId);
-                    }
-                }
-                const hiddenMembers = allMembers.filter((member) => member.isDeleted && reachable.has(member._id.toString()));
-                const graphMembers = [...members, ...hiddenMembers];
-                const memberIdSet = new Set(graphMembers.map((member) => member._id.toString()));
-                const memberMap = new Map(graphMembers.map((member) => [member._id.toString(), member]));
-                const edges = [];
-                const marriageEdgeSet = new Set();
-                for (const member of graphMembers) {
-                    const memberId = member._id.toString();
-                    if (member.fatherId && memberIdSet.has(member.fatherId.toString())) {
-                        const fatherId = member.fatherId.toString();
-                        const fatherMember = memberMap.get(fatherId);
-                        edges.push({
-                            id: `father-${fatherId}-${memberId}`,
-                            source: fatherId,
-                            target: memberId,
-                            relationType: FamilyEdgeType.PARENT,
-                            parentType: "FATHER", ...(fatherMember && { sourceRelation: fatherMember.relation }),
-                            targetRelation: member.relation,
-                        });
-                    }
-                    if (member.motherId && memberIdSet.has(member.motherId.toString())) {
-                        const motherId = member.motherId.toString();
-                        const motherMember = memberMap.get(motherId);
-                        edges.push({
-                            id: `mother-${motherId}-${memberId}`,
-                            source: motherId,
-                            target: memberId,
-                            relationType: FamilyEdgeType.PARENT,
-                            parentType: "MOTHER",
-                            ...(motherMember && { sourceRelation: motherMember.relation }),
-                            targetRelation: member.relation,
-                        });
-                    }
-                    for (const spouseObjectId of member.spouseIds ?? []) {
-                        const spouseId = spouseObjectId.toString();
-                        if (!memberIdSet.has(spouseId)) {
-                            continue;
-                        }
-                        const [source, target,] = memberId < spouseId ? [memberId, spouseId,] : [spouseId, memberId,];
-                        const marriageKey = `${source}-${target}`;
-                        if (marriageEdgeSet.has(marriageKey)) {
-                            continue;
-                        }
-                        marriageEdgeSet.add(marriageKey);
-                        const sourceMember = memberMap.get(source);
-                        const targetMember = memberMap.get(target);
-                        edges.push({
-                            id: `marriage-${marriageKey}`,
-                            source,
-                            target,
-                            relationType: FamilyEdgeType.MARRIAGE,
-                            ...(sourceMember && { sourceRelation: sourceMember.relation }),
-                            ...(targetMember && { targetRelation: targetMember.relation }),
-                        });
-                    }
-                }
-                const nodes = graphMembers.map((member) => {
-                    const id = member._id.toString();
-                    if (member.isDeleted) {
-                        return {
-                            id,
-                            hidden: true,
-                            data: { hidden: true },
-                        };
-                    }
-                    return {
-                        id,
-                        hidden: false,
-                        data: {
-                            fullName: member.fullName,
-                            relation: member.relation,
-                            gender: member.gender,
-                            dob: member.dob,
-                            lifeStatus: member.lifeStatus,
-                            dateOfDeath: member.dateOfDeath,
-                            fatherId: member.fatherId?.toString() &&
-                                memberIdSet.has(member.fatherId.toString())
-                                ? member.fatherId.toString()
-                                : null,
-                            motherId: member.motherId?.toString() &&
-                                memberIdSet.has(member.motherId.toString())
-                                ? member.motherId.toString()
-                                : null,
-                            spouseIds: (member.spouseIds ?? [])
-                                .map((spouseId) => spouseId.toString())
-                                .filter((spouseId) => memberIdSet.has(spouseId)),
-                            nativeVillage: member.nativeVillage,
-                            state: member.state,
-                            district: member.district,
-                            caste: member.caste,
-                            gotra: member.gotra,
-                            designatedPandit: member.designatedPandit,
-                            visitors: member.visitors,
-                            profileImage: member.profileImage,
-                            notes: member.notes,
-                            audit: {
-                                createdAt: member.createdAt,
-                                createdBy: member.createdBy,
-                                updatedAt: member.updatedAt,
-                                updatedBy: member.updatedBy,
-                                source: member.source,
-                                bookingId: member.sourceBookingId,
-                                bookingReference: member.sourceBookingReference,
-                            },
-                        },
-                    };
-                });
-                const selfMember = members.find((member) => member.relation === FamilyRelation.SELF);
-                const derivedRelationships = selfMember ? deriveRelationships(allMembers.map((member) => ({
-                    id: member._id.toString(),
-                    fatherId: member.fatherId?.toString() ?? null,
-                    motherId: member.motherId?.toString() ?? null,
-                    gender: member.gender ?? null,
-                })), selfMember._id.toString()).filter((relationship) => visibleMemberIds.has(relationship.memberId)) : [];
-                const integrityIssues = checkFamilyTreeIntegrity(members.map((member) => ({
-                    id: member._id.toString(),
-                    relation: member.relation,
-                    gender: member.gender ?? null,
-                    fatherId: member.fatherId?.toString() ?? null,
-                    motherId: member.motherId?.toString() ?? null,
-                    spouseIds: (member.spouseIds ?? []).map((id) => id.toString()),
-                })));
-                const integrity = {
-                    isValid: !integrityIssues.some((issue) => issue.severity === "ERROR"),
-                    errorCount: integrityIssues.filter((issue) => issue.severity === "ERROR").length,
-                    warningCount: integrityIssues.filter((issue) => issue.severity === "WARNING").length,
-                    issues: integrityIssues,
-                };
-                const rootMembers = members.filter((member) => {
-                    const hasValidFather = Boolean(member.fatherId && memberIdSet.has(member.fatherId.toString()));
-                    const hasValidMother = Boolean(member.motherId && memberIdSet.has(member.motherId.toString()));
-                    return !hasValidFather && !hasValidMother;
-                }).map((member) => ({
-                    id: member._id.toString(),
-                    fullName: member.fullName,
-                    relation: member.relation,
-                }));
-                return {
-                    nodes,
-                    edges,
-                    selfMember: selfMember
-                        ? {
-                            id: selfMember._id.toString(),
-                            fullName: selfMember.fullName,
-                            relation: selfMember.relation,
-                        } : null,
-                    rootMembers,
-                    totalMembers: members.length,
-                    derivedRelationships,
-                    integrity,
-                };
-            },
+            loader,
         });
     }
     static async getSharedFamilyTree(actorId) {

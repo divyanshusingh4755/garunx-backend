@@ -269,12 +269,14 @@ export const addFamilyMember = async (req: Request, res: Response) => {
 };
 
 
+
 export const getFamilyTree = async (req: Request, res: Response) => {
-  res.setHeader("X-Family-Tree-Resolver", "unified-access-v4");
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Family-Tree-Version", "v5-unified");
 
   try {
     const authenticatedUser = getAuthenticatedUser(req);
+
     if (!authenticatedUser) {
       return res.status(401).json({
         success: false,
@@ -282,61 +284,77 @@ export const getFamilyTree = async (req: Request, res: Response) => {
       });
     }
 
-    // 1. CUSTOMER-FACING FAMILY TREE
-    if (authenticatedUser.role === Role.USER && !req.params.ownerId) {
-      const actorId = authenticatedUser.userId;
-      if (!Types.ObjectId.isValid(actorId)) {
-        return res.status(401).json({
-          success: false,
-          message: "Unauthorized",
-        });
-      }
+    const actorId = authenticatedUser.userId;
+    const actorRole = authenticatedUser.role.trim().toUpperCase();
 
-      const actor = await User.findOne({ _id: new Types.ObjectId(actorId), isActive: true, isOtpVerified: true })
-        .select("_id")
-        .lean();
+    let targetUserId: string;
 
-      if (!actor) {
+    // 1. Resolve the target customer.
+    if (actorRole === Role.USER) {
+      if (req.params.ownerId !== undefined) {
         return res.status(403).json({
           success: false,
-          message: "Verified active account required",
+          message: "Not authorized to access another user",
         });
       }
 
-      const result = await FamilyTreeService.getUnifiedFamilyTree(actorId);
+      targetUserId = actorId;
 
-      return res.status(200).json({
-        success: true,
-        message: result.access.hasFamilyTree ? "Family tree fetched successfully" : "No family members found",
-        access: result.access,
-        familyTree: result.familyTree,
+    } else if (actorRole === Role.ADMIN || actorRole === Role.COORDINATOR) {
+      targetUserId = getRequiredStringParam(req.params.ownerId, "family tree owner ID");
+
+      // Preserve existing authorization and booking checks.
+      await resolveTreeAccess(req, true);
+
+    } else {
+      return res.status(403).json({
+        success: false,
+        message: "Not authorized to access family tree",
       });
     }
 
-    // 2. ADMIN / COORDINATOR FAMILY TREE
-    // Validate existing authorization and booking access.
-    const { access } = await resolveTreeAccess(req, true);
+    // 2. Validate the target customer ID.
+    if (!Types.ObjectId.isValid(targetUserId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid family tree user ID",
+      });
+    }
 
-    // Get the requested customer's actual user ID.
-    const requestedOwnerId = getRequiredStringParam(req.params.ownerId, "family tree owner ID");
+    // 3. Use exactly the same retrieval service
+    // for USER, ADMIN and COORDINATOR.
+    const result = await FamilyTreeService.getUnifiedFamilyTree(targetUserId);
 
-    // Resolve the customer's actual family tree access.
-    // This uses the same service as the customer workflow.
-    const customerAccess = await resolveCustomerFamilyTreeAccess(requestedOwnerId);
+    // 4. Do not expose customer mutation permissions
+    // as Coordinator or Admin permissions.
+    const familyTree = actorRole === Role.USER
+      ? result.familyTree
+      : {
+        ...result.familyTree,
+        nodes: result.familyTree.nodes.map((node) => {
+          if (node.hidden) {
+            return node;
+          }
 
-    // 3. FETCH OWNER OR SHARED FAMILY TREE
-    const familyTree = customerAccess.type === "MEMBER" ?
-      await FamilyTreeService.getSharedFamilyTree(requestedOwnerId) :
-      await FamilyTreeService.getFamilyTree(customerAccess.ownerId);
+          if ("permissions" in node.data) {
+            const { permissions, ...data } = node.data;
 
-    // 4. RETURN FAMILY TREE RESPONSE
+            return {
+              ...node,
+              data,
+            };
+          }
+
+          return node;
+        }),
+      };
+
+    // 5. Return the resolved family tree.
     return res.status(200).json({
       success: true,
-      message: familyTree.totalMembers > 0 ?
-        customerAccess.type === "MEMBER" ?
-          "Shared family tree fetched successfully" :
-          "Family tree fetched successfully" :
-        "No family members found", familyTree,
+      message: result.access.hasFamilyTree ? "Family tree fetched successfully" : "No family members found",
+      ...(actorRole === Role.USER && { access: result.access, }),
+      familyTree,
     });
 
   } catch (error: unknown) {

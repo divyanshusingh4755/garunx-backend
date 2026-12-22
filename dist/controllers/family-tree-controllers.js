@@ -39,7 +39,7 @@ const getSourceFromRole = (role) => {
         default: throw new Error("Role is not authorized to modify a family tree");
     }
 };
-const resolveTreeAccess = async (req) => {
+const resolveTreeAccess = async (req, allowSharedGraph = false) => {
     const authenticatedUser = getAuthenticatedUser(req);
     if (!authenticatedUser) {
         throw new Error("Unauthorized");
@@ -48,6 +48,7 @@ const resolveTreeAccess = async (req) => {
     const access = await resolveFamilyTreeOwnerId({
         actorId: authenticatedUser.userId,
         actorRole: authenticatedUser.role,
+        allowSharedGraph,
         ...(requestedOwnerId && { requestedOwnerId }),
     });
     return { authenticatedUser, access };
@@ -105,6 +106,8 @@ const getErrorStatusCode = (error, defaultStatusCode = 400) => {
         return defaultStatusCode;
     }
     const message = error.message.toLowerCase();
+    if (message === "approved family tree request has no active member linkage")
+        return 409;
     if (message === "unauthorized") {
         return 401;
     }
@@ -209,6 +212,8 @@ export const addFamilyMember = async (req, res) => {
     }
 };
 export const getFamilyTree = async (req, res) => {
+    res.setHeader("X-Family-Tree-Resolver", "unified-access-v4");
+    res.setHeader("Cache-Control", "no-store");
     try {
         const authenticatedUser = getAuthenticatedUser(req);
         if (!authenticatedUser) {
@@ -217,7 +222,7 @@ export const getFamilyTree = async (req, res) => {
                 message: "Unauthorized",
             });
         }
-        // Customer-facing unified family tree API.
+        // 1. CUSTOMER-FACING FAMILY TREE
         if (authenticatedUser.role === Role.USER && !req.params.ownerId) {
             const actorId = authenticatedUser.userId;
             if (!Types.ObjectId.isValid(actorId)) {
@@ -226,17 +231,13 @@ export const getFamilyTree = async (req, res) => {
                     message: "Unauthorized",
                 });
             }
-            const actor = await User.findOne({
-                _id: new Types.ObjectId(actorId),
-                isActive: true,
-                isOtpVerified: true,
-            })
+            const actor = await User.findOne({ _id: new Types.ObjectId(actorId), isActive: true, isOtpVerified: true })
                 .select("_id")
                 .lean();
             if (!actor) {
                 return res.status(403).json({
                     success: false,
-                    message: "Verified active account required"
+                    message: "Verified active account required",
                 });
             }
             const result = await FamilyTreeService.getUnifiedFamilyTree(actorId);
@@ -247,13 +248,26 @@ export const getFamilyTree = async (req, res) => {
                 familyTree: result.familyTree,
             });
         }
-        // Preserve the existing admin and coordinator access workflow.
-        const { access } = await resolveTreeAccess(req);
-        const familyTree = await FamilyTreeService.getFamilyTree(access.ownerId);
+        // 2. ADMIN / COORDINATOR FAMILY TREE
+        // Validate existing authorization and booking access.
+        const { access } = await resolveTreeAccess(req, true);
+        // Get the requested customer's actual user ID.
+        const requestedOwnerId = getRequiredStringParam(req.params.ownerId, "family tree owner ID");
+        // Resolve the customer's actual family tree access.
+        // This uses the same service as the customer workflow.
+        const customerAccess = await resolveCustomerFamilyTreeAccess(requestedOwnerId);
+        // 3. FETCH OWNER OR SHARED FAMILY TREE
+        const familyTree = customerAccess.type === "MEMBER" ?
+            await FamilyTreeService.getSharedFamilyTree(requestedOwnerId) :
+            await FamilyTreeService.getFamilyTree(customerAccess.ownerId);
+        // 4. RETURN FAMILY TREE RESPONSE
         return res.status(200).json({
             success: true,
-            message: familyTree.totalMembers > 0 ? "Family tree fetched successfully" : "No family members found",
-            familyTree,
+            message: familyTree.totalMembers > 0 ?
+                customerAccess.type === "MEMBER" ?
+                    "Shared family tree fetched successfully" :
+                    "Family tree fetched successfully" :
+                "No family members found", familyTree,
         });
     }
     catch (error) {

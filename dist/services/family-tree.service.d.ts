@@ -536,7 +536,7 @@ declare class FamilyTreeService {
             };
         };
     }>;
-    static getFamilyTree(ownerId: string): Promise<{
+    static getFamilyTree(ownerId: string, bypassCache?: boolean): Promise<{
         nodes: ({
             id: string;
             hidden: boolean;
