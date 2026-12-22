@@ -1,3 +1,5 @@
+import { User } from "../models/user.model.js";
+import { Booking } from "../models/booking.model.js";
 import { FamilyResearchRequest } from "../models/family-research-request.model.js";
 import { FamilyResearchNotificationService } from "./family-research-notification.service.js";
 import { HttpError } from "../utils/httpError.js";
@@ -42,6 +44,7 @@ export interface GetFamilyMembersQuery {
 export interface FamilyTreeActorContext {
   ownerId: string;
   actorId: string;
+  delegatedCustomerId?: string;
   actorRole: string;
   source: FamilyTreeActivitySource;
   bookingId?: string;
@@ -627,7 +630,40 @@ class FamilyTreeService {
   private static validateContext(context: FamilyTreeActorContext): void {
     if (!Types.ObjectId.isValid(context.ownerId)) { throw new Error("Invalid family tree owner ID"); }
     if (!Types.ObjectId.isValid(context.actorId)) { throw new Error("Invalid authenticated user ID"); }
+    const role = context.actorRole.trim().toUpperCase();
+    if ((role === "COORDINATOR" && context.source !== "COORDINATOR_BOOKING") ||
+      (context.source === "COORDINATOR_BOOKING" && role !== "COORDINATOR") ||
+      (context.source === "ADMIN_MANUAL" && role !== "ADMIN") ||
+      (context.source === "CUSTOMER_SELF" && role !== "USER")) {
+      throw new Error("Not authorized: inconsistent family tree actor context");
+    }
+    if (context.delegatedCustomerId && (!Types.ObjectId.isValid(context.delegatedCustomerId) || context.source !== "COORDINATOR_BOOKING" || context.actorRole !== "COORDINATOR" || !context.bookingId)) {
+      throw new Error("Not authorized to delegate family tree operations");
+    }
     if (context.bookingId && !Types.ObjectId.isValid(context.bookingId)) { throw new Error("Invalid booking ID"); }
+  }
+
+  // Revalidate delegation immediately before a write, independently of cached reads.
+  private static async assertCurrentDelegation(context: FamilyTreeActorContext): Promise<void> {
+    if (context.source !== "COORDINATOR_BOOKING") return;
+    if (!context.bookingId || !context.delegatedCustomerId) {
+      throw new Error("Not authorized to modify family tree without delegated booking access");
+    }
+    const actor = await User.exists({ _id: new Types.ObjectId(context.actorId), role: "COORDINATOR", isActive: true, isOtpVerified: true });
+    if (!actor) throw new Error("Not authorized: Coordinator account is no longer active");
+    const booking = await Booking.exists({
+      _id: new Types.ObjectId(context.bookingId),
+      userId: new Types.ObjectId(context.delegatedCustomerId),
+      isDeleted: false,
+      status: "IN_PROGRESS",
+      "assignment.status": "ACCEPTED",
+      "assignment.assignedCoordinatorId": new Types.ObjectId(context.actorId),
+    });
+    if (!booking) throw new Error("Not authorized: delegated booking is no longer active");
+    const access = await resolveCustomerFamilyTreeAccess(context.delegatedCustomerId);
+    if (access.ownerId !== context.ownerId) {
+      throw new Error("Not authorized: delegated family tree access has changed");
+    }
   }
 
   private static shouldNotifyOwner(context: FamilyTreeActorContext): boolean {
@@ -689,7 +725,12 @@ class FamilyTreeService {
           ...(context.bookingReference && { bookingReference: context.bookingReference }),
           changes,
           ...(options?.reason && { reason: options.reason }),
-          ...(options?.metadata && { metadata: options.metadata }),
+          ...((options?.metadata || context.delegatedCustomerId) && {
+            metadata: {
+              ...options?.metadata,
+              ...(context.delegatedCustomerId && { delegatedCustomerId: context.delegatedCustomerId }),
+            }
+          }),
         },
       ],
       { session },
@@ -726,6 +767,7 @@ class FamilyTreeService {
 
   static async linkRelationship(context: FamilyTreeActorContext, familyMemberId: string, payload: LinkFamilyRelationshipPayload) {
     FamilyTreeService.validateContext(context);
+    await FamilyTreeService.assertCurrentDelegation(context);
 
     if (!Types.ObjectId.isValid(familyMemberId)) {
       throw new Error("Invalid family member ID");
@@ -779,6 +821,7 @@ class FamilyTreeService {
       // Existing activity logging.
       await FamilyTreeService.createRelationshipLinkedActivity(context, familyMember, relatedMember, payload.relationshipToMember, session);
 
+      await FamilyTreeService.assertCurrentDelegation(context);
       await session.commitTransaction();
 
       await FamilyTreeService.invalidateFamilyTreeCache(context.ownerId);
@@ -795,6 +838,7 @@ class FamilyTreeService {
 
   static async unlinkRelationship(context: FamilyTreeActorContext, familyMemberId: string, relatedMemberId: string, payload: UnlinkFamilyRelationshipPayload,) {
     FamilyTreeService.validateContext(context);
+    await FamilyTreeService.assertCurrentDelegation(context);
 
     if (!Types.ObjectId.isValid(familyMemberId)) {
       throw new Error("Invalid family member ID");
@@ -860,6 +904,7 @@ class FamilyTreeService {
         session,
       );
 
+      await FamilyTreeService.assertCurrentDelegation(context);
       await session.commitTransaction();
 
       await FamilyTreeService.invalidateFamilyTreeCache(context.ownerId);
@@ -877,6 +922,7 @@ class FamilyTreeService {
 
   static async addFamilyMember(context: FamilyTreeActorContext, payload: AddFamilyMemberPayload) {
     FamilyTreeService.validateContext(context);
+    await FamilyTreeService.assertCurrentDelegation(context);
     const session = await mongoose.startSession();
     session.startTransaction();
 
@@ -900,7 +946,7 @@ class FamilyTreeService {
       const hasRelatedMember = Boolean(relatedToMemberId);
       const hasRelationship = Boolean(relationshipToMember);
 
-      const isJoinedUser = context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId;
+      const isJoinedUser = FamilyTreeMemberAccessService.isJoinedUser(context);
       if (isJoinedUser) {
         if (!relatedToMemberId || !relationshipToMember) {
           throw new Error("Joined members must specify their own member and relationship");
@@ -1031,6 +1077,7 @@ class FamilyTreeService {
         if (!completed) throw new HttpError(409, "Research request is no longer eligible for completion");
         await OutboxService.createEvent({ eventId: DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED + ":" + researchId, eventType: DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED, aggregateType: "FAMILY_RESEARCH_REQUEST", aggregateId: researchId, payload: { requestId: researchId }, session });
       }
+      await FamilyTreeService.assertCurrentDelegation(context);
       await session.commitTransaction();
       if (researchId) await FamilyResearchNotificationService.syncNotifications(researchId).catch(error => console.error("Research notification sync failed", error));
       await this.invalidateFamilyTreeCache(context.ownerId);
@@ -1046,7 +1093,7 @@ class FamilyTreeService {
   static async getUnifiedFamilyTree(actorId: string) {
 
     const access = await resolveCustomerFamilyTreeAccess(actorId);
-    const familyTree = access.type === "MEMBER" ? await this.getSharedFamilyTree(access.actorId) : await this.getFamilyTree(access.ownerId);
+    const familyTree = access.type === "MEMBER" ? await this.getSharedFamilyTree(access.actorId) : await this.getFamilyTree(access.ownerId, true);
     const permissionsMap = await FamilyTreePermissionsService.getNodePermissions({
       type: access.type,
       actorId: access.actorId,
@@ -1054,6 +1101,22 @@ class FamilyTreeService {
       selfMemberId: access.selfMemberId,
     });
 
+    const perspective = new Map<string, string>();
+    for (const item of familyTree.derivedRelationships) {
+      if (!perspective.has(item.memberId)) perspective.set(item.memberId, item.relation);
+    }
+    const selfId = familyTree.selfMember?.id;
+    if (selfId) perspective.set(selfId, "SELF");
+    if (selfId) {
+      for (const node of familyTree.nodes) {
+        if (node.hidden || node.id === selfId) continue;
+        const gender = node.data.gender?.toLowerCase();
+        const spouse = familyTree.edges.some(edge => edge.relationType === "MARRIAGE" && ((edge.source === selfId && edge.target === node.id) || (edge.target === selfId && edge.source === node.id)));
+        const child = node.data.fatherId === selfId || node.data.motherId === selfId;
+        if (spouse) perspective.set(node.id, gender === "male" ? "HUSBAND" : gender === "female" ? "WIFE" : "SPOUSE");
+        else if (child) perspective.set(node.id, gender === "male" ? "SON" : gender === "female" ? "DAUGHTER" : "CHILD");
+      }
+    }
     const nodes = familyTree.nodes.map((node) => {
 
       // Preserve hidden structural connectors. Do not expose their profile or permissions.
@@ -1065,6 +1128,7 @@ class FamilyTreeService {
         ...node,
         data: {
           ...node.data,
+          displayRelation: perspective.get(node.id) ?? (access.type === "MEMBER" ? "RELATIVE" : node.data.relation),
           permissions: permissionsMap.get(node.id) ?? FamilyTreePermissionsService.emptyPermissions(),
         },
       };
@@ -1564,7 +1628,7 @@ class FamilyTreeService {
     };
   }
 
-  static async getFamilyMembers(ownerId: string, query: GetFamilyMembersQuery) {
+  static async getFamilyMembers(ownerId: string, query: GetFamilyMembersQuery, bypassCache = false) {
     if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
 
     const { search, relation, gender, lifeStatus, page = 1, limit = 20 } = query;
@@ -1581,40 +1645,36 @@ class FamilyTreeService {
 
     const cacheKey = CacheKeys.familyMemberList(ownerId, { search, relation, gender, lifeStatus, page: pageNumber, limit: limitNumber });
 
-    return RedisCacheService.getOrSet({
-      key: cacheKey,
-      ttlSeconds: CACHE_TTL_SECONDS.FAMILY_MEMBER_LIST,
+    const loader = async () => {
+      const [familyMembers, totalMembers] = await Promise.all([
+        FamilyMember.find(filter).select(["fullName", "relation", "gender", "dob", "lifeStatus", "dateOfDeath", "fatherId", "motherId", "spouseIds", "nativeVillage", "state", "district", "profileImage", "createdBy", "updatedBy", "source", "sourceBookingId", "sourceBookingReference", "createdAt", "updatedAt",].join(" "))
+          .populate({ path: "fatherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+          .populate({ path: "motherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+          .populate({ path: "spouseIds", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limitNumber)
+          .lean(),
 
-      loader:
-        async () => {
-          const [familyMembers, totalMembers] = await Promise.all([
-            FamilyMember.find(filter).select(["fullName", "relation", "gender", "dob", "lifeStatus", "dateOfDeath", "fatherId", "motherId", "spouseIds", "nativeVillage", "state", "district", "profileImage", "createdBy", "updatedBy", "source", "sourceBookingId", "sourceBookingReference", "createdAt", "updatedAt",].join(" "))
-              .populate({ path: "fatherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-              .populate({ path: "motherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-              .populate({ path: "spouseIds", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-              .sort({ createdAt: -1 })
-              .skip(skip)
-              .limit(limitNumber)
-              .lean(),
+        FamilyMember.countDocuments(filter),
+      ]);
 
-            FamilyMember.countDocuments(filter),
-          ]);
+      const totalPages = Math.ceil(totalMembers / limitNumber);
 
-          const totalPages = Math.ceil(totalMembers / limitNumber);
-
-          return {
-            familyMembers,
-            pagination: {
-              currentPage: pageNumber,
-              totalPages,
-              totalMembers,
-              limit: limitNumber,
-              hasNextPage: pageNumber < totalPages,
-              hasPreviousPage: pageNumber > 1,
-            },
-          };
+      return {
+        familyMembers,
+        pagination: {
+          currentPage: pageNumber,
+          totalPages,
+          totalMembers,
+          limit: limitNumber,
+          hasNextPage: pageNumber < totalPages,
+          hasPreviousPage: pageNumber > 1,
         },
-    });
+      };
+    };
+    if (bypassCache) return loader();
+    return RedisCacheService.getOrSet({ key: cacheKey, ttlSeconds: CACHE_TTL_SECONDS.FAMILY_MEMBER_LIST, loader });
   }
 
   static async getDeletedFamilyMembers(ownerId: string, query: GetFamilyMembersQuery, context?: FamilyTreeActorContext) {
@@ -1733,61 +1793,60 @@ class FamilyTreeService {
     };
   }
 
-  static async getFamilyMemberById(ownerId: string, familyMemberId: string) {
+  static async getFamilyMemberById(ownerId: string, familyMemberId: string, bypassCache = false) {
     if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
     if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
 
-    return RedisCacheService.getOrSet({
-      key: CacheKeys.familyMemberDetail(ownerId, familyMemberId),
-      ttlSeconds: CACHE_TTL_SECONDS.FAMILY_MEMBER_DETAIL,
-      loader: async () => {
-        const familyMember = await FamilyMember.findOne({
-          _id: new Types.ObjectId(familyMemberId),
-          ownerId: new Types.ObjectId(ownerId),
-          isDeleted: false,
-        })
-          .populate({ path: "fatherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-          .populate({ path: "motherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-          .populate({ path: "spouseIds", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-          .populate("createdBy", "fullName role userReference")
-          .populate("updatedBy", "fullName role userReference")
-          .lean();
+    const loader = async () => {
+      const familyMember = await FamilyMember.findOne({
+        _id: new Types.ObjectId(familyMemberId),
+        ownerId: new Types.ObjectId(ownerId),
+        isDeleted: false,
+      })
+        .populate({ path: "fatherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+        .populate({ path: "motherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+        .populate({ path: "spouseIds", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+        .populate("createdBy", "fullName role userReference")
+        .populate("updatedBy", "fullName role userReference")
+        .lean();
 
-        if (!familyMember) {
-          throw new Error("Family member not found");
-        }
+      if (!familyMember) {
+        throw new Error("Family member not found");
+      }
 
-        const children = await FamilyMember.find({
-          ownerId: new Types.ObjectId(ownerId),
-          isDeleted: false,
-          $or: [
-            { fatherId: familyMember._id },
-            { motherId: familyMember._id },
-          ],
-        })
-          .select("fullName relation gender dob lifeStatus dateOfDeath profileImage fatherId motherId")
-          .sort({ dob: 1, createdAt: 1 })
-          .lean();
+      const children = await FamilyMember.find({
+        ownerId: new Types.ObjectId(ownerId),
+        isDeleted: false,
+        $or: [
+          { fatherId: familyMember._id },
+          { motherId: familyMember._id },
+        ],
+      })
+        .select("fullName relation gender dob lifeStatus dateOfDeath profileImage fatherId motherId")
+        .sort({ dob: 1, createdAt: 1 })
+        .lean();
 
-        return {
-          ...familyMember,
-          children,
-          audit: {
-            createdAt: familyMember.createdAt,
-            createdBy: familyMember.createdBy,
-            updatedAt: familyMember.updatedAt,
-            updatedBy: familyMember.updatedBy,
-            source: familyMember.source,
-            bookingId: familyMember.sourceBookingId,
-            bookingReference: familyMember.sourceBookingReference,
-          },
-        };
-      },
-    });
+      return {
+        ...familyMember,
+        children,
+        audit: {
+          createdAt: familyMember.createdAt,
+          createdBy: familyMember.createdBy,
+          updatedAt: familyMember.updatedAt,
+          updatedBy: familyMember.updatedBy,
+          source: familyMember.source,
+          bookingId: familyMember.sourceBookingId,
+          bookingReference: familyMember.sourceBookingReference,
+        },
+      };
+    };
+    if (bypassCache) return loader();
+    return RedisCacheService.getOrSet({ key: CacheKeys.familyMemberDetail(ownerId, familyMemberId), ttlSeconds: CACHE_TTL_SECONDS.FAMILY_MEMBER_DETAIL, loader });
   }
 
   static async updateFamilyMember(context: FamilyTreeActorContext, familyMemberId: string, payload: UpdateFamilyMemberPayload) {
     FamilyTreeService.validateContext(context);
+    await FamilyTreeService.assertCurrentDelegation(context);
 
     if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
 
@@ -1861,6 +1920,7 @@ class FamilyTreeService {
         });
       }
 
+      await FamilyTreeService.assertCurrentDelegation(context);
       await session.commitTransaction();
       await this.invalidateFamilyTreeCache(context.ownerId);
       return FamilyTreeService.populateMember(context.ownerId, familyMemberId);
@@ -1874,8 +1934,9 @@ class FamilyTreeService {
 
   static async deleteFamilyMember(context: FamilyTreeActorContext, familyMemberId: string, reason: string) {
     FamilyTreeService.validateContext(context);
+    await FamilyTreeService.assertCurrentDelegation(context);
 
-    const isJoinedUser = context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId;
+    const isJoinedUser = FamilyTreeMemberAccessService.isJoinedUser(context);
     if (!isJoinedUser) {
       await FamilyTreeMemberAccessService.assertOwnerOnly(context);
     }
@@ -1891,7 +1952,7 @@ class FamilyTreeService {
       if (!familyMember) { throw new Error("Family member not found"); }
 
       if (isJoinedUser) {
-        await FamilyTreeMemberAccessService.assertCanDeleteBranchMember(context.actorId, context.ownerId, familyMember, session);
+        await FamilyTreeMemberAccessService.assertCanDeleteBranchMember(context.delegatedCustomerId ?? context.actorId, context.ownerId, familyMember, session);
       }
 
       if (familyMember.relation === FamilyRelation.SELF) {
@@ -1964,6 +2025,7 @@ class FamilyTreeService {
         });
       }
 
+      await FamilyTreeService.assertCurrentDelegation(context);
       await session.commitTransaction();
       await this.invalidateFamilyTreeCache(context.ownerId);
 
@@ -2290,8 +2352,10 @@ class FamilyTreeService {
   static async restoreFamilyMember(context: FamilyTreeActorContext, familyMemberId: string, reason?: string) {
     const { ownerId, actorId } = context;
     FamilyTreeService.validateContext(context);
+    await FamilyTreeService.assertCurrentDelegation(context);
+    if (context.delegatedCustomerId) throw new Error("Not authorized to restore through delegated access");
 
-    const isJoinedUser = context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId;
+    const isJoinedUser = FamilyTreeMemberAccessService.isJoinedUser(context);
     if (!isJoinedUser) {
       await FamilyTreeMemberAccessService.assertOwnerOnly(context);
     }
@@ -2401,14 +2465,14 @@ class FamilyTreeService {
       .select(["fullName", "relation", "gender", "dob", "lifeStatus", "dateOfDeath", "fatherId", "motherId", "spouseIds", "nativeVillage", "state", "district", "caste", "gotra", "designatedPandit", "visitors", "profileImage", "notes", "source", "sourceBookingId", "sourceBookingReference", "createdBy", "updatedBy", "createdAt", "updatedAt",]
         .join(" "),
       )
-      .populate({ path: "fatherId", select: "fullName relation", match: { isDeleted: false } })
-      .populate({ path: "motherId", select: "fullName relation", match: { isDeleted: false } })
-      .populate({ path: "spouseIds", select: "fullName relation", match: { isDeleted: false } })
+      .populate({ path: "fatherId", select: "fullName relation", match: { isDeleted: false, ownerId: ownerObjectId } })
+      .populate({ path: "motherId", select: "fullName relation", match: { isDeleted: false, ownerId: ownerObjectId } })
+      .populate({ path: "spouseIds", select: "fullName relation", match: { isDeleted: false, ownerId: ownerObjectId } })
       .populate({ path: "createdBy", select: "fullName role userReference" })
       .populate({ path: "updatedBy", select: "fullName role userReference" })
       .lean();
 
-    if (members.length === 0) { throw new Error("No family members found for export"); }
+    if (members.length !== uniqueMemberIds.length) { throw new Error("One or more family members not found for export"); }
 
     // Keep CSV rows in the same order as IDs received from frontend.
     const memberMap = new Map(members.map((member) => [member._id.toString(), member,]));
@@ -2420,7 +2484,7 @@ class FamilyTreeService {
       const stringValue = String(value);
 
       // Prevent CSV formula injection when the generated file is opened in Excel / Google Sheets.
-      const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
+      const safeValue = /^(?:[\t\r\n]|\s*[=+\-@])/.test(stringValue) ? `'${stringValue}` : stringValue;
 
       if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
         return `"${safeValue.replace(/"/g, '""')}"`;

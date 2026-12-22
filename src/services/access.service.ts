@@ -61,6 +61,11 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
 
   // Validate Coordinator authorization first.
   if (normalizedActorRole === Role.COORDINATOR) {
+    const coordinator = await User.exists({
+      _id: new Types.ObjectId(actorId), role: Role.COORDINATOR,
+      isActive: true, isOtpVerified: true,
+    });
+    if (!coordinator) throw new Error("Not authorized: Coordinator account is no longer active");
     const activeBooking = await Booking.findOne({
       userId: targetUser._id,
       isDeleted: false,

@@ -8,6 +8,7 @@ import { FamilyLinkRelation } from "../types/enums.js";
 
 export class FamilyTreeMemberAccessService {
     private static isPrivilegedContext(context: FamilyTreeActorContext): boolean {
+        if (this.isJoinedUser(context)) return false;
         const role = context.actorRole.trim().toUpperCase();
         return ((role === "ADMIN" && context.source === "ADMIN_MANUAL") || (role === "COORDINATOR" && context.source === "COORDINATOR_BOOKING"));
     }
@@ -15,7 +16,7 @@ export class FamilyTreeMemberAccessService {
     static async getLinkedMember(context: FamilyTreeActorContext, session: ClientSession): Promise<IFamilyMember> {
         const member = await FamilyMember.findOne({
             ownerId: new Types.ObjectId(context.ownerId),
-            linkedUserId: new Types.ObjectId(context.actorId),
+            linkedUserId: new Types.ObjectId(context.delegatedCustomerId ?? context.actorId),
             isDeleted: false,
         }).session(session);
 
@@ -37,7 +38,7 @@ export class FamilyTreeMemberAccessService {
             return;
         }
 
-        if (context.source !== "CUSTOMER_SELF") {
+        if (!this.isJoinedUser(context)) {
             throw new Error("Unauthorized family tree operation");
         }
 
@@ -88,7 +89,7 @@ export class FamilyTreeMemberAccessService {
             return;
         }
 
-        if (context.source !== "CUSTOMER_SELF") {
+        if (!this.isJoinedUser(context)) {
             throw new Error("Unauthorized family tree operation");
         }
 
@@ -171,7 +172,9 @@ export class FamilyTreeMemberAccessService {
     }
 
     static isJoinedUser(context: FamilyTreeActorContext): boolean {
-        return (context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId);
+        return (context.source === "CUSTOMER_SELF" ||
+            (context.source === "COORDINATOR_BOOKING" && Boolean(context.delegatedCustomerId))) &&
+            (context.delegatedCustomerId ?? context.actorId) !== context.ownerId;
     }
 
     private static isDirectSpouse(self: IFamilyMember, target: IFamilyMember): boolean {

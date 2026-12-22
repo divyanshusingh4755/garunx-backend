@@ -111,10 +111,29 @@ const resolveFamilyTreeMutationAccess = async (req: Request): Promise<ResolvedFa
     };
   }
 
-  // Preserve the existing Admin and Coordinator authorization and booking validation.
+  // Delegation is derived server-side, never from the request body.
+  if (authenticatedUser.role === Role.COORDINATOR) {
+    const customerId = getRequiredStringParam(req.params.ownerId, "family tree owner ID");
+    const { access } = await resolveTreeAccess(req, true);
+    const customerAccess = await resolveCustomerFamilyTreeAccess(customerId);
+    if (access.ownerId !== customerAccess.ownerId || !access.bookingId) {
+      throw new Error("Not authorized to manage this family tree");
+    }
+    return {
+      authenticatedUser,
+      context: {
+        ...buildActorContext(authenticatedUser, access),
+        delegatedCustomerId: customerAccess.actorId,
+      },
+      customerAccess,
+    };
+  }
+
+  // Admin operations resolve the actual tree owner; route RBAC remains mandatory.
   const access = await resolveFamilyTreeOwnerId({
     actorId: authenticatedUser.userId,
     actorRole: authenticatedUser.role,
+    allowSharedGraph: true,
     ...(requestedOwnerId && { requestedOwnerId }),
   });
 
@@ -125,6 +144,22 @@ const resolveFamilyTreeMutationAccess = async (req: Request): Promise<ResolvedFa
     context,
     customerAccess: null,
   };
+};
+
+// Whole-tree history and CSV contain sensitive information beyond branch permissions.
+const resolveWholeTreeReadAccess = async (req: Request) => {
+  const { authenticatedUser, access } = await resolveTreeAccess(req, true);
+  const customerId = authenticatedUser.role === Role.USER
+    ? authenticatedUser.userId
+    : getRequiredStringParam(req.params.ownerId, "family tree owner ID");
+  const customerAccess = await resolveCustomerFamilyTreeAccess(customerId);
+  if (authenticatedUser.role !== Role.ADMIN && customerAccess.type === "MEMBER") {
+    throw new Error("Not authorized to access whole-tree history or export through a joined member");
+  }
+  if (customerAccess.ownerId !== access.ownerId) {
+    throw new Error("Not authorized to access this family tree");
+  }
+  return access;
 };
 
 const getErrorStatusCode = (error: unknown, defaultStatusCode = 400): number => {
@@ -272,7 +307,7 @@ export const addFamilyMember = async (req: Request, res: Response) => {
 
 export const getFamilyTree = async (req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
-  res.setHeader("X-Family-Tree-Version", "v5-unified");
+  res.setHeader("X-Family-Tree-Version", "v6-backend");
 
   try {
     const authenticatedUser = getAuthenticatedUser(req);
@@ -327,7 +362,7 @@ export const getFamilyTree = async (req: Request, res: Response) => {
 
     // 4. Do not expose customer mutation permissions
     // as Coordinator or Admin permissions.
-    const familyTree = actorRole === Role.USER
+    const familyTree = actorRole === Role.USER || actorRole === Role.COORDINATOR
       ? result.familyTree
       : {
         ...result.familyTree,
@@ -353,7 +388,7 @@ export const getFamilyTree = async (req: Request, res: Response) => {
     return res.status(200).json({
       success: true,
       message: result.access.hasFamilyTree ? "Family tree fetched successfully" : "No family members found",
-      ...(actorRole === Role.USER && { access: result.access, }),
+      ...(actorRole !== Role.ADMIN && { access: result.access, }),
       familyTree,
     });
 
@@ -369,7 +404,10 @@ export const getFamilyTree = async (req: Request, res: Response) => {
 
 export const getFamilyMembers = async (req: Request, res: Response) => {
   try {
-    const { access } = await resolveTreeAccess(req);
+    const { authenticatedUser, access } = await resolveTreeAccess(req, true);
+    const ownerId = authenticatedUser.role === Role.USER
+      ? (await resolveCustomerFamilyTreeAccess(authenticatedUser.userId)).ownerId
+      : access.ownerId;
     const { search, relation, gender, lifeStatus, page, limit } = req.query;
 
     const filters: GetFamilyMembersQuery = {
@@ -382,7 +420,7 @@ export const getFamilyMembers = async (req: Request, res: Response) => {
     if (typeof gender === "string") { filters.gender = gender as Gender; }
     if (typeof lifeStatus === "string") { filters.lifeStatus = lifeStatus as MemberLifeStatus; }
 
-    const result = await FamilyTreeService.getFamilyMembers(access.ownerId, filters);
+    const result = await FamilyTreeService.getFamilyMembers(ownerId, filters, true);
 
     return res.status(200).json({
       success: true,
@@ -399,9 +437,12 @@ export const getFamilyMembers = async (req: Request, res: Response) => {
 
 export const getFamilyMemberById = async (req: Request, res: Response) => {
   try {
-    const { access } = await resolveTreeAccess(req);
+    const { authenticatedUser, access } = await resolveTreeAccess(req, true);
+    const ownerId = authenticatedUser.role === Role.USER
+      ? (await resolveCustomerFamilyTreeAccess(authenticatedUser.userId)).ownerId
+      : access.ownerId;
     const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
-    const familyMember = await FamilyTreeService.getFamilyMemberById(access.ownerId, familyMemberId);
+    const familyMember = await FamilyTreeService.getFamilyMemberById(ownerId, familyMemberId, true);
 
     return res.status(200).json({
       success: true,
@@ -477,7 +518,7 @@ export const deleteFamilyMember = async (req: Request, res: Response) => {
 
 export const getFamilyTreeActivities = async (req: Request, res: Response) => {
   try {
-    const { access } = await resolveTreeAccess(req);
+    const access = await resolveWholeTreeReadAccess(req);
     const { action, familyMemberId, performedBy, bookingId, page, limit } = req.query;
 
     const result = await FamilyTreeService.getFamilyTreeActivities(
@@ -507,7 +548,7 @@ export const getFamilyTreeActivities = async (req: Request, res: Response) => {
 
 export const getFamilyMemberActivities = async (req: Request, res: Response) => {
   try {
-    const { access } = await resolveTreeAccess(req);
+    const access = await resolveWholeTreeReadAccess(req);
     const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
     const { page, limit } = req.query;
 
@@ -562,7 +603,7 @@ export const restoreFamilyMember = async (req: Request, res: Response) => {
 
 export const exportFamilyMembersCsv = async (req: Request, res: Response) => {
   try {
-    const { access } = await resolveTreeAccess(req);
+    const access = await resolveWholeTreeReadAccess(req);
     const { memberIds }: { memberIds: string[] } = req.body;
 
     const result = await FamilyTreeService.exportFamilyMembersToCsv(access.ownerId, memberIds);
@@ -1134,7 +1175,10 @@ export const getDeletedFamilyMembers = async (req: Request, res: Response) => {
       throw new Error("Family tree not found");
     }
 
-    const isJoinedUser = context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId;
+    if (context.delegatedCustomerId && customerAccess?.type === "MEMBER") {
+      throw new Error("Not authorized to list deleted members through a joined member booking");
+    }
+    const isJoinedUser = FamilyTreeMemberAccessService.isJoinedUser(context);
     if (!isJoinedUser) {
       await FamilyTreeMemberAccessService.assertOwnerOnly(context);
     }
@@ -1168,7 +1212,7 @@ export const getDeletedFamilyMembers = async (req: Request, res: Response) => {
       permissions: {
         ...FamilyTreePermissionsService.emptyPermissions(),
         canView: true,
-        canRestore: true,
+        canRestore: context.actorRole !== Role.COORDINATOR,
       },
     }),
     );

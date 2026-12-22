@@ -303,6 +303,10 @@ const getAdminFamilyTreesValidation = [
   validate,
 ];
 
+router.use((_req, res, next) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  next();
+});
 router.use(authenticate);
 
 router.post("/discover", authorizeRoles(Role.USER), discoverFamilyTreeValidation, discoverExistingFamilyTrees);

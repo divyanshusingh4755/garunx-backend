@@ -6,6 +6,7 @@ interface JoinRequestHistoryQuery {
     limit?: number;
 }
 export declare class FamilyTreeAccessRequestService {
+    private static invalidateTreeCaches;
     private static emitAccessEvent;
     private static createAccessRequest;
     private static getVerifiedInvitationContacts;

@@ -1,3 +1,5 @@
+import { RedisCacheService } from "./redis-cache.service.js";
+import { CacheKeys } from "../cache/cache-keys.js";
 import { DOMAIN_EVENTS, type DomainEventType } from "../events/domain-events.js";
 import { OutboxService } from "./outbox.service.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -29,6 +31,14 @@ const objectId = (value: string, field: string): Types.ObjectId => {
 const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
 export class FamilyTreeAccessRequestService {
+    private static async invalidateTreeCaches(...ownerIds: string[]): Promise<void> {
+        await Promise.all([...new Set(ownerIds)].flatMap(ownerId => [
+            RedisCacheService.delete(CacheKeys.familyTree(ownerId)),
+            RedisCacheService.deleteByPattern(CacheKeys.familyMemberListPattern(ownerId)),
+            RedisCacheService.deleteByPattern(CacheKeys.familyMemberDetailPattern(ownerId)),
+        ]));
+    }
+
     private static async emitAccessEvent(requestId: string, eventType: DomainEventType, session: ClientSession) {
         await OutboxService.createEvent({
             eventType, eventId: eventType + ":" + requestId, aggregateType: "FAMILY_TREE_ACCESS_REQUEST",
@@ -624,6 +634,7 @@ export class FamilyTreeAccessRequestService {
             await request.save({ session });
             await this.emitAccessEvent(request._id.toString(), decision === "APPROVED" ? DOMAIN_EVENTS.FAMILY_TREE_JOIN_APPROVED : DOMAIN_EVENTS.FAMILY_TREE_JOIN_REJECTED, session);
             await session.commitTransaction();
+            if (decision === "APPROVED") await this.invalidateTreeCaches(request.treeOwnerId.toString(), request.requesterId.toString());
 
             return {
                 requestId: request._id.toString(),
@@ -782,6 +793,7 @@ export class FamilyTreeAccessRequestService {
 
             await this.emitAccessEvent(request._id.toString(), DOMAIN_EVENTS.FAMILY_TREE_INVITATION_ACCEPTED, session);
             await session.commitTransaction();
+            await this.invalidateTreeCaches(request.treeOwnerId.toString(), actorId);
 
             return {
                 success: true,

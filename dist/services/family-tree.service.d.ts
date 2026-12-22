@@ -25,6 +25,7 @@ export interface GetFamilyMembersQuery {
 export interface FamilyTreeActorContext {
     ownerId: string;
     actorId: string;
+    delegatedCustomerId?: string;
     actorRole: string;
     source: FamilyTreeActivitySource;
     bookingId?: string;
@@ -95,6 +96,7 @@ declare class FamilyTreeService {
     private static invalidateFamilyTreeCache;
     private static assertFullSiblingParentProtection;
     private static validateContext;
+    private static assertCurrentDelegation;
     private static shouldNotifyOwner;
     private static escapeRegex;
     private static normalizeAuditValue;
@@ -212,6 +214,7 @@ declare class FamilyTreeService {
                 };
             } | {
                 data: {
+                    displayRelation: string | undefined;
                     permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
                     hidden: boolean;
                     fullName?: never;
@@ -234,6 +237,7 @@ declare class FamilyTreeService {
                     notes?: never;
                     audit?: never;
                 } | {
+                    displayRelation: string | undefined;
                     permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
                     fullName: string;
                     relation: FamilyRelation;
@@ -256,6 +260,7 @@ declare class FamilyTreeService {
                     audit: null;
                     hidden?: never;
                 } | {
+                    displayRelation: string | undefined;
                     permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
                     hidden: boolean;
                     fullName?: never;
@@ -278,6 +283,7 @@ declare class FamilyTreeService {
                     notes?: never;
                     audit?: never;
                 } | {
+                    displayRelation: string | undefined;
                     permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
                     fullName: string;
                     relation: FamilyRelation;
@@ -416,6 +422,7 @@ declare class FamilyTreeService {
                 };
             } | {
                 data: {
+                    displayRelation: string | undefined;
                     permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
                     hidden: boolean;
                     fullName?: never;
@@ -438,6 +445,7 @@ declare class FamilyTreeService {
                     notes?: never;
                     audit?: never;
                 } | {
+                    displayRelation: string | undefined;
                     permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
                     fullName: string;
                     relation: FamilyRelation;
@@ -460,6 +468,7 @@ declare class FamilyTreeService {
                     audit: null;
                     hidden?: never;
                 } | {
+                    displayRelation: string | undefined;
                     permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
                     hidden: boolean;
                     fullName?: never;
@@ -482,6 +491,7 @@ declare class FamilyTreeService {
                     notes?: never;
                     audit?: never;
                 } | {
+                    displayRelation: string | undefined;
                     permissions: import("./family-tree-permissions.service.js").FamilyTreeNodePermissions;
                     fullName: string;
                     relation: FamilyRelation;
@@ -688,7 +698,7 @@ declare class FamilyTreeService {
             issues: import("../utils/family-tree-integrity.js").IntegrityIssue[];
         };
     }>;
-    static getFamilyMembers(ownerId: string, query: GetFamilyMembersQuery): Promise<{
+    static getFamilyMembers(ownerId: string, query: GetFamilyMembersQuery, bypassCache?: boolean): Promise<{
         familyMembers: (IFamilyMember & Required<{
             _id: Types.ObjectId;
         }> & {
@@ -718,7 +728,7 @@ declare class FamilyTreeService {
             hasPreviousPage: boolean;
         };
     }>;
-    static getFamilyMemberById(ownerId: string, familyMemberId: string): Promise<{
+    static getFamilyMemberById(ownerId: string, familyMemberId: string, bypassCache?: boolean): Promise<{
         children: (IFamilyMember & Required<{
             _id: Types.ObjectId;
         }> & {

@@ -255,6 +255,10 @@ const getAdminFamilyTreesValidation = [
     query("treeType").optional().isIn(["ALL", "INDIVIDUAL", "SHARED"]).withMessage("Invalid family tree type"),
     validate,
 ];
+router.use((_req, res, next) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    next();
+});
 router.use(authenticate);
 router.post("/discover", authorizeRoles(Role.USER), discoverFamilyTreeValidation, discoverExistingFamilyTrees);
 router.post("/join-requests/discovered", authorizeRoles(Role.USER), discoveredJoinRequestValidation, requestDiscoveredFamilyTreeJoin);

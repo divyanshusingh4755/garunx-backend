@@ -3,13 +3,15 @@ import { FamilyMember } from "../models/family-member.model.js";
 import { FamilyLinkRelation } from "../types/enums.js";
 export class FamilyTreeMemberAccessService {
     static isPrivilegedContext(context) {
+        if (this.isJoinedUser(context))
+            return false;
         const role = context.actorRole.trim().toUpperCase();
         return ((role === "ADMIN" && context.source === "ADMIN_MANUAL") || (role === "COORDINATOR" && context.source === "COORDINATOR_BOOKING"));
     }
     static async getLinkedMember(context, session) {
         const member = await FamilyMember.findOne({
             ownerId: new Types.ObjectId(context.ownerId),
-            linkedUserId: new Types.ObjectId(context.actorId),
+            linkedUserId: new Types.ObjectId(context.delegatedCustomerId ?? context.actorId),
             isDeleted: false,
         }).session(session);
         if (!member) {
@@ -26,7 +28,7 @@ export class FamilyTreeMemberAccessService {
         if (this.isPrivilegedContext(context)) {
             return;
         }
-        if (context.source !== "CUSTOMER_SELF") {
+        if (!this.isJoinedUser(context)) {
             throw new Error("Unauthorized family tree operation");
         }
         const self = await this.getLinkedMember(context, session);
@@ -64,7 +66,7 @@ export class FamilyTreeMemberAccessService {
         if (this.isPrivilegedContext(context)) {
             return;
         }
-        if (context.source !== "CUSTOMER_SELF") {
+        if (!this.isJoinedUser(context)) {
             throw new Error("Unauthorized family tree operation");
         }
         const self = await this.getLinkedMember(context, session);
@@ -129,7 +131,9 @@ export class FamilyTreeMemberAccessService {
         }
     }
     static isJoinedUser(context) {
-        return (context.source === "CUSTOMER_SELF" && context.actorId !== context.ownerId);
+        return (context.source === "CUSTOMER_SELF" ||
+            (context.source === "COORDINATOR_BOOKING" && Boolean(context.delegatedCustomerId))) &&
+            (context.delegatedCustomerId ?? context.actorId) !== context.ownerId;
     }
     static isDirectSpouse(self, target) {
         return (self.spouseIds.some((id) => id.equals(target._id)) && target.spouseIds.some((id) => id.equals(self._id)));
