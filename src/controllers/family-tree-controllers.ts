@@ -268,8 +268,9 @@ export const addFamilyMember = async (req: Request, res: Response) => {
   }
 };
 
+
 export const getFamilyTree = async (req: Request, res: Response) => {
-  res.setHeader("X-Family-Tree-Debug", "v3");
+  res.setHeader("X-Family-Tree-Resolver", "unified-access-v4");
   res.setHeader("Cache-Control", "no-store");
 
   try {
@@ -281,10 +282,9 @@ export const getFamilyTree = async (req: Request, res: Response) => {
       });
     }
 
-    // Customer-facing unified family tree API.
+    // 1. CUSTOMER-FACING FAMILY TREE
     if (authenticatedUser.role === Role.USER && !req.params.ownerId) {
       const actorId = authenticatedUser.userId;
-
       if (!Types.ObjectId.isValid(actorId)) {
         return res.status(401).json({
           success: false,
@@ -292,22 +292,19 @@ export const getFamilyTree = async (req: Request, res: Response) => {
         });
       }
 
-      const actor = await User.findOne({
-        _id: new Types.ObjectId(actorId),
-        isActive: true,
-        isOtpVerified: true,
-      })
+      const actor = await User.findOne({ _id: new Types.ObjectId(actorId), isActive: true, isOtpVerified: true })
         .select("_id")
         .lean();
 
       if (!actor) {
         return res.status(403).json({
           success: false,
-          message: "Verified active account required"
+          message: "Verified active account required",
         });
       }
 
       const result = await FamilyTreeService.getUnifiedFamilyTree(actorId);
+
       return res.status(200).json({
         success: true,
         message: result.access.hasFamilyTree ? "Family tree fetched successfully" : "No family members found",
@@ -316,18 +313,36 @@ export const getFamilyTree = async (req: Request, res: Response) => {
       });
     }
 
-    // Resolve the booked customer's perspective before reading the graph.
+    // 2. ADMIN / COORDINATOR FAMILY TREE
+    // Validate existing authorization and booking access.
     const { access } = await resolveTreeAccess(req, true);
-    const familyTree = access.sharedCustomerId
-      ? await FamilyTreeService.getSharedFamilyTree(access.sharedCustomerId)
-      : await FamilyTreeService.getFamilyTree(access.ownerId, true);
+
+    // Get the requested customer's actual user ID.
+    const requestedOwnerId = getRequiredStringParam(req.params.ownerId, "family tree owner ID");
+
+    // Resolve the customer's actual family tree access.
+    // This uses the same service as the customer workflow.
+    const customerAccess = await resolveCustomerFamilyTreeAccess(requestedOwnerId);
+
+    // 3. FETCH OWNER OR SHARED FAMILY TREE
+    const familyTree = customerAccess.type === "MEMBER" ?
+      await FamilyTreeService.getSharedFamilyTree(requestedOwnerId) :
+      await FamilyTreeService.getFamilyTree(customerAccess.ownerId);
+
+    // 4. RETURN FAMILY TREE RESPONSE
     return res.status(200).json({
       success: true,
-      message: familyTree.totalMembers > 0 ? "Family tree fetched successfully" : "No family members found",
-      familyTree,
+      message: familyTree.totalMembers > 0 ?
+        customerAccess.type === "MEMBER" ?
+          "Shared family tree fetched successfully" :
+          "Family tree fetched successfully" :
+        "No family members found", familyTree,
     });
+
   } catch (error: unknown) {
-    return res.status(getErrorStatusCode(error, 500)).json({
+    return res.status(
+      getErrorStatusCode(error, 500)
+    ).json({
       success: false,
       message: getErrorMessage(error, "Failed to fetch family tree"),
     });
