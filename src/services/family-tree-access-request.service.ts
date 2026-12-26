@@ -70,11 +70,10 @@ export class FamilyTreeAccessRequestService {
     ) {
         const email = user.email?.trim().toLowerCase();
         const phoneNumber = user.phoneNumber?.trim();
-        const verifiedPhoneNumber = user.verifiedPhoneNumber?.trim();
 
         return {
             email: email || null,
-            phoneNumber: phoneNumber && verifiedPhoneNumber && phoneNumber === verifiedPhoneNumber ? phoneNumber : null,
+            phoneNumber: phoneNumber || null,
         };
     }
 
