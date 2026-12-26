@@ -813,15 +813,17 @@ export class PackageService {
             },
         });
     }
-    static async getPackagesByLocation(cityIds, categoryIds, limit = 20, page = 1, isActive, isComplete, sortBy = "createdAt", sortOrder = "desc") {
+    static async getPackagesByLocation(cityIds, categoryIds, limit = 20, page = 1, isActive, isComplete, sortBy = "createdAt", sortOrder = "desc", searchTerm) {
         const skip = (page - 1) * limit;
         const matchQuery = {};
+        // Validate city IDs
         if (cityIds?.length) {
             const invalidIds = cityIds.filter((id) => !Types.ObjectId.isValid(id));
             if (invalidIds.length > 0) {
                 throw new Error(`Invalid cityIds: ${invalidIds.join(", ")}`);
             }
         }
+        // Validate category IDs
         if (categoryIds?.length) {
             const invalidCategoryIds = categoryIds.filter((id) => !Types.ObjectId.isValid(id));
             if (invalidCategoryIds.length > 0) {
@@ -829,26 +831,75 @@ export class PackageService {
             }
         }
         try {
+            // City filter
             if (cityIds?.length) {
-                const locations = await Location.find({ cityId: { $in: cityIds.map((id) => new Types.ObjectId(id)) }, isActive: true }).select("_id").lean();
+                const locations = await Location.find({
+                    cityId: { $in: cityIds.map((id) => new Types.ObjectId(id)) },
+                    isActive: true,
+                })
+                    .select("_id")
+                    .lean();
                 const locationIds = locations.map((loc) => loc._id);
                 matchQuery["locations.locationId"] = { $in: locationIds };
             }
+            // Category filter
             if (categoryIds?.length) {
                 matchQuery.categoryId = { $in: categoryIds.map((id) => new Types.ObjectId(id)) };
             }
+            // Active status filter
             if (isActive !== undefined) {
                 matchQuery.isActive = isActive;
             }
+            // Completion status filter
             if (isComplete !== undefined) {
                 matchQuery.isComplete = isComplete;
             }
-            const sortCriteria = { [sortBy]: sortOrder === "desc" ? -1 : 1 };
+            // Search filter
+            if (typeof searchTerm === "string" && searchTerm.trim()) {
+                const normalizedSearch = searchTerm.trim();
+                if (normalizedSearch.length > 200) {
+                    throw new Error("Search term cannot exceed 200 characters");
+                }
+                // Escape special regex characters
+                const escapedSearch = normalizedSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const searchRegex = new RegExp(escapedSearch, "i");
+                matchQuery.$or = [
+                    { name: searchRegex },
+                    { shortDescription: searchRegex },
+                    { packageReference: searchRegex },
+                ];
+            }
+            // Sorting
+            const sortCriteria = { [sortBy]: sortOrder === "desc" ? -1 : 1, _id: 1 };
+            // Fetch packages and matching count
             const [data, total] = await Promise.all([
-                Package.find(matchQuery).select({ name: 1, shortDescription: 1, thumbnailImage: 1, bannerImage: 1, categoryId: 1, isActive: 1, packageReference: 1, createdAt: 1, isComplete: 1, startingPrice: 1, locations: 1, tiers: 1 }).sort(sortCriteria).skip(skip).limit(limit).lean({ virtuals: true }),
+                Package.find(matchQuery)
+                    .select({
+                    name: 1,
+                    shortDescription: 1,
+                    thumbnailImage: 1,
+                    bannerImage: 1,
+                    categoryId: 1,
+                    isActive: 1,
+                    packageReference: 1,
+                    createdAt: 1,
+                    isComplete: 1,
+                    startingPrice: 1,
+                    locations: 1,
+                    tiers: 1,
+                })
+                    .sort(sortCriteria)
+                    .skip(skip)
+                    .limit(limit)
+                    .lean({ virtuals: true }),
                 Package.countDocuments(matchQuery),
             ]);
-            return { data, total, page, totalPages: Math.ceil(total / limit) };
+            return {
+                data,
+                total,
+                page,
+                totalPages: Math.ceil(total / limit),
+            };
         }
         catch (error) {
             throw new Error(`Fetching packages by location failed: ${error.message}`);

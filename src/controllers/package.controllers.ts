@@ -351,11 +351,21 @@ export const getFullPackageByCities = async (req: Request, res: Response) => {
 
 export const getPackagesByLocation = async (req: Request, res: Response) => {
   try {
-    const { cityIds, categoryIds, limit, page, sortBy, sortOrder } = req.query;
+    const { cityIds, categoryIds, limit, page, sortBy, sortOrder, searchTerm } = req.query;
+
     const cityIdArray = parseIdList(cityIds);
     const categoryIdArray = parseIdList(categoryIds);
+
     const parsedLimit = parsePositiveInteger(limit, 20, 100);
     const parsedPage = parsePositiveInteger(page, 1);
+
+    const normalizedSearchTerm = typeof searchTerm === "string" ? searchTerm.trim() : "";
+    if (normalizedSearchTerm.length > 200) {
+      return res.status(400).json({
+        success: false,
+        message: "Search term cannot exceed 200 characters",
+      });
+    }
 
     const { data, total, page: currentPage, totalPages } = await PackageService.getPackagesByLocation(
       cityIdArray,
@@ -363,12 +373,14 @@ export const getPackagesByLocation = async (req: Request, res: Response) => {
       parsedLimit,
       parsedPage,
 
-      // USER endpoint: never allow caller to request hidden packages.
+      // USER endpoint: never expose hidden packages.
       true,
       true,
 
       (sortBy as string) || "name",
-      (sortOrder as | "asc" | "desc") || "asc",
+      sortOrder === "desc" ? "desc" : "asc",
+
+      normalizedSearchTerm
     );
 
     return res.status(200).json({

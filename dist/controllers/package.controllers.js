@@ -299,14 +299,21 @@ export const getFullPackageByCities = async (req, res) => {
 };
 export const getPackagesByLocation = async (req, res) => {
     try {
-        const { cityIds, categoryIds, limit, page, sortBy, sortOrder } = req.query;
+        const { cityIds, categoryIds, limit, page, sortBy, sortOrder, searchTerm } = req.query;
         const cityIdArray = parseIdList(cityIds);
         const categoryIdArray = parseIdList(categoryIds);
         const parsedLimit = parsePositiveInteger(limit, 20, 100);
         const parsedPage = parsePositiveInteger(page, 1);
+        const normalizedSearchTerm = typeof searchTerm === "string" ? searchTerm.trim() : "";
+        if (normalizedSearchTerm.length > 200) {
+            return res.status(400).json({
+                success: false,
+                message: "Search term cannot exceed 200 characters",
+            });
+        }
         const { data, total, page: currentPage, totalPages } = await PackageService.getPackagesByLocation(cityIdArray, categoryIdArray, parsedLimit, parsedPage, 
-        // USER endpoint: never allow caller to request hidden packages.
-        true, true, sortBy || "name", sortOrder || "asc");
+        // USER endpoint: never expose hidden packages.
+        true, true, sortBy || "name", sortOrder === "desc" ? "desc" : "asc", normalizedSearchTerm);
         return res.status(200).json({
             success: true,
             data,

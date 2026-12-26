@@ -280,29 +280,7 @@ router.patch("/coordinators/:coordinatorId/settings", authenticate, auditAdmin("
 router.get("/coordinators/:coordinatorId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coordinator.read"), coordinatorIdValidation, getCoordinatorById);
 // UPLOADS
 const uploadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false });
-const authorizeUpload = async (req, res, next) => {
-    if (req.user) {
-        next();
-        return;
-    }
-    const token = req.get("X-Registration-Token");
-    if (!token || !/^[a-f0-9]{64}$/.test(token)) {
-        res.status(401).json({ success: false, message: "Authentication or verified registration required" });
-        return;
-    }
-    try {
-        const account = await User.exists({ otp: grantDigest("profile", token), otpExpiresAt: { $gt: new Date() }, isActive: true, isComplete: false, isOtpVerified: true, role: { $in: [Role.USER, Role.COORDINATOR] } });
-        if (!account) {
-            res.status(401).json({ success: false, message: "Invalid or expired registration credential" });
-            return;
-        }
-        next();
-    }
-    catch (error) {
-        next(error);
-    }
-};
-router.post("/upload-single", uploadLimiter, optionalAuthenticate, authorizeUpload, upload.single("image"), uploadSingle);
-router.post("/upload-multiple", uploadLimiter, optionalAuthenticate, authorizeUpload, upload.array("images", 5), uploadMutliple);
+router.post("/upload-single", uploadLimiter, optionalAuthenticate, upload.single("image"), uploadSingle);
+router.post("/upload-multiple", uploadLimiter, optionalAuthenticate, upload.array("images", 5), uploadMutliple);
 export default router;
 //# sourceMappingURL=auth.routes.js.map
