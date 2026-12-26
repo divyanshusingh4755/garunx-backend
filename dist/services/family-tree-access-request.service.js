@@ -51,7 +51,7 @@ export class FamilyTreeAccessRequestService {
         const phoneNumber = user.phoneNumber?.trim();
         const verifiedPhoneNumber = user.verifiedPhoneNumber?.trim();
         return {
-            email: user.isEmailVerified === false ? null : email || null,
+            email: email || null,
             phoneNumber: phoneNumber && verifiedPhoneNumber && phoneNumber === verifiedPhoneNumber ? phoneNumber : null,
         };
     }
@@ -185,8 +185,8 @@ export class FamilyTreeAccessRequestService {
         if (existing) {
             throw new Error("An active pending invitation already exists");
         }
-        const invitedEmail = recipient.email?.trim().toLowerCase();
-        const invitedPhoneNumber = recipient.phoneNumber?.trim();
+        const invitedEmail = recipient.email?.trim().toLowerCase() || null;
+        const invitedPhoneNumber = recipient.phoneNumber?.trim() || null;
         if (!invitedEmail && !invitedPhoneNumber) {
             throw new Error("Invitation recipient email or phone number is required");
         }
@@ -199,8 +199,8 @@ export class FamilyTreeAccessRequestService {
             invitationTokenHash: hashToken(invitationToken),
             invitationExpiresAt: new Date(Date.now() + INVITATION_LIFETIME_MS),
             createdBy: objectId(actorId, "authenticated user ID"),
-            invitedEmail: invitedEmail ?? null,
-            invitedPhoneNumber: invitedPhoneNumber ?? null,
+            invitedEmail,
+            invitedPhoneNumber,
         }, DOMAIN_EVENTS.FAMILY_TREE_INVITATION_CREATED);
         return {
             requestId: request._id.toString(),
