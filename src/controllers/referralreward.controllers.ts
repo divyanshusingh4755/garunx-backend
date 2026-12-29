@@ -65,7 +65,10 @@ export const getReferralStats = async (req: Request, res: Response) => {
   }
 };
 
-export const getReferralHistory = async (req: Request, res: Response) => {
+export const getReferralHistory = async (
+  req: Request,
+  res: Response
+) => {
   try {
     const userId = getAuthenticatedUserId(req);
 
@@ -76,49 +79,97 @@ export const getReferralHistory = async (req: Request, res: Response) => {
       });
     }
 
-    const page = typeof req.query.page === "number" ? req.query.page : Number(req.query.page);
-    const limit = typeof req.query.limit === "number" ? req.query.limit : Number(req.query.limit);
+    const page = Number(req.query.page);
+    const limit = Number(req.query.limit);
 
-    const result = await ReferralRewardService.getReferralHistory(
-      userId,
-      Number.isInteger(page) && page > 0 ? page : 1,
-      Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20,
-    );
+    const searchTerm =
+      typeof req.query.searchTerm === "string"
+        ? req.query.searchTerm.trim()
+        : "";
+
+    const result =
+      await ReferralRewardService.getReferralHistory(
+        userId,
+
+        Number.isInteger(page) && page > 0
+          ? page
+          : 1,
+
+        Number.isInteger(limit) && limit > 0
+          ? Math.min(limit, 100)
+          : 20,
+
+        searchTerm,
+      );
 
     return res.status(200).json({
       success: true,
       ...result,
     });
+
   } catch (error: unknown) {
     return res.status(400).json({
       success: false,
-      message: getErrorMessage(error, "Failed to fetch referral history"),
+      message: getErrorMessage(
+        error,
+        "Failed to fetch referral history"
+      ),
     });
   }
 };
 
-export const getReferralRewards = async (req: Request, res: Response,) => {
+export const getReferralRewards = async (
+  req: Request,
+  res: Response
+) => {
   try {
-    const page = typeof req.query.page === "number" ? req.query.page : Number(req.query.page);
-    const limit = typeof req.query.limit === "number" ? req.query.limit : Number(req.query.limit);
-    const status = typeof req.query.status === "string" ? (req.query.status as RewardStatus) : undefined;
-    const userId = typeof req.query.userId === "string" ? req.query.userId : undefined;
+    const page = Number(req.query.page);
+    const limit = Number(req.query.limit);
 
-    const result = await ReferralRewardService.getReferralRewards(
-      userId,
-      Number.isInteger(page) && page > 0 ? page : 1,
-      Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20,
-      status,
-    );
+    const status =
+      typeof req.query.status === "string"
+        ? (req.query.status as RewardStatus)
+        : undefined;
+
+    const userId =
+      typeof req.query.userId === "string"
+        ? req.query.userId
+        : undefined;
+
+    const searchTerm =
+      typeof req.query.searchTerm === "string"
+        ? req.query.searchTerm.trim()
+        : "";
+
+    const result =
+      await ReferralRewardService.getReferralRewards(
+        userId,
+
+        Number.isInteger(page) && page > 0
+          ? page
+          : 1,
+
+        Number.isInteger(limit) && limit > 0
+          ? Math.min(limit, 100)
+          : 20,
+
+        status,
+
+        searchTerm,
+      );
 
     return res.status(200).json({
       success: true,
       ...result,
     });
+
   } catch (error: unknown) {
     return res.status(400).json({
       success: false,
-      message: getErrorMessage(error, "Failed to fetch referral rewards"),
+      message: getErrorMessage(
+        error,
+        "Failed to fetch referral rewards"
+      ),
     });
   }
 };

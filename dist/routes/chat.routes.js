@@ -7,6 +7,7 @@ import { getMessages, getUnreadCount, sendMessage, uploadChatImages, getUnreadCo
 import { ChatMessageType } from "../models/chatmessage.model.js";
 import { chatImageUpload } from "../middleware/chatImageUpload.js";
 import { requireActiveChatParticipant } from "../middleware/chatParticipant.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 const router = Router();
 const conversationIdValidation = [
     param("conversationId").isMongoId().withMessage("Invalid conversation ID"),
@@ -17,9 +18,19 @@ const bookingIdValidation = [
     validate,
 ];
 const getMessagesValidation = [
-    param("conversationId").isMongoId().withMessage("Invalid conversation ID"),
-    query("cursor").optional().isMongoId().withMessage("Invalid message cursor"),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
+    param("conversationId")
+        .isMongoId()
+        .withMessage("Invalid conversation ID"),
+    optionalSearchValidation("searchTerm", 200),
+    query("cursor")
+        .optional()
+        .isMongoId()
+        .withMessage("Invalid message cursor"),
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("Limit must be between 1 and 100")
+        .toInt(),
     validate,
 ];
 const sendMessageValidation = [

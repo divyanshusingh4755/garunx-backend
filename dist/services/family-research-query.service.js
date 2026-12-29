@@ -5,6 +5,8 @@ import { Role } from "../types/rbac.js";
 import { HttpError } from "../utils/httpError.js";
 import { resolveCustomerFamilyTreeAccess } from "./resolve-customer-family-tree-access.service.js";
 import { FamilyMember } from "../models/family-member.model.js";
+import { User } from "../models/user.model.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 export class FamilyResearchQueryService {
     static async sanitizeResearchResponse(request, accessCache) {
         const customerId = String(request.customerId);
@@ -151,6 +153,196 @@ export class FamilyResearchQueryService {
         }
         return filter;
     }
+    // Build administrative research search conditions.
+    static async buildAdminSearchFilter(params) {
+        const searchTerm = params.searchTerm?.trim();
+        if (!searchTerm) {
+            return {};
+        }
+        if (searchTerm.length > 120) {
+            throw new HttpError(400, "Search term cannot exceed 120 characters");
+        }
+        const regex = new RegExp(escapeRegex(searchTerm), "i");
+        const customerFilter = {
+            $or: [
+                { fullName: regex },
+                { email: regex },
+                { phoneNumber: regex },
+                { userReference: regex },
+            ],
+        };
+        const memberFilter = {
+            fullName: regex,
+            isDeleted: false,
+            ...(params.treeOwnerId
+                ? {
+                    ownerId: this.toObjectId(params.treeOwnerId, "tree owner ID"),
+                }
+                : {}),
+        };
+        const bookingFilter = {
+            bookingReference: regex,
+        };
+        const [matchingCustomers, matchingMembers, matchingBookings,] = await Promise.all([
+            User.find(customerFilter)
+                .select("_id")
+                .lean(),
+            FamilyMember.find(memberFilter)
+                .select("_id")
+                .lean(),
+            Booking.find(bookingFilter)
+                .select("_id")
+                .lean(),
+        ]);
+        const conditions = [
+            // Research information.
+            { relationshipToMember: regex },
+            { description: regex },
+            { status: regex },
+            // Payment information.
+            { "payment.status": regex },
+            { "payment.orderId": regex },
+            // Refund information.
+            { "refund.refundId": regex },
+            { "refund.status": regex },
+            // Related customer.
+            {
+                customerId: {
+                    $in: matchingCustomers.map(customer => customer._id),
+                },
+            },
+            // Related family member.
+            {
+                relatedToMemberId: {
+                    $in: matchingMembers.map(member => member._id),
+                },
+            },
+            // Related booking.
+            {
+                bookingId: {
+                    $in: matchingBookings.map(booking => booking._id),
+                },
+            },
+        ];
+        // Exact MongoDB identifier search.
+        if (/^[a-fA-F0-9]{24}$/.test(searchTerm)) {
+            const objectId = new Types.ObjectId(searchTerm);
+            conditions.push({ _id: objectId }, { customerId: objectId }, { treeOwnerId: objectId }, { bookingId: objectId }, { relatedToMemberId: objectId }, { "refund.walletTransactionId": objectId });
+        }
+        return {
+            $or: conditions,
+        };
+    }
+    // Build customer/coordinator research search conditions.
+    static async buildMySearchFilter(actor, params) {
+        const searchTerm = params.searchTerm?.trim() ?? "";
+        if (!searchTerm) {
+            return {};
+        }
+        if (searchTerm.length > 120) {
+            throw new HttpError(400, "Search term cannot exceed 120 characters");
+        }
+        const regex = new RegExp(escapeRegex(searchTerm), "i");
+        // Allow display-style status searches.
+        // Example: "In Progress" -> "In_Progress".
+        const enumRegex = new RegExp(escapeRegex(searchTerm.replace(/\s+/g, "_")), "i");
+        // Fields already visible in customer/coordinator
+        // research responses.
+        const conditions = [
+            {
+                status: enumRegex,
+            },
+            {
+                "payment.status": enumRegex,
+            },
+            {
+                "payment.orderId": regex,
+            },
+            {
+                "payment.paymentMethod": regex,
+            },
+            {
+                "payment.provider": regex,
+            },
+            {
+                "refund.status": enumRegex,
+            },
+        ];
+        // Exact visible identifier search.
+        if (/^[a-fA-F0-9]{24}$/.test(searchTerm)) {
+            const objectId = new Types.ObjectId(searchTerm);
+            conditions.push({
+                _id: objectId,
+            }, {
+                bookingId: objectId,
+            }, {
+                "refund.walletTransactionId": objectId,
+            });
+        }
+        // Sensitive family information is searchable only
+        // by customers with verified family tree access.
+        if (actor.actorRole === Role.USER) {
+            let authorizedOwnerId = null;
+            try {
+                const access = await resolveCustomerFamilyTreeAccess(actor.actorId);
+                if (access.hasFamilyTree &&
+                    access.type !== "NONE") {
+                    authorizedOwnerId = access.ownerId;
+                }
+            }
+            catch {
+                // Fail closed:
+                // do not search sensitive family information
+                // when access cannot be verified.
+                authorizedOwnerId = null;
+            }
+            if (authorizedOwnerId &&
+                Types.ObjectId.isValid(authorizedOwnerId)) {
+                const ownerObjectId = new Types.ObjectId(authorizedOwnerId);
+                // Search only active members of the
+                // currently authorized family tree.
+                const matchingMembers = await FamilyMember.find({
+                    ownerId: ownerObjectId,
+                    isDeleted: false,
+                    fullName: regex,
+                })
+                    .select("_id")
+                    .lean();
+                const matchingMemberIds = matchingMembers.map(member => member._id);
+                const familyConditions = [
+                    {
+                        relationshipToMember: enumRegex,
+                    },
+                    {
+                        description: regex,
+                    },
+                    {
+                        cancellationReason: regex,
+                    },
+                ];
+                if (matchingMemberIds.length > 0) {
+                    familyConditions.push({
+                        relatedToMemberId: {
+                            $in: matchingMemberIds,
+                        },
+                    }, {
+                        resultMemberId: {
+                            $in: matchingMemberIds,
+                        },
+                    });
+                }
+                // Family information must match only within
+                // the customer's currently authorized tree.
+                conditions.push({
+                    treeOwnerId: ownerObjectId,
+                    $or: familyConditions,
+                });
+            }
+        }
+        return {
+            $or: conditions,
+        };
+    }
     // Resolve user/coordinator read access
     static async resolveReadAccess(actor) {
         const actorObjectId = this.toObjectId(actor.actorId, "actor ID");
@@ -261,9 +453,16 @@ export class FamilyResearchQueryService {
     }
     // USER / COORDINATOR Get authorized research requests
     static async getMyRequests(actor, params) {
+        // Validate pagination before executing database
+        // queries for access and search.
+        this.getPagination(params);
+        // Mandatory access restrictions.
         const accessFilter = await this.resolveReadAccess(actor);
+        // Preserve existing customer/coordinator filters.
         const queryFilter = this.buildFilters({
-            ...(params.status !== undefined ? { status: params.status } : {}),
+            ...(params.status !== undefined
+                ? { status: params.status }
+                : {}),
             ...(params.paymentStatus !== undefined
                 ? { paymentStatus: params.paymentStatus }
                 : {}),
@@ -271,11 +470,17 @@ export class FamilyResearchQueryService {
                 ? { bookingId: params.bookingId }
                 : {}),
         });
+        const conditions = [
+            accessFilter,
+            queryFilter,
+        ];
+        // Apply search as an additional restriction.
+        if (params.searchTerm?.trim()) {
+            const searchFilter = await this.buildMySearchFilter(actor, params);
+            conditions.push(searchFilter);
+        }
         return this.listRequests({
-            $and: [
-                accessFilter,
-                queryFilter,
-            ],
+            $and: conditions,
         }, params, false);
     }
     // USER / COORDINATOR Get authorized request details
@@ -291,7 +496,16 @@ export class FamilyResearchQueryService {
     }
     // ADMIN Get all research requests
     static async getAdminRequests(params) {
-        const filter = this.buildFilters(params);
+        // Validate pagination before executing search queries.
+        this.getPagination(params);
+        const baseFilter = this.buildFilters(params);
+        const searchFilter = await this.buildAdminSearchFilter(params);
+        const filter = {
+            $and: [
+                baseFilter,
+                searchFilter,
+            ],
+        };
         return this.listRequests(filter, params, true);
     }
     // ADMIN Get research request details

@@ -8,6 +8,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type TierUpdate = {
   name?: string;
@@ -208,6 +209,9 @@ export class TierService {
           if (effectiveSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
         }
 
+        sortCriteria._id =
+          sortOrder === "desc" ? -1 : 1;
+
         try {
           const [data, total] = await Promise.all([Tier.find(query, projection).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
           Tier.countDocuments(query),
@@ -227,23 +231,6 @@ export class TierService {
     const uniqueTierIds = [...new Set(tierIds)];
     const tiers = await Tier.find({ _id: { $in: uniqueTierIds } }).select(["name", "tierReference", "isActive", "createdAt", "updatedAt"].join(" ")).sort({ createdAt: -1 }).lean();
     if (tiers.length === 0) { throw new Error("No tiers found for export"); }
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-
-      let stringValue = String(value);
-
-      // Prevent spreadsheet formula injection when CSV is opened in Excel/Sheets.
-      if (/^[=+\-@]/.test(stringValue)) {
-        stringValue = `'${stringValue}`;
-      }
-
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
-      }
-
-      return stringValue;
-    };
 
     const headers = ["Tier ID", "Name", "Tier Reference", "Status", "Created At", "Updated At"];
 

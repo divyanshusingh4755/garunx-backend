@@ -10,7 +10,56 @@ import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { Service } from "../models/service.model.js";
 import { Package } from "../models/package.model.js";
 import { Booking } from "../models/booking.model.js";
+import { escapeCsv } from "../utils/csv.js";
 export class CouponService {
+    static buildAvailableCouponSearchFilter(searchTerm) {
+        if (searchTerm !== undefined &&
+            typeof searchTerm !== "string") {
+            throw new Error("Search term must be a single string");
+        }
+        const normalizedSearchTerm = searchTerm?.trim() ?? "";
+        if (!normalizedSearchTerm) {
+            return null;
+        }
+        if (normalizedSearchTerm.length > 100) {
+            throw new Error("Search term cannot exceed 100 characters");
+        }
+        const regex = new RegExp(escapeRegex(normalizedSearchTerm), "i");
+        const enumRegex = new RegExp(escapeRegex(normalizedSearchTerm.replace(/\s+/g, "_")), "i");
+        const conditions = [
+            {
+                name: regex,
+            },
+            {
+                couponCode: regex,
+            },
+            {
+                applicableOn: enumRegex,
+            },
+            {
+                discountType: enumRegex,
+            },
+        ];
+        // Exact coupon ObjectId search.
+        if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+            conditions.push({
+                _id: new Types.ObjectId(normalizedSearchTerm),
+            });
+        }
+        // Exact numeric discount search.
+        if (/^\d+(?:\.\d+)?$/.test(normalizedSearchTerm)) {
+            const numericValue = Number(normalizedSearchTerm);
+            if (Number.isFinite(numericValue) &&
+                numericValue > 0) {
+                conditions.push({
+                    discount: numericValue,
+                });
+            }
+        }
+        return {
+            $or: conditions,
+        };
+    }
     static async validateCouponReferences(coupon) {
         if (coupon.applicableOn === "SERVICE") {
             const serviceIds = [...new Set((coupon.services ?? []).map((id) => id.toString()))];
@@ -210,6 +259,10 @@ export class CouponService {
                         sortCriteria.createdAt = -1;
                     }
                 }
+                sortCriteria = {
+                    ...sortCriteria,
+                    _id: -1,
+                };
                 try {
                     const [data, total] = await Promise.all([
                         Coupon.find(query, projection).populate("services", "name").populate("packages", "name").sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
@@ -345,41 +398,206 @@ export class CouponService {
             finalAmount: orderAmount - discountAmount,
         };
     }
-    static async getAvailableCoupons({ userId, serviceId, packageId, orderAmount }) {
+    static async getAvailableCoupons({ userId, serviceId, packageId, orderAmount, searchTerm, }) {
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
+        // Validate and normalize search before
+        // performing database operations.
+        const searchFilter = this.buildAvailableCouponSearchFilter(searchTerm);
         const isFirstOrder = await this.isUserFirstOrder(userId);
         const now = new Date();
+        const userObjectId = new Types.ObjectId(userId);
         const conditions = [
-            { isActive: true },
-            { $or: [{ validFrom: { $exists: false } }, { validFrom: null }, { validFrom: { $lte: now } }] },
-            { $or: [{ validTill: { $exists: false } }, { validTill: null }, { validTill: { $gte: now } }] },
-            { $or: [{ assignedUserId: { $exists: false } }, { assignedUserId: null }, { assignedUserId: new Types.ObjectId(userId) }] },
-            { $expr: { $or: [{ $eq: ["$usageLimit", 0] }, { $lt: ["$usedCount", "$usageLimit"] }] } },
+            // Coupon must be active.
+            {
+                isActive: true,
+            },
+            // Coupon validity start date.
+            {
+                $or: [
+                    {
+                        validFrom: {
+                            $exists: false,
+                        },
+                    },
+                    {
+                        validFrom: null,
+                    },
+                    {
+                        validFrom: {
+                            $lte: now,
+                        },
+                    },
+                ],
+            },
+            // Coupon validity end date.
+            {
+                $or: [
+                    {
+                        validTill: {
+                            $exists: false,
+                        },
+                    },
+                    {
+                        validTill: null,
+                    },
+                    {
+                        validTill: {
+                            $gte: now,
+                        },
+                    },
+                ],
+            },
+            // Coupon must be public or assigned
+            // to the authenticated customer.
+            {
+                $or: [
+                    {
+                        assignedUserId: {
+                            $exists: false,
+                        },
+                    },
+                    {
+                        assignedUserId: null,
+                    },
+                    {
+                        assignedUserId: userObjectId,
+                    },
+                ],
+            },
+            // Preserve existing usage limit conditions.
+            {
+                $expr: {
+                    $or: [
+                        {
+                            $eq: ["$usageLimit", 0],
+                        },
+                        {
+                            $lt: [
+                                "$usedCount",
+                                "$usageLimit",
+                            ],
+                        },
+                    ],
+                },
+            },
         ];
+        // Preserve first-order coupon eligibility.
         if (isFirstOrder === false) {
-            conditions.push({ $or: [{ isFirstOrderOnly: false }, { isFirstOrderOnly: { $exists: false } }] });
+            conditions.push({
+                $or: [
+                    {
+                        isFirstOrderOnly: false,
+                    },
+                    {
+                        isFirstOrderOnly: {
+                            $exists: false,
+                        },
+                    },
+                ],
+            });
         }
-        if (typeof orderAmount === "number" && Number.isFinite(orderAmount)) {
-            conditions.push({ minOrderAmount: { $lte: orderAmount } });
+        // Preserve minimum order amount filtering.
+        if (typeof orderAmount === "number" &&
+            Number.isFinite(orderAmount)) {
+            conditions.push({
+                minOrderAmount: {
+                    $lte: orderAmount,
+                },
+            });
         }
+        // Preserve service-specific applicability.
         if (serviceId) {
             if (!Types.ObjectId.isValid(serviceId)) {
                 throw new Error("Invalid service ID");
             }
-            conditions.push({ $or: [{ applicableOn: "ALL" }, { applicableOn: "SERVICE", services: new Types.ObjectId(serviceId) }, { applicableOn: "REFERRAL", assignedUserId: new Types.ObjectId(userId) }] });
+            conditions.push({
+                $or: [
+                    {
+                        applicableOn: "ALL",
+                    },
+                    {
+                        applicableOn: "SERVICE",
+                        services: new Types.ObjectId(serviceId),
+                    },
+                    {
+                        applicableOn: "REFERRAL",
+                        assignedUserId: userObjectId,
+                    },
+                ],
+            });
         }
         else if (packageId) {
+            // Preserve package-specific applicability.
             if (!Types.ObjectId.isValid(packageId)) {
                 throw new Error("Invalid package ID");
             }
-            conditions.push({ $or: [{ applicableOn: "ALL" }, { applicableOn: "PACKAGE", packages: new Types.ObjectId(packageId) }, { applicableOn: "REFERRAL", assignedUserId: new Types.ObjectId(userId) }] });
+            conditions.push({
+                $or: [
+                    {
+                        applicableOn: "ALL",
+                    },
+                    {
+                        applicableOn: "PACKAGE",
+                        packages: new Types.ObjectId(packageId),
+                    },
+                    {
+                        applicableOn: "REFERRAL",
+                        assignedUserId: userObjectId,
+                    },
+                ],
+            });
         }
         else {
-            conditions.push({ $or: [{ applicableOn: "ALL" }, { applicableOn: "REFERRAL", assignedUserId: new Types.ObjectId(userId) }, { applicableOn: "SERVICE" }, { applicableOn: "PACKAGE" }] });
+            // Preserve general available coupon listing.
+            conditions.push({
+                $or: [
+                    {
+                        applicableOn: "ALL",
+                    },
+                    {
+                        applicableOn: "REFERRAL",
+                        assignedUserId: userObjectId,
+                    },
+                    {
+                        applicableOn: "SERVICE",
+                    },
+                    {
+                        applicableOn: "PACKAGE",
+                    },
+                ],
+            });
         }
-        const coupons = await Coupon.find({ $and: conditions }).select(["name", "couponCode", "applicableOn", "services", "packages", "discount", "discountType", "validFrom", "validTill", "minOrderAmount", "maxDiscountAmount", "isFirstOrderOnly"].join(" ")).populate("services", "_id name").populate("packages", "_id name").sort({ createdAt: -1 }).lean();
+        // NEW: Apply search without replacing
+        // any existing eligibility condition.
+        if (searchFilter) {
+            conditions.push(searchFilter);
+        }
+        const coupons = await Coupon.find({
+            $and: conditions,
+        })
+            .select([
+            "name",
+            "couponCode",
+            "applicableOn",
+            "services",
+            "packages",
+            "discount",
+            "discountType",
+            "validFrom",
+            "validTill",
+            "minOrderAmount",
+            "maxDiscountAmount",
+            "isFirstOrderOnly",
+        ].join(" "))
+            .populate("services", "_id name")
+            .populate("packages", "_id name")
+            .sort({
+            createdAt: -1,
+            _id: -1,
+        })
+            .lean();
         return coupons;
     }
     static async exportCouponsToCsv(couponIds) {
@@ -393,20 +611,6 @@ export class CouponService {
         if (coupons.length === 0) {
             throw new Error("No coupons found for export");
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            // Prevent spreadsheet formula injection. CSV files are commonly opened in Excel / Google Sheets. Values beginning with these characters can otherwise be interpreted as formulas.
-            let stringValue = String(value);
-            if (/^[=+\-@]/.test(stringValue)) {
-                stringValue = `'${stringValue}`;
-            }
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
         const headers = [
             "Coupon Name",
             "Coupon Code",

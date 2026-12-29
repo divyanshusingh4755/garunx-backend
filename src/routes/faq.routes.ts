@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { Role } from "../types/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const FAQ_TYPES = ["User", "Coordinator", "User_Query", "Coordinator_Query"] as const;
 const SORT_FIELDS = ["displayOrder", "createdAt", "updatedAt", "name", "faqType", "isActive", "relevance"] as const;
@@ -54,20 +55,73 @@ const updateFaqValidation = [
 ];
 
 const listFaqValidation = [
-  query("faqType").optional().isIn(FAQ_TYPES).withMessage("Invalid FAQ type"),
-  query("isActive").optional().isBoolean().withMessage("isActive must be true or false"),
-  query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer").toInt(),
-  query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100").toInt(),
-  query("sortBy").optional().isIn(SORT_FIELDS).withMessage("Invalid sort field"),
-  query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
+  optionalSearchValidation("searchTerm", 200),
+
+  query("faqType")
+    .optional()
+    .isIn(FAQ_TYPES)
+    .withMessage("Invalid FAQ type"),
+
+  query("isActive")
+    .optional()
+    .isBoolean()
+    .withMessage("isActive must be true or false"),
+
+  query("page")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("page must be a positive integer")
+    .toInt(),
+
+  query("limit")
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage("limit must be between 1 and 100")
+    .toInt(),
+
+  query("sortBy")
+    .optional()
+    .isIn(SORT_FIELDS)
+    .withMessage("Invalid sort field"),
+
+  query("sortOrder")
+    .optional()
+    .isIn(["asc", "desc"])
+    .withMessage("sortOrder must be asc or desc"),
+
   validate,
 ];
 
 const publicFaqValidation = [
-  query("faqType").optional().isIn(FAQ_TYPES).withMessage("Invalid FAQ type"),
-  query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer").toInt(), query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100").toInt(),
-  query("sortBy").optional().isIn(SORT_FIELDS).withMessage("Invalid sort field"),
-  query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
+  optionalSearchValidation("searchTerm", 200),
+
+  query("faqType")
+    .optional()
+    .isIn(FAQ_TYPES)
+    .withMessage("Invalid FAQ type"),
+
+  query("page")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("page must be a positive integer")
+    .toInt(),
+
+  query("limit")
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage("limit must be between 1 and 100")
+    .toInt(),
+
+  query("sortBy")
+    .optional()
+    .isIn(SORT_FIELDS)
+    .withMessage("Invalid sort field"),
+
+  query("sortOrder")
+    .optional()
+    .isIn(["asc", "desc"])
+    .withMessage("sortOrder must be asc or desc"),
+
   validate,
 ];
 
@@ -95,7 +149,21 @@ router.get("/public", publicFaqValidation, getPublicFaqs);
 
 // ADMIN - STATIC ROUTES
 router.get("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("faq.read"), listFaqValidation, getAllFaqs);
-router.post("/export", authenticate, auditAdmin("admin.faq.export_faqs_csv", "faq"), authorizeRoles(Role.ADMIN), requirePermission("faq.read"), exportFaqsValidation, exportFaqsCsv);
+
+router.post(
+  "/export",
+  authenticate,
+  auditAdmin(
+    "admin.faq.export_faqs_csv",
+    "faq"
+  ),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("faq.read"),
+  requirePermission("faq.export"),
+  exportFaqsValidation,
+  exportFaqsCsv
+);
+
 router.post("/", authenticate, auditAdmin("admin.faq.create_faq", "faq"), authorizeRoles(Role.ADMIN), requirePermission("faq.create"), createFaqValidation, createFaq);
 
 // ADMIN - SPECIFIC FAQ ACTIONS

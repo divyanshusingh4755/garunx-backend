@@ -3,6 +3,7 @@ import { Branding, } from "../models/branding.model.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 class BrandingService {
     static async getAppTheme() {
         return RedisCacheService.getOrSet({
@@ -72,18 +73,6 @@ class BrandingService {
         // Preserve the same order in which the frontend selected the records.
         const brandingMap = new Map(brandingRecords.map((branding) => [branding._id.toString(), branding]));
         const orderedBranding = uniqueBrandingIds.map((brandingId) => brandingMap.get(brandingId)).filter((branding) => Boolean(branding));
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            // Protect against spreadsheet formula injection.
-            const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-            if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-                return `"${safeValue.replace(/"/g, '""')}"`;
-            }
-            return safeValue;
-        };
         const formatDate = (value) => {
             if (!value) {
                 return "";

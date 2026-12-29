@@ -4,6 +4,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type FaqType = "User" | "Coordinator" | "User_Query" | "Coordinator_Query";
 
@@ -121,7 +122,6 @@ export class FAQService {
 
         let projection: ProjectionSpecification = {};
         let sortCriteria: SortSpecification;
-
         if (isTextSearch && effectiveSortBy === "relevance") {
           projection = { score: { $meta: "textScore" } };
           sortCriteria = { score: { $meta: "textScore" } };
@@ -129,6 +129,11 @@ export class FAQService {
           sortCriteria = { [effectiveSortBy]: sortOrder === "desc" ? -1 : 1 };
           if (effectiveSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
         }
+
+        sortCriteria = {
+          ...sortCriteria,
+          _id: -1,
+        };
 
         try {
           const [data, total,] = await Promise.all([
@@ -168,21 +173,6 @@ export class FAQService {
     // Preserve the same order in which IDs were received from frontend.
     const faqMap = new Map(faqs.map((faq) => [faq._id.toString(), faq,]));
     const orderedFaqs = uniqueFaqIds.map((faqId) => faqMap.get(faqId)).filter((faq): faq is NonNullable<typeof faq> => Boolean(faq));
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-
-      const stringValue = String(value);
-
-      // Protect spreadsheet applications from formula injection.
-      const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-
-      if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-        return `"${safeValue.replace(/"/g, '""')}"`;
-      }
-
-      return safeValue;
-    };
 
     const formatDate = (value: Date | string | null | undefined): string => {
       if (!value) { return ""; }

@@ -8,6 +8,7 @@ import { User } from "../models/user.model.js";
 import { WalletService } from "./wallet.service.js";
 import { OutboxService } from "./outbox.service.js";
 import { DOMAIN_EVENTS } from "../events/domain-events.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 export class WithdrawalService {
     static round(value) {
         return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -387,6 +388,7 @@ export class WithdrawalService {
         return result;
     }
     // User / Coordinator List
+    // User / Coordinator List
     static async getMyWithdrawals(params) {
         this.validateOwnerRole(params.ownerRole);
         const ownerId = this.objectId(params.ownerId, "owner ID");
@@ -395,17 +397,83 @@ export class WithdrawalService {
         }
         const page = Math.max(1, Number(params.page) || 1);
         const limit = Math.min(100, Math.max(1, Number(params.limit) || 20));
-        const filter = { ownerId, ownerRole: params.ownerRole };
+        // Mandatory ownership restrictions.
+        const filter = {
+            ownerId,
+            ownerRole: params.ownerRole,
+        };
+        // Existing status filter.
         if (params.status) {
             filter.status = params.status;
         }
-        ;
+        // Normalize search.
+        const normalizedSearchTerm = params.searchTerm?.trim() ?? "";
+        if (normalizedSearchTerm.length > 100) {
+            throw new Error("Search term cannot exceed 100 characters");
+        }
+        // Apply search before pagination.
+        if (normalizedSearchTerm) {
+            const regex = new RegExp(escapeRegex(normalizedSearchTerm), "i");
+            const enumRegex = new RegExp(escapeRegex(normalizedSearchTerm.replace(/\s+/g, "_")), "i");
+            const searchConditions = [
+                {
+                    status: enumRegex,
+                },
+                {
+                    paymentReference: regex,
+                },
+                {
+                    paymentMethod: enumRegex,
+                },
+                {
+                    "destinationSnapshot.type": enumRegex,
+                },
+            ];
+            // Exact withdrawal request ID.
+            if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+                searchConditions.push({
+                    _id: new Types.ObjectId(normalizedSearchTerm),
+                });
+            }
+            // Exact withdrawal amount.
+            if (/^\d+(?:\.\d{1,2})?$/.test(normalizedSearchTerm)) {
+                const amount = Number(normalizedSearchTerm);
+                if (Number.isFinite(amount) &&
+                    amount > 0) {
+                    searchConditions.push({
+                        amount,
+                    });
+                }
+            }
+            filter.$and = [
+                {
+                    $or: searchConditions,
+                },
+            ];
+        }
         const [withdrawals, total] = await Promise.all([
-            WithdrawalRequest.find(filter).select("-adminNotes").sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
-            WithdrawalRequest.countDocuments(filter)
+            WithdrawalRequest.find(filter)
+                .select("-adminNotes")
+                .sort({
+                createdAt: -1,
+                _id: -1,
+            })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
+            WithdrawalRequest.countDocuments(filter),
         ]);
-        const safeWithdrawals = withdrawals.map((withdrawal) => this.sanitizeWithdrawalForOwner(withdrawal));
-        return { data: safeWithdrawals, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+        // Preserve existing owner response sanitization.
+        const safeWithdrawals = withdrawals.map(withdrawal => this.sanitizeWithdrawalForOwner(withdrawal));
+        return {
+            data: safeWithdrawals,
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit),
+            },
+        };
     }
     // User / Coordinator detail
     static async getMyWithdrawalById(params) {
@@ -420,6 +488,7 @@ export class WithdrawalService {
         return this.sanitizeWithdrawalForOwner(withdrawal);
     }
     // Admin list
+    // Admin list
     static async getAllWithdrawals(params) {
         if (params.status) {
             this.validateStatus(params.status);
@@ -427,19 +496,68 @@ export class WithdrawalService {
         if (params.ownerRole) {
             this.validateOwnerRole(params.ownerRole);
         }
-        ;
         const page = Math.max(1, Number(params.page) || 1);
         const limit = Math.min(100, Math.max(1, Number(params.limit) || 20));
+        const skip = (page - 1) * limit;
         const filter = {};
+        // Existing status filter
         if (params.status) {
             filter.status = params.status;
         }
+        // Existing owner role filter
         if (params.ownerRole) {
             filter.ownerRole = params.ownerRole;
         }
-        ;
+        // Existing owner ID filter
         if (params.ownerId) {
             filter.ownerId = this.objectId(params.ownerId, "owner ID");
+        }
+        // Server-side search
+        const normalizedSearch = params.searchTerm?.trim();
+        if (normalizedSearch) {
+            const regex = new RegExp(escapeRegex(normalizedSearch), "i");
+            // Search the related User collection.
+            const matchingOwners = await User.find({
+                $or: [
+                    { fullName: regex },
+                    { email: regex },
+                    { phoneNumber: regex },
+                    { userReference: regex },
+                ],
+            })
+                .select("_id")
+                .lean();
+            const searchConditions = [
+                {
+                    ownerId: {
+                        $in: matchingOwners.map((owner) => owner._id),
+                    },
+                },
+                { status: regex },
+                { ownerRole: regex },
+            ];
+            // Search exact withdrawal MongoDB ID.
+            if (/^[a-fA-F0-9]{24}$/.test(normalizedSearch)) {
+                searchConditions.push({
+                    _id: new Types.ObjectId(normalizedSearch),
+                });
+            }
+            // Preserve partial withdrawal ID search
+            // previously available on the frontend.
+            if (/^[a-fA-F0-9]{1,23}$/.test(normalizedSearch)) {
+                searchConditions.push({
+                    $expr: {
+                        $regexMatch: {
+                            input: {
+                                $toString: "$_id",
+                            },
+                            regex: escapeRegex(normalizedSearch),
+                            options: "i",
+                        },
+                    },
+                });
+            }
+            filter.$or = searchConditions;
         }
         const sortOrder = params.sortOrder === "asc" ? 1 : -1;
         const [withdrawals, total] = await Promise.all([
@@ -449,13 +567,24 @@ export class WithdrawalService {
                 .populate("processingBy", "fullName email userReference")
                 .populate("paidBy", "fullName email userReference")
                 .populate("rejectedBy", "fullName email userReference")
-                .sort({ requestedAt: sortOrder })
-                .skip((page - 1) * limit)
+                .sort({
+                requestedAt: sortOrder,
+                _id: sortOrder,
+            })
+                .skip(skip)
                 .limit(limit)
                 .lean(),
-            WithdrawalRequest.countDocuments(filter)
+            WithdrawalRequest.countDocuments(filter),
         ]);
-        return { data: withdrawals, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+        return {
+            data: withdrawals,
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit),
+            },
+        };
     }
     // Admin detail
     static async getWithdrawalById(withdrawalRequestId) {

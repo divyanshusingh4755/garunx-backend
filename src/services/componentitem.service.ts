@@ -5,6 +5,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type CreateComponentItemInput = {
   name: string;
@@ -127,6 +128,8 @@ export class ComponentItemService {
           if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
         }
 
+        sortCriteria._id = -1;
+
         const [componentItems, total] = await Promise.all([
           ComponentItem.find(query, projection).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
           ComponentItem.countDocuments(query),
@@ -182,18 +185,6 @@ export class ComponentItemService {
     if (componentItems.length === 0) {
       throw createHttpError("No component items found for export", 404);
     }
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) {
-        return "";
-      }
-
-      const stringValue = String(value);
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
-      }
-      return stringValue;
-    };
 
     const headers = ["Component Item ID", "Name", "Price", "Active", "Created At", "Updated At"];
 

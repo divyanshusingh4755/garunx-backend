@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { BookingService, type CoordinatorBookingView } from "../services/booking.service.js";
 import { mapRoleToReassignmentRole } from "../utils/mapRole.js";
 import { CoordinatorSelectionConfigService } from "../services/coordinator-selection-config.service.js";
+import { HttpError } from "../utils/httpError.js";
 
 export const paymentWebhooks = async (req: Request, res: Response) => {
   try {
@@ -352,7 +353,10 @@ export const expirePayments = async (req: Request, res: Response) => {
   }
 };
 
-export const getMyBookings = async (req: Request, res: Response) => {
+export const getMyBookings = async (
+  req: Request,
+  res: Response
+) => {
   try {
     const userId = req.user?.userId;
 
@@ -363,15 +367,37 @@ export const getMyBookings = async (req: Request, res: Response) => {
       });
     }
 
-    const { status, page, limit, sortBy, sortOrder } = req.query;
+    const {
+      status,
+      page,
+      limit,
+      sortBy,
+      sortOrder,
+      searchTerm,
+    } = req.query;
+
+    const normalizedSearchTerm =
+      typeof searchTerm === "string"
+        ? searchTerm.trim()
+        : "";
 
     const result = await BookingService.getMyBookings({
       userId,
+
       status: status as string,
+
       page: Number(page) || 1,
+
       limit: Number(limit) || 20,
+
       sortBy: (sortBy as string) || "createdAt",
-      sortOrder: (sortOrder as "asc" | "desc") || "desc",
+
+      sortOrder:
+        (sortOrder as "asc" | "desc") || "desc",
+
+      ...(normalizedSearchTerm && {
+        searchTerm: normalizedSearchTerm,
+      }),
     });
 
     return res.status(200).json({
@@ -668,7 +694,10 @@ export const requestReassignment = async (req: Request, res: Response) => {
 };
 
 // Coordinator booking list. Views: - REQUESTS: Pending booking requests awaiting coordinator response - BOOKINGS: Accepted, ongoing, completed, or cancelled bookings
-export const getCoordinatorBookingList = async (req: Request, res: Response) => {
+export const getCoordinatorBookingList = async (
+  req: Request,
+  res: Response
+) => {
   try {
     const coordinatorId = req.user?.userId;
 
@@ -679,33 +708,80 @@ export const getCoordinatorBookingList = async (req: Request, res: Response) => 
       });
     }
 
-    const { view, status, page, limit, sortBy, sortOrder } = req.query;
+    const {
+      view,
+      status,
+      page,
+      limit,
+      sortBy,
+      sortOrder,
+      searchTerm,
+    } = req.query;
 
-    const normalizedView = String(view ?? "").trim().toUpperCase() as CoordinatorBookingView;
+    const normalizedView = String(view ?? "")
+      .trim()
+      .toUpperCase() as CoordinatorBookingView;
 
-    if (!["REQUESTS", "BOOKINGS"].includes(normalizedView)) {
+    if (
+      !["REQUESTS", "BOOKINGS"].includes(normalizedView)
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid view. Allowed values are REQUESTS and BOOKINGS",
+        message:
+          "Invalid view. Allowed values are REQUESTS and BOOKINGS",
       });
     }
 
-    const normalizedSortOrder = sortOrder === "asc" || sortOrder === "desc" ? sortOrder : normalizedView === "REQUESTS" ? "desc" : "asc";
+    const normalizedSearchTerm =
+      typeof searchTerm === "string"
+        ? searchTerm.trim()
+        : "";
 
-    const result = await BookingService.getCoordinatorBookingList({
-      coordinatorId,
-      view: normalizedView,
-      ...(typeof status === "string" && status.trim() && { status: status.trim() }),
-      page: typeof page === "string" ? Number(page) : 1,
-      limit: typeof limit === "string" ? Number(limit) : 20,
-      ...(typeof sortBy === "string" && sortBy.trim() && { sortBy: sortBy.trim() }),
-      sortOrder: normalizedSortOrder,
-    });
+    const normalizedSortOrder =
+      sortOrder === "asc" || sortOrder === "desc"
+        ? sortOrder
+        : normalizedView === "REQUESTS"
+          ? "desc"
+          : "asc";
+
+    const result =
+      await BookingService.getCoordinatorBookingList({
+        coordinatorId,
+
+        view: normalizedView,
+
+        ...(normalizedSearchTerm && {
+          searchTerm: normalizedSearchTerm,
+        }),
+
+        ...(typeof status === "string" &&
+          status.trim() && {
+          status: status.trim(),
+        }),
+
+        page:
+          typeof page === "string"
+            ? Number(page)
+            : 1,
+
+        limit:
+          typeof limit === "string"
+            ? Number(limit)
+            : 20,
+
+        ...(typeof sortBy === "string" &&
+          sortBy.trim() && {
+          sortBy: sortBy.trim(),
+        }),
+
+        sortOrder: normalizedSortOrder,
+      });
 
     return res.status(200).json({
       success: true,
       view: result.view,
       data: result.data,
+
       pagination: {
         total: result.total,
         currentPage: result.page,
@@ -716,7 +792,9 @@ export const getCoordinatorBookingList = async (req: Request, res: Response) => 
   } catch (error: any) {
     return res.status(400).json({
       success: false,
-      message: error.message || "Failed to fetch coordinator booking list",
+      message:
+        error.message ||
+        "Failed to fetch coordinator booking list",
     });
   }
 };
@@ -1224,6 +1302,77 @@ export const exportBookingsCsv = async (req: Request, res: Response) => {
   } catch (error: any) {
     const status = typeof error?.statusCode === "number" ? error.statusCode : error?.message === "No bookings found for export" ? 404 : 400;
     return res.status(status).json({ success: false, message: error.message || "Failed to export bookings" });
+  }
+};
+
+export const exportBookingPaymentsCsv = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const { bookingIds } = req.body as {
+      bookingIds: string[];
+    };
+
+    const result =
+      await BookingService
+        .exportBookingPaymentsToCsv(
+          bookingIds
+        );
+
+    const date =
+      new Date().toISOString().slice(0, 10);
+
+    res.setHeader(
+      "Content-Type",
+      "text/csv; charset=utf-8"
+    );
+
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="booking-payments-${date}.csv"`
+    );
+
+    res.setHeader(
+      "Cache-Control",
+      "private, no-store"
+    );
+
+    res.setHeader(
+      "X-Content-Type-Options",
+      "nosniff"
+    );
+
+    res.setHeader(
+      "X-Export-Count",
+      String(result.total)
+    );
+
+    return res
+      .status(200)
+      .send("\uFEFF" + result.csv);
+
+  } catch (error: unknown) {
+
+    if (error instanceof HttpError) {
+      return res
+        .status(error.statusCode)
+        .json({
+          success: false,
+          message: error.message,
+        });
+    }
+
+    console.error(
+      "Booking payments export failed:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        "Failed to export booking payments",
+    });
   }
 };
 

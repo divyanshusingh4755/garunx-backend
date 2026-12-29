@@ -2,6 +2,7 @@ import { Booking } from "../models/booking.model.js";
 import { Wallet } from "../models/wallet.model.js";
 import { WalletTransaction } from "../models/wallet-transaction.model.js";
 import { WithdrawalRequest } from "../models/withdrawal-request.model.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 // Amounts are INR. Half-paise tolerance avoids binary floating point noise.
 const mismatch = (a, b) => ({ $cond: [{ $and: [{ $isNumber: a }, { $isNumber: b }] }, { $gt: [{ $abs: { $subtract: [a, b] } }, 0.005] }, true] });
 const different = (a, b) => ({ $ne: [{ $ifNull: [a, null] }, { $ifNull: [b, null] }] });
@@ -10,10 +11,83 @@ const lookup = (from, localField, foreignField, as) => ({ $lookup: { from, local
 const finish = (checks, fields) => [
     { $set: { issues: { $concatArrays: checks } } }, { $match: { "issues.0": { $exists: true } } }, { $project: { ...fields, issues: 1 } }
 ];
+const reconciliationSearchFields = {
+    wallets: [
+        "_id",
+        "ownerId",
+        "ownerRole",
+    ],
+    withdrawals: [
+        "_id",
+        "walletId",
+        "ownerId",
+        "status",
+        "transactionId",
+    ],
+    refunds: [
+        "_id",
+        "bookingReference",
+        "refundId",
+        "transactionId",
+    ],
+    bookings: [
+        "_id",
+        "bookingReference",
+        "transactionId",
+    ],
+    ledger: [
+        "_id",
+        "walletId",
+        "bookingId",
+        "withdrawalRequestId",
+        "type",
+    ],
+    duplicates: [
+        "_id",
+        "transactionId",
+    ],
+};
+const buildReconciliationSearchStage = (category, searchTerm) => {
+    const normalizedTerm = searchTerm.trim();
+    const regex = escapeRegex(normalizedTerm);
+    const issueRegex = escapeRegex(normalizedTerm.replace(/\s+/g, "_"));
+    const fields = reconciliationSearchFields[category] ?? [];
+    return {
+        $match: {
+            $or: [
+                {
+                    issues: {
+                        $regex: issueRegex,
+                        $options: "i",
+                    },
+                },
+                ...fields.map(field => ({
+                    $expr: {
+                        $regexMatch: {
+                            input: {
+                                $convert: {
+                                    input: `$${field}`,
+                                    to: "string",
+                                    onError: "",
+                                    onNull: "",
+                                },
+                            },
+                            regex,
+                            options: "i",
+                        },
+                    },
+                })),
+            ],
+        },
+    };
+};
 export async function getAdminReconciliation(req, res) {
     const category = String(req.query.category || "wallets"), page = Number(req.query.page || 1), limit = Number(req.query.limit || 17);
     if (!Number.isInteger(page) || page < 1 || page > 100000 || !Number.isInteger(limit) || limit < 1 || limit > 100)
         return res.status(400).json({ success: false, message: "Invalid pagination" });
+    const searchTerm = typeof req.query.searchTerm === "string"
+        ? req.query.searchTerm.trim()
+        : "";
     const tx = WalletTransaction.collection.name, wd = WithdrawalRequest.collection.name, wa = Wallet.collection.name, bk = Booking.collection.name;
     let pipeline;
     let model;
@@ -62,12 +136,55 @@ export async function getAdminReconciliation(req, res) {
         default: return res.status(400).json({ success: false, message: "Unknown reconciliation category" });
     }
     try {
-        const [result] = await model.aggregate([...pipeline, { $facet: { data: [{ $sort: { _id: 1, refundId: 1 } }, { $skip: (page - 1) * limit }, { $limit: limit }], count: [{ $count: "total" }] } }]).option({ maxTimeMS: 20000, allowDiskUse: true });
-        return res.json({ success: true, data: result?.data ?? [], total: result?.count?.[0]?.total ?? 0, page, asOf: new Date() });
+        const searchStages = searchTerm
+            ? [
+                buildReconciliationSearchStage(category, searchTerm),
+            ]
+            : [];
+        const [result] = await model.aggregate([
+            ...pipeline,
+            ...searchStages,
+            {
+                $facet: {
+                    data: [
+                        {
+                            $sort: {
+                                _id: 1,
+                                refundId: 1,
+                            },
+                        },
+                        {
+                            $skip: (page - 1) * limit,
+                        },
+                        {
+                            $limit: limit,
+                        },
+                    ],
+                    count: [
+                        {
+                            $count: "total",
+                        },
+                    ],
+                },
+            },
+        ]).option({
+            maxTimeMS: 20000,
+            allowDiskUse: true,
+        });
+        return res.json({
+            success: true,
+            data: result?.data ?? [],
+            total: result?.count?.[0]?.total ?? 0,
+            page,
+            asOf: new Date(),
+        });
     }
     catch (error) {
         console.error("Reconciliation failed", error);
-        return res.status(500).json({ success: false, message: "Unable to complete reconciliation check" });
+        return res.status(500).json({
+            success: false,
+            message: "Unable to complete reconciliation check",
+        });
     }
 }
 //# sourceMappingURL=admin-reconciliation.controller.js.map

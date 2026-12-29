@@ -7,6 +7,9 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import {
+  optionalSearchValidation,
+} from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -44,6 +47,7 @@ const toggleTierStatusValidation = [
 ];
 
 const publicTierListValidation = [
+  optionalSearchValidation("searchTerm", 100),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
   query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer"),
   query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
@@ -51,6 +55,7 @@ const publicTierListValidation = [
 ];
 
 const adminTierListValidation = [
+  optionalSearchValidation("searchTerm", 100),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
   query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer"),
   query("isActive").optional().isIn(["true", "false"]).withMessage("isActive must be true or false"),
@@ -70,7 +75,21 @@ router.get("/", publicTierListValidation, getAllTier);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("tier.read"), adminTierListValidation, getAllTierAdmin);
-router.post("/export", authenticate, auditAdmin("admin.tier.export_tiers_csv", "tier"), authorizeRoles(Role.ADMIN), requirePermission("tier.export"), exportTiersValidation, exportTiersCsv);
+
+router.post(
+  "/export",
+  authenticate,
+  auditAdmin(
+    "admin.componentitem.export_component_items_csv",
+    "componentitem"
+  ),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("component_item.read"),
+  requirePermission("component_item.export"),
+  exportTiersValidation,
+  exportTiersCsv
+);
+
 router.post("/", authenticate, auditAdmin("admin.tier.create_tier", "tier"), authorizeRoles(Role.ADMIN), requirePermission("tier.create"), createTierValidation, createTier);
 
 // ADMIN - SPECIFIC ID ACTIONS

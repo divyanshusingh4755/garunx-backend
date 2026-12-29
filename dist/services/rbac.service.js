@@ -1,4 +1,4 @@
-import { isCapability } from "../config/rbac-capabilities.js";
+import { isCapability, isProtectedCapability, } from "../config/rbac-capabilities.js";
 import { AuthorizationPolicy } from "../models/authorization-policy.model.js";
 import { Types } from "mongoose";
 import { Permission } from "../models/permission.model.js";
@@ -8,7 +8,44 @@ import { Role } from "../types/rbac.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 export class RbacService {
+    static async validateAssignablePermissions(permissions) {
+        if (!Array.isArray(permissions) ||
+            permissions.length > 1000) {
+            throw new Error("Invalid permission IDs");
+        }
+        if (permissions.some(id => typeof id !== "string" ||
+            !/^[a-fA-F0-9]{24}$/.test(id))) {
+            throw new Error("One or more permission IDs are invalid");
+        }
+        const uniquePermissionIds = [
+            ...new Set(permissions.map(id => id.toLowerCase())),
+        ];
+        if (uniquePermissionIds.length === 0) {
+            return [];
+        }
+        const foundPermissions = await Permission.find({
+            _id: {
+                $in: uniquePermissionIds,
+            },
+            isActive: true,
+        })
+            .select("_id key")
+            .lean();
+        if (foundPermissions.length !==
+            uniquePermissionIds.length) {
+            throw new Error("One or more permissions are invalid or inactive");
+        }
+        const protectedPermissions = foundPermissions.filter(permission => isProtectedCapability(permission.key));
+        if (protectedPermissions.length > 0) {
+            throw new Error("Protected permissions cannot be assigned to ordinary roles: " +
+                protectedPermissions
+                    .map(permission => permission.key)
+                    .join(", "));
+        }
+        return uniquePermissionIds;
+    }
     static async assertRoleManagementAllowed(user) {
         if (user.role !== Role.ADMIN) {
             throw new Error("RBAC roles can only be managed for admin users");
@@ -167,13 +204,7 @@ export class RbacService {
         if (existingRole) {
             throw new Error("Role with this key already exists");
         }
-        const uniquePermissionIds = [...new Set(permissions)];
-        if (uniquePermissionIds.length > 0) {
-            const foundPermissions = await Permission.find({ _id: { $in: uniquePermissionIds }, isActive: true }).select("_id").lean();
-            if (foundPermissions.length !== uniquePermissionIds.length) {
-                throw new Error("One or more permissions are invalid or inactive");
-            }
-        }
+        const uniquePermissionIds = await this.validateAssignablePermissions(permissions);
         const permissionObjectIds = uniquePermissionIds.map((id) => new Types.ObjectId(id));
         const role = await RbacRole.create({
             name: name.trim(),
@@ -291,17 +322,21 @@ export class RbacService {
         if (role.isSystem || role.key === "SUPER_ADMIN") {
             throw new Error("System role permissions cannot be modified");
         }
-        const uniquePermissionIds = [...new Set(permissions)];
-        const foundPermissions = await Permission.find({ _id: { $in: uniquePermissionIds }, isActive: true }).select("_id").lean();
-        if (foundPermissions.length !== uniquePermissionIds.length) {
-            throw new Error("One or more permissions are invalid or inactive");
+        const uniquePermissionIds = await this.validateAssignablePermissions(permissions);
+        if (uniquePermissionIds.length === 0) {
+            throw new Error("At least one permission is required");
         }
-        const existingPermissionIds = new Set(role.permissions.map((permissionId) => permissionId.toString()));
-        const permissionsToAdd = uniquePermissionIds.filter((permissionId) => !existingPermissionIds.has(permissionId));
-        if (permissionsToAdd.length > 0) {
-            role.permissions.push(...permissionsToAdd.map((permissionId) => new Types.ObjectId(permissionId)));
-            await role.save();
-        }
+        await RbacRole.updateOne({
+            _id: role._id,
+            isSystem: false,
+            key: { $ne: "SUPER_ADMIN" },
+        }, {
+            $addToSet: {
+                permissions: {
+                    $each: uniquePermissionIds.map(id => new Types.ObjectId(id)),
+                },
+            },
+        });
         const updatedRole = await RbacRole.findById(roleId).populate({ path: "permissions", select: "name key module description isActive" }).lean();
         await this.invalidateRoleCaches(roleId);
         return updatedRole;
@@ -313,6 +348,7 @@ export class RbacService {
         if (!Types.ObjectId.isValid(permissionId)) {
             throw new Error("Invalid permission ID");
         }
+        permissionId = permissionId.toLowerCase();
         const role = await RbacRole.findById(roleId);
         if (!role) {
             throw new Error("Role not found");
@@ -324,8 +360,15 @@ export class RbacService {
         if (!hasPermission) {
             throw new Error("Permission is not assigned to this role");
         }
-        role.permissions = role.permissions.filter((id) => id.toString() !== permissionId);
-        await role.save();
+        await RbacRole.updateOne({
+            _id: role._id,
+            isSystem: false,
+            key: { $ne: "SUPER_ADMIN" },
+        }, {
+            $pull: {
+                permissions: new Types.ObjectId(permissionId),
+            },
+        });
         await this.invalidateRoleCaches(roleId);
         return RbacRole.findById(roleId).populate({ path: "permissions", select: "name key module description isActive" }).lean();
     }
@@ -341,7 +384,17 @@ export class RbacService {
         if (user.role !== Role.ADMIN) {
             throw new Error("RBAC roles can only be assigned to admin users");
         }
-        const uniqueRoleIds = [...new Set(roleIds)];
+        if (!Array.isArray(roleIds) ||
+            roleIds.length > 1000) {
+            throw new Error("Invalid role IDs");
+        }
+        if (roleIds.some(id => typeof id !== "string" ||
+            !/^[a-fA-F0-9]{24}$/.test(id))) {
+            throw new Error("One or more role IDs are invalid");
+        }
+        const uniqueRoleIds = [
+            ...new Set(roleIds.map(id => id.toLowerCase())),
+        ];
         const roles = await RbacRole.find({ _id: { $in: uniqueRoleIds }, isActive: true, isSystem: false, key: { $ne: "SUPER_ADMIN" } }).select("_id").lean();
         if (roles.length !== uniqueRoleIds.length) {
             throw new Error("One or more roles are invalid, inactive, or cannot be assigned");
@@ -378,6 +431,7 @@ export class RbacService {
         if (!Types.ObjectId.isValid(roleId)) {
             throw new Error("Invalid role ID");
         }
+        roleId = roleId.toLowerCase();
         const user = await User.findById(userId);
         if (!user) {
             throw new Error("User not found");
@@ -440,18 +494,6 @@ export class RbacService {
         // Keep output order the same as the roleIds received from frontend.
         const roleMap = new Map(roles.map((role) => [role._id.toString(), role]));
         const orderedRoles = uniqueRoleIds.map((roleId) => roleMap.get(roleId)).filter((role) => role !== undefined);
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            // CSV formula injection protection. Excel may interpret cells beginning with =, +, -, or @ as formulas.
-            const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-            if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-                return `"${safeValue.replace(/"/g, '""')}"`;
-            }
-            return safeValue;
-        };
         const headers = ["Role ID", "Role Name", "Role Key", "Description", "Active", "System Role", "Permission Count", "Permission Names", "Permission Keys", "Permission Modules", "Created At", "Updated At"];
         const rows = orderedRoles.map((role) => {
             const permissions = Array.isArray(role.permissions) ? role.permissions : [];

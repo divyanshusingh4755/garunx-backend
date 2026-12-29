@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation, } from "../utils/searchValidation.js";
 const router = Router();
 const packageIdValidation = [
     param("packageId").isMongoId().withMessage("Invalid package ID"),
@@ -67,16 +68,26 @@ const removeTierValidation = [
     validate,
 ];
 const exportPackagesValidation = [
-    body("packageIds").isArray({ min: 1 }).withMessage("packageIds must be a non-empty array"),
-    body("packageIds.*").isMongoId().withMessage("Each package ID must be valid"),
+    body("packageIds")
+        .isArray({
+        min: 1,
+        max: 1000,
+    })
+        .withMessage("packageIds must contain between 1 and 1000 package IDs"),
+    body("packageIds.*")
+        .isString()
+        .withMessage("Each package ID must be a string")
+        .bail()
+        .isMongoId()
+        .withMessage("Each package ID must be valid"),
     validate,
 ];
 // PUBLIC / GENERAL
-router.get("/", getAllPackages);
-router.get("/getPackagesByLocation", getPackagesByLocation);
+router.get("/", optionalSearchValidation("searchTerm", 100), validate, getAllPackages);
+router.get("/getPackagesByLocation", optionalSearchValidation("searchTerm", 200), validate, getPackagesByLocation);
 // ADMIN - STATIC ROUTES
-router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.read"), getAllPackagesAdmin);
-router.post("/export", authenticate, auditAdmin("admin.package.export_packages_to_csv", "package"), authorizeRoles(Role.ADMIN), requirePermission("package.read"), exportPackagesValidation, exportPackagesToCsv);
+router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.read"), optionalSearchValidation("searchTerm", 100), validate, getAllPackagesAdmin);
+router.post("/export", authenticate, auditAdmin("admin.package.export_packages_to_csv", "package"), authorizeRoles(Role.ADMIN), requirePermission("package.read"), requirePermission("package.export"), exportPackagesValidation, exportPackagesToCsv);
 router.post("/", authenticate, auditAdmin("admin.package.create_package", "package"), authorizeRoles(Role.ADMIN), requirePermission("package.create"), packageValidation, createPackage);
 // ADMIN - PREFIXED PACKAGE ROUTES
 router.get("/admin/:packageId/full", authenticate, authorizeRoles(Role.ADMIN), requirePermission("package.read"), packageIdValidation, getFullPackageAdmin);

@@ -16,14 +16,35 @@ import { DEVICE_PLATFORMS } from "../models/notification-device.model.js";
 import { registerNotificationDevice, unregisterNotificationDevice } from "../controllers/notification-device.controller.js";
 import { getMyNotificationPreferences, updateMyNotificationPreferences } from "../controllers/notification-preference.controller.js";
 import { NOTIFICATION_CATEGORIES, NOTIFICATION_PREFERENCE_MODES } from "../models/notification-template.model.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
 const getMyNotificationsValidation = [
-    query("page").optional().isInt({ min: 1 }).withMessage("Page must be a positive integer").toInt(),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
-    query("isRead").optional().isBoolean().withMessage("isRead must be a boolean"),
-    query("type").optional().isIn(NOTIFICATION_TYPES).withMessage("Invalid notification type"),
+    query("page")
+        .optional()
+        .isInt({ min: 1 })
+        .withMessage("Page must be a positive integer")
+        .toInt(),
+
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("Limit must be between 1 and 100")
+        .toInt(),
+
+    optionalSearchValidation("searchTerm", 200),
+
+    query("isRead")
+        .optional()
+        .isBoolean()
+        .withMessage("isRead must be a boolean"),
+
+    query("type")
+        .optional()
+        .isIn(NOTIFICATION_TYPES)
+        .withMessage("Invalid notification type"),
+
     validate,
 ];
 
@@ -194,27 +215,203 @@ router.post("/admin/send", authenticate, auditAdmin("admin.notification.send_adm
 router.post("/admin/templates", authenticate, auditAdmin("admin.notification.create_notification_template", "notification"), authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), createNotificationTemplateValidation, createNotificationTemplate);
 router.get("/admin/templates", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), getNotificationTemplatesValidation, getNotificationTemplates);
 
-// Email monitoring: same admin role and sending permission as the existing retry API.
-const emailMonitorAccess = [authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.send")];
-const emailMonitorPagination = [
-    query("page").optional().isString().bail().isInt({ min: 1, max: 10000 }).toInt(),
-    query("limit").optional().isString().bail().isInt({ min: 1, max: 100 }).toInt(),
+// Shared authentication for administrative email monitoring.
+// Each endpoint defines its own RBAC capabilities.
+
+const emailMonitorAccess = [
+    authenticate,
+    authorizeRoles(Role.ADMIN),
 ];
-router.get("/admin/email-logs", ...emailMonitorAccess, ...emailMonitorPagination,
-    query("days").optional().isString().bail().isInt({ min: 1, max: 180 }).toInt(),
-    query("status").optional().isString().isIn([...EMAIL_LOG_STATUSES]),
-    query("kind").optional().isString().isIn([...EMAIL_LOG_KINDS]),
-    query("notificationId").optional().isString().bail().isMongoId(),
-    query("templateCode").optional().isString().matches(/^[A-Z0-9_]{1,100}$/),
-    validate, getEmailLogs);
-router.get("/admin/email-failures", ...emailMonitorAccess, ...emailMonitorPagination, validate, getEmailFailures);
-router.get("/admin/email-health", ...emailMonitorAccess, getEmailHealth);
-router.post("/admin/email-health/verify", ...emailMonitorAccess, auditAdmin("admin.notification.verify_email_smtp", "notification"), verifyEmailSMTP);
-router.post("/admin/email-logs/:id/retry", ...emailMonitorAccess, auditAdmin("admin.notification.retry_external_email", "notification", "id"), notificationIdValidation, retryExternalEmail);
+
+const emailMonitorPagination = [
+    query("page")
+        .optional()
+        .isString()
+        .bail()
+        .isInt({
+            min: 1,
+            max: 10000,
+        })
+        .toInt(),
+
+    query("limit")
+        .optional()
+        .isString()
+        .bail()
+        .isInt({
+            min: 1,
+            max: 100,
+        })
+        .toInt(),
+];
+
+const emailMonitorSearchValidation = [
+    optionalSearchValidation("searchTerm", 100),
+];
+
+router.get(
+    "/admin/email-logs",
+
+    ...emailMonitorAccess,
+
+    requirePermission(
+        "notifications.email_logs_read"
+    ),
+
+    ...emailMonitorPagination,
+    ...emailMonitorSearchValidation,
+
+    query("days")
+        .optional()
+        .isString()
+        .bail()
+        .isInt({
+            min: 1,
+            max: 180,
+        })
+        .toInt(),
+
+    query("status")
+        .optional()
+        .isString()
+        .isIn([...EMAIL_LOG_STATUSES]),
+
+    query("kind")
+        .optional()
+        .isString()
+        .isIn([...EMAIL_LOG_KINDS]),
+
+    query("notificationId")
+        .optional()
+        .isString()
+        .bail()
+        .isMongoId(),
+
+    query("templateCode")
+        .optional()
+        .isString()
+        .matches(/^[A-Z0-9_]{1,100}$/),
+
+    validate,
+    getEmailLogs
+);
+
+router.get(
+    "/admin/email-failures",
+
+    ...emailMonitorAccess,
+
+    requirePermission(
+        "notifications.email_logs_read"
+    ),
+
+    ...emailMonitorPagination,
+    ...emailMonitorSearchValidation,
+
+    validate,
+
+    getEmailFailures
+);
+router.get(
+    "/admin/email-health",
+
+    ...emailMonitorAccess,
+
+    requirePermission(
+        "notifications.email_health_read"
+    ),
+
+    getEmailHealth
+);
+
+router.post(
+    "/admin/email-logs/:id/retry",
+
+    ...emailMonitorAccess,
+
+    requirePermission(
+        "notifications.email_logs_read"
+    ),
+
+    requirePermission(
+        "notifications.email_retry"
+    ),
+
+    auditAdmin(
+        "admin.notification.retry_external_email",
+        "notification",
+        "id"
+    ),
+
+    notificationIdValidation,
+
+    retryExternalEmail
+);
+
+router.post(
+    "/admin/email-health/verify",
+
+    ...emailMonitorAccess,
+
+    requirePermission(
+        "notifications.email_health_read"
+    ),
+
+    requirePermission(
+        "notifications.email_health_verify"
+    ),
+
+    auditAdmin(
+        "admin.notification.verify_email_smtp",
+        "notification"
+    ),
+
+    verifyEmailSMTP
+);
 
 // Admin Routes - Specific Notification Actions
-router.post("/admin/:id/retry-push", authenticate, auditAdmin("admin.notification.retry_notification_push", "notification", "id"), authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), notificationIdValidation, retryNotificationPush);
-router.post("/admin/:id/retry-email", authenticate, auditAdmin("admin.notification.retry_notification_email", "notification", "id"), authorizeRoles(Role.ADMIN), requirePermission("notifications.send"), notificationIdValidation, retryNotificationEmail);
+router.post(
+    "/admin/:id/retry-push",
+
+    authenticate,
+
+    auditAdmin(
+        "admin.notification.retry_notification_push",
+        "notification",
+        "id"
+    ),
+
+    authorizeRoles(Role.ADMIN),
+
+    requirePermission(
+        "notifications.push_retry"
+    ),
+
+    notificationIdValidation,
+
+    retryNotificationPush
+);
+router.post(
+    "/admin/:id/retry-email",
+
+    authenticate,
+
+    auditAdmin(
+        "admin.notification.retry_notification_email",
+        "notification",
+        "id"
+    ),
+
+    authorizeRoles(Role.ADMIN),
+
+    requirePermission(
+        "notifications.email_retry"
+    ),
+
+    notificationIdValidation,
+
+    retryNotificationEmail
+);
 
 // Admin Routes - Template Detail / Update
 router.get("/admin/templates/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("notifications.manage_templates"), notificationTemplateIdValidation, getNotificationTemplateById);

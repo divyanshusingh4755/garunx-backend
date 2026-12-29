@@ -9,6 +9,7 @@ import { FamilyTreeDiscoveryService } from "../services/family-tree-discovery.se
 import { FamilyTreeMemberAccessService } from "../services/family-tree-member-access.service.js";
 import { resolveCustomerFamilyTreeAccess } from "../services/resolve-customer-family-tree-access.service.js";
 import { FamilyTreePermissionsService } from "../services/family-tree-permissions.service.js";
+import { HttpError } from "../utils/httpError.js";
 const getAuthenticatedUser = (req) => {
     const userId = req.user?.userId;
     const role = req.user?.role;
@@ -135,6 +136,9 @@ const resolveWholeTreeReadAccess = async (req) => {
     return access;
 };
 const getErrorStatusCode = (error, defaultStatusCode = 400) => {
+    if (error instanceof HttpError) {
+        return error.statusCode;
+    }
     if (!(error instanceof Error)) {
         return defaultStatusCode;
     }
@@ -436,14 +440,34 @@ export const deleteFamilyMember = async (req, res) => {
 export const getFamilyTreeActivities = async (req, res) => {
     try {
         const access = await resolveWholeTreeReadAccess(req);
-        const { action, familyMemberId, performedBy, bookingId, page, limit } = req.query;
+        const { action, familyMemberId, performedBy, bookingId, searchTerm, page, limit, } = req.query;
         const result = await FamilyTreeService.getFamilyTreeActivities(access.ownerId, {
-            ...(typeof action === "string" && { action, }),
-            ...(typeof familyMemberId === "string" && { familyMemberId }),
-            ...(typeof performedBy === "string" && { performedBy }),
-            ...(typeof bookingId === "string" && { bookingId }),
-            page: typeof page === "number" ? page : typeof page === "string" ? Number(page) : 1,
-            limit: typeof limit === "number" ? limit : typeof limit === "string" ? Number(limit) : 20,
+            ...(typeof action === "string" && {
+                action,
+            }),
+            ...(typeof familyMemberId === "string" && {
+                familyMemberId,
+            }),
+            ...(typeof performedBy === "string" && {
+                performedBy,
+            }),
+            ...(typeof bookingId === "string" && {
+                bookingId,
+            }),
+            ...(typeof searchTerm === "string" &&
+                searchTerm.trim() && {
+                searchTerm: searchTerm.trim(),
+            }),
+            page: typeof page === "number"
+                ? page
+                : typeof page === "string"
+                    ? Number(page)
+                    : 1,
+            limit: typeof limit === "number"
+                ? limit
+                : typeof limit === "string"
+                    ? Number(limit)
+                    : 20,
         });
         return res.status(200).json({
             success: true,
@@ -452,7 +476,9 @@ export const getFamilyTreeActivities = async (req, res) => {
         });
     }
     catch (error) {
-        return res.status(getErrorStatusCode(error, 500)).json({
+        return res
+            .status(getErrorStatusCode(error, 500))
+            .json({
             success: false,
             message: getErrorMessage(error, "Failed to fetch family tree activities"),
         });
@@ -462,10 +488,22 @@ export const getFamilyMemberActivities = async (req, res) => {
     try {
         const access = await resolveWholeTreeReadAccess(req);
         const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
-        const { page, limit } = req.query;
+        const { searchTerm, page, limit, } = req.query;
         const result = await FamilyTreeService.getFamilyMemberActivities(access.ownerId, familyMemberId, {
-            page: typeof page === "number" ? page : typeof page === "string" ? Number(page) : 1,
-            limit: typeof limit === "number" ? limit : typeof limit === "string" ? Number(limit) : 20,
+            ...(typeof searchTerm === "string" &&
+                searchTerm.trim() && {
+                searchTerm: searchTerm.trim(),
+            }),
+            page: typeof page === "number"
+                ? page
+                : typeof page === "string"
+                    ? Number(page)
+                    : 1,
+            limit: typeof limit === "number"
+                ? limit
+                : typeof limit === "string"
+                    ? Number(limit)
+                    : 20,
         });
         return res.status(200).json({
             success: true,
@@ -474,7 +512,9 @@ export const getFamilyMemberActivities = async (req, res) => {
         });
     }
     catch (error) {
-        return res.status(getErrorStatusCode(error, 500)).json({
+        return res
+            .status(getErrorStatusCode(error, 500))
+            .json({
             success: false,
             message: getErrorMessage(error, "Failed to fetch family member activities"),
         });
@@ -506,15 +546,24 @@ export const restoreFamilyMember = async (req, res) => {
 export const exportFamilyMembersCsv = async (req, res) => {
     try {
         const access = await resolveWholeTreeReadAccess(req);
-        const { memberIds } = req.body;
+        const { memberIds, } = req.body;
         const result = await FamilyTreeService.exportFamilyMembersToCsv(access.ownerId, memberIds);
-        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+        const timestamp = new Date()
+            .toISOString()
+            .replace(/[:.]/g, "-");
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="family-members-${timestamp}.csv"`);
-        return res.status(200).send(result.csv);
+        res.setHeader("Cache-Control", "private, no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("X-Export-Count", String(result.total));
+        return res
+            .status(200)
+            .send("\uFEFF" + result.csv);
     }
     catch (error) {
-        return res.status(getErrorStatusCode(error, 400)).json({
+        return res
+            .status(getErrorStatusCode(error, 400))
+            .json({
             success: false,
             message: getErrorMessage(error, "Failed to export family members"),
         });

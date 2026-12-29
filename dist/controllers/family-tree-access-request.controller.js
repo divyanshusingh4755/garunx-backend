@@ -91,7 +91,11 @@ export const requestFamilyTreeJoin = async (req, res) => {
 export const getPendingFamilyTreeJoinRequests = async (req, res) => {
     try {
         const actorId = authenticatedId(req);
-        const data = await FamilyTreeAccessRequestService.getPendingRequests(actorId);
+        const searchTerm = typeof req.query.searchTerm === "string"
+            ? req.query.searchTerm.trim()
+            : "";
+        const data = await FamilyTreeAccessRequestService
+            .getPendingRequests(actorId, searchTerm);
         return res.status(200).json({
             success: true,
             data,
@@ -104,13 +108,24 @@ export const getPendingFamilyTreeJoinRequests = async (req, res) => {
 export const getFamilyTreeJoinRequestHistory = async (req, res) => {
     try {
         const actorId = authenticatedId(req);
-        const { direction, status, page, limit } = req.query;
+        const { direction, status, page, limit, searchTerm, } = req.query;
         const result = await FamilyTreeAccessRequestService
             .getJoinRequestHistory(actorId, {
-            direction: typeof direction === "string" ? direction : "ALL",
-            status: typeof status === "string" ? status : "ALL",
-            page: page !== undefined ? Number(page) : 1,
-            limit: limit !== undefined ? Number(limit) : 20,
+            direction: typeof direction === "string"
+                ? direction
+                : "ALL",
+            status: typeof status === "string"
+                ? status
+                : "ALL",
+            page: page !== undefined
+                ? Number(page)
+                : 1,
+            limit: limit !== undefined
+                ? Number(limit)
+                : 20,
+            searchTerm: typeof searchTerm === "string"
+                ? searchTerm.trim()
+                : "",
         });
         return res.status(200).json({
             success: true,
@@ -162,8 +177,11 @@ export const requestDiscoveredFamilyTreeJoin = async (req, res) => {
 };
 export const getPendingFamilyTreeInvitations = async (req, res) => {
     try {
+        const searchTerm = typeof req.query.searchTerm === "string"
+            ? req.query.searchTerm.trim()
+            : "";
         const data = await FamilyTreeAccessRequestService
-            .getPendingInvitations(authenticatedId(req));
+            .getPendingInvitations(authenticatedId(req), searchTerm);
         return res.status(200).json({
             success: true,
             data,
@@ -175,12 +193,24 @@ export const getPendingFamilyTreeInvitations = async (req, res) => {
 };
 export const getFamilyTreeInvitationHistory = async (req, res) => {
     try {
-        const { direction, status, page, limit } = req.query;
-        const result = await FamilyTreeAccessRequestService.getInvitationHistory(authenticatedId(req), {
-            direction: typeof direction === "string" ? direction : "ALL",
-            status: typeof status === "string" ? status : "ALL",
-            page: page !== undefined ? Number(page) : 1,
-            limit: limit !== undefined ? Number(limit) : 20,
+        const { direction, status, page, limit, searchTerm, } = req.query;
+        const result = await FamilyTreeAccessRequestService
+            .getInvitationHistory(authenticatedId(req), {
+            direction: typeof direction === "string"
+                ? direction
+                : "ALL",
+            status: typeof status === "string"
+                ? status
+                : "ALL",
+            page: page !== undefined
+                ? Number(page)
+                : 1,
+            limit: limit !== undefined
+                ? Number(limit)
+                : 20,
+            searchTerm: typeof searchTerm === "string"
+                ? searchTerm.trim()
+                : "",
         });
         return res.status(200).json({
             success: true,

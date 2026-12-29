@@ -2,11 +2,23 @@ import { Types } from "mongoose";
 interface JoinRequestHistoryQuery {
     direction?: string;
     status?: string;
+    searchTerm?: string;
+    page?: number;
+    limit?: number;
+}
+interface InvitationHistoryQuery {
+    direction?: string;
+    status?: string;
+    searchTerm?: string;
     page?: number;
     limit?: number;
 }
 export declare class FamilyTreeAccessRequestService {
     private static invalidateTreeCaches;
+    private static normalizeSearchTerm;
+    private static buildJoinRequestSearchFilter;
+    private static buildInvitationSearchFilter;
+    private static filterVisibleAccessRequests;
     private static emitAccessEvent;
     private static createAccessRequest;
     private static getVerifiedInvitationContacts;
@@ -23,7 +35,7 @@ export declare class FamilyTreeAccessRequestService {
         invitationToken: string;
         expiresAt: Date | null | undefined;
     }>;
-    static getPendingInvitations(actorId: string): Promise<{
+    static getPendingInvitations(actorId: string, searchTerm?: string): Promise<{
         _id: Types.ObjectId;
         requestId: string;
         treeOwnerId: Types.ObjectId;
@@ -106,7 +118,7 @@ export declare class FamilyTreeAccessRequestService {
             hasPreviousPage: boolean;
         };
     }>;
-    static getPendingRequests(actorId: string): Promise<{
+    static getPendingRequests(actorId: string, searchTerm?: string): Promise<{
         _id: Types.ObjectId;
         requestId: string;
         treeOwnerId: Types.ObjectId;
@@ -145,7 +157,7 @@ export declare class FamilyTreeAccessRequestService {
     }[]>;
     static decideJoinRequest(ownerId: string, requestId: string, decision: "APPROVED" | "REJECTED", confirmedFamilyMemberId?: string): Promise<{
         requestId: string;
-        status: "APPROVED" | "REJECTED";
+        status: "REJECTED" | "APPROVED";
         familyMemberId: string | null;
         accessEnabled: boolean;
     }>;
@@ -181,12 +193,7 @@ export declare class FamilyTreeAccessRequestService {
         requestId: string;
         status: import("../models/family-tree-access-request.model.js").FamilyTreeAccessRequestStatus;
     }>;
-    static getInvitationHistory(actorId: string, query?: {
-        direction?: string;
-        status?: string;
-        page?: number;
-        limit?: number;
-    }): Promise<{
+    static getInvitationHistory(actorId: string, query?: InvitationHistoryQuery): Promise<{
         data: {
             _id: Types.ObjectId;
             requestId: string;

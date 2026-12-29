@@ -17,17 +17,20 @@ import { checkFamilyTreeIntegrity } from "../utils/family-tree-integrity.js";
 import { FamilyTreeMemberAccessService } from "./family-tree-member-access.service.js";
 import { resolveCustomerFamilyTreeAccess } from "./resolve-customer-family-tree-access.service.js";
 import { FamilyTreePermissionsService } from "./family-tree-permissions.service.js";
+import { escapeCsv } from "../utils/csv.js";
 
 export interface GetFamilyTreeActivitiesQuery {
   action?: string;
   familyMemberId?: string;
   performedBy?: string;
   bookingId?: string;
+  searchTerm?: string;
   page?: number;
   limit?: number;
 }
 
 export interface GetFamilyMemberActivitiesQuery {
+  searchTerm?: string;
   page?: number;
   limit?: number;
 }
@@ -120,6 +123,220 @@ const FAMILY_MEMBER_POPULATE_SELECT = "fullName relation gender dob lifeStatus d
 const AUDITABLE_FIELDS: Array<keyof UpdateFamilyMemberPayload> = ["fullName", "gender", "dob", "lifeStatus", "dateOfDeath", "nativeVillage", "state", "district", "caste", "gotra", "designatedPandit", "visitors", "profileImage", "notes",];
 
 class FamilyTreeService {
+  private static async buildActivitySearchFilter(
+    baseFilter: Record<string, unknown>,
+    searchTerm?: string
+  ): Promise<Record<string, unknown> | null> {
+
+    const normalizedSearchTerm =
+      searchTerm?.trim() ?? "";
+
+    if (!normalizedSearchTerm) {
+      return null;
+    }
+
+    if (normalizedSearchTerm.length > 120) {
+      throw new HttpError(
+        400,
+        "Search term cannot exceed 120 characters"
+      );
+    }
+
+    const regex = new RegExp(
+      this.escapeRegex(normalizedSearchTerm),
+      "i"
+    );
+
+    const enumRegex = new RegExp(
+      this.escapeRegex(
+        normalizedSearchTerm.replace(/\s+/g, "_")
+      ),
+      "i"
+    );
+
+    // Search fields stored directly in activity documents.
+    const searchConditions: Record<string, unknown>[] = [
+      {
+        action: enumRegex,
+      },
+      {
+        source: enumRegex,
+      },
+      {
+        performedByRole: enumRegex,
+      },
+      {
+        bookingReference: regex,
+      },
+      {
+        reason: regex,
+      },
+      {
+        "changes.field": regex,
+      },
+    ];
+
+    // Exact ObjectId search.
+    if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+      const objectId = new Types.ObjectId(
+        normalizedSearchTerm
+      );
+
+      searchConditions.push(
+        {
+          _id: objectId,
+        },
+        {
+          familyMemberId: objectId,
+        },
+        {
+          performedBy: objectId,
+        },
+        {
+          bookingId: objectId,
+        }
+      );
+    }
+
+    // Resolve related document IDs exclusively from
+    // the already-authorized activity dataset.
+    const [
+      familyMemberIds,
+      performedByIds,
+      bookingIds,
+    ] = await Promise.all([
+
+      FamilyTreeActivity.distinct(
+        "familyMemberId",
+        baseFilter
+      ),
+
+      FamilyTreeActivity.distinct(
+        "performedBy",
+        baseFilter
+      ),
+
+      FamilyTreeActivity.distinct(
+        "bookingId",
+        {
+          $and: [
+            baseFilter,
+            {
+              bookingId: {
+                $type: "objectId",
+              },
+            },
+          ],
+        }
+      ),
+
+    ]);
+
+    // Search only related records already associated
+    // with the authorized activity dataset.
+    const [
+      matchingMembers,
+      matchingUsers,
+      matchingBookings,
+    ] = await Promise.all([
+
+      familyMemberIds.length > 0
+        ? FamilyMember.find({
+          _id: {
+            $in: familyMemberIds,
+          },
+
+          $or: [
+            {
+              fullName: regex,
+            },
+            {
+              relation: enumRegex,
+            },
+          ],
+        })
+          .select("_id")
+          .lean()
+        : Promise.resolve([]),
+
+      performedByIds.length > 0
+        ? User.find({
+          _id: {
+            $in: performedByIds,
+          },
+
+          $or: [
+            {
+              fullName: regex,
+            },
+            {
+              userReference: regex,
+            },
+            {
+              role: enumRegex,
+            },
+          ],
+        })
+          .select("_id")
+          .lean()
+        : Promise.resolve([]),
+
+      bookingIds.length > 0
+        ? Booking.find({
+          _id: {
+            $in: bookingIds,
+          },
+
+          $or: [
+            {
+              bookingReference: regex,
+            },
+            {
+              status: enumRegex,
+            },
+          ],
+        })
+          .select("_id")
+          .lean()
+        : Promise.resolve([]),
+
+    ]);
+
+    if (matchingMembers.length > 0) {
+      searchConditions.push({
+        familyMemberId: {
+          $in: matchingMembers.map(
+            member => member._id
+          ),
+        },
+      });
+    }
+
+    if (matchingUsers.length > 0) {
+      searchConditions.push({
+        performedBy: {
+          $in: matchingUsers.map(
+            user => user._id
+          ),
+        },
+      });
+    }
+
+    if (matchingBookings.length > 0) {
+      searchConditions.push({
+        bookingId: {
+          $in: matchingBookings.map(
+            booking => booking._id
+          ),
+        },
+      });
+    }
+
+    return {
+      $or: searchConditions,
+    };
+  }
+
   private static treeMemberFilter(ownerId: string) {
     const userId = new Types.ObjectId(ownerId);
 
@@ -2040,52 +2257,132 @@ class FamilyTreeService {
     }
   }
 
-  static async getFamilyTreeActivities(ownerId: string, query: GetFamilyTreeActivitiesQuery) {
-    if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
+  static async getFamilyTreeActivities(
+    ownerId: string,
+    query: GetFamilyTreeActivitiesQuery
+  ) {
 
-    const { action, familyMemberId, performedBy, bookingId, page = 1, limit = 20 } = query;
-    const pageNumber = Number.isInteger(page) && page > 0 ? page : 1;
-    const limitNumber = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 20;
-    const skip = (pageNumber - 1) * limitNumber;
-    const filter: Record<string, unknown> = { ownerId: new Types.ObjectId(ownerId) };
+    if (!Types.ObjectId.isValid(ownerId)) {
+      throw new Error("Invalid family tree owner ID");
+    }
 
-    if (action) { filter.action = action; }
+    const {
+      action,
+      familyMemberId,
+      performedBy,
+      bookingId,
+      searchTerm,
+      page = 1,
+      limit = 20,
+    } = query;
 
+    const pageNumber =
+      Number.isInteger(page) && page > 0
+        ? page
+        : 1;
+
+    const limitNumber =
+      Number.isInteger(limit) && limit > 0
+        ? Math.min(100, limit)
+        : 20;
+
+    const skip =
+      (pageNumber - 1) * limitNumber;
+
+    if (!Number.isSafeInteger(skip)) {
+      throw new HttpError(
+        400,
+        "Invalid pagination"
+      );
+    }
+
+    // Mandatory owner scope.
+    const filter: Record<string, unknown> = {
+      ownerId: new Types.ObjectId(ownerId),
+    };
+
+    // Existing action filter.
+    if (action) {
+      filter.action = action;
+    }
+
+    // Existing family member filter.
     if (familyMemberId) {
-      if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
+      if (!Types.ObjectId.isValid(familyMemberId)) {
+        throw new Error("Invalid family member ID");
+      }
 
-      filter.familyMemberId = new Types.ObjectId(familyMemberId);
+      filter.familyMemberId =
+        new Types.ObjectId(familyMemberId);
     }
 
+    // Existing performed-by filter.
     if (performedBy) {
-      if (!Types.ObjectId.isValid(performedBy)) { throw new Error("Invalid performed-by user ID"); }
+      if (!Types.ObjectId.isValid(performedBy)) {
+        throw new Error("Invalid performed-by user ID");
+      }
 
-      filter.performedBy = new Types.ObjectId(performedBy);
+      filter.performedBy =
+        new Types.ObjectId(performedBy);
     }
 
+    // Existing booking filter.
     if (bookingId) {
-      if (!Types.ObjectId.isValid(bookingId)) { throw new Error("Invalid booking ID"); }
+      if (!Types.ObjectId.isValid(bookingId)) {
+        throw new Error("Invalid booking ID");
+      }
 
-      filter.bookingId = new Types.ObjectId(bookingId);
+      filter.bookingId =
+        new Types.ObjectId(bookingId);
     }
 
-    const [activities, totalActivities] = await Promise.all([
-      FamilyTreeActivity.find(filter)
-        .populate("familyMemberId", "fullName relation gender lifeStatus profileImage isDeleted")
-        .populate("performedBy", "fullName role userReference profileImage")
-        .populate("bookingId", "bookingReference status")
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limitNumber)
-        .lean(),
+    // Apply search without replacing existing filters.
+    const searchFilter =
+      await this.buildActivitySearchFilter(
+        filter,
+        searchTerm
+      );
 
-      FamilyTreeActivity.countDocuments(filter),
-    ]);
+    if (searchFilter) {
+      filter.$and = [
+        searchFilter,
+      ];
+    }
 
-    const totalPages = Math.ceil(totalActivities / limitNumber);
+    const [activities, totalActivities] =
+      await Promise.all([
+
+        FamilyTreeActivity.find(filter)
+          .populate(
+            "familyMemberId",
+            "fullName relation gender lifeStatus profileImage isDeleted"
+          )
+          .populate(
+            "performedBy",
+            "fullName role userReference profileImage"
+          )
+          .populate(
+            "bookingId",
+            "bookingReference status"
+          )
+          .sort({
+            createdAt: -1,
+            _id: -1,
+          })
+          .skip(skip)
+          .limit(limitNumber)
+          .lean(),
+
+        FamilyTreeActivity.countDocuments(filter),
+
+      ]);
+
+    const totalPages =
+      Math.ceil(totalActivities / limitNumber);
 
     return {
       activities,
+
       pagination: {
         currentPage: pageNumber,
         totalPages,
@@ -2097,41 +2394,118 @@ class FamilyTreeService {
     };
   }
 
-  static async getFamilyMemberActivities(ownerId: string, familyMemberId: string, query: GetFamilyMemberActivitiesQuery) {
-    if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
-    if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
+  static async getFamilyMemberActivities(
+    ownerId: string,
+    familyMemberId: string,
+    query: GetFamilyMemberActivitiesQuery
+  ) {
 
-    const { page = 1, limit = 20 } = query;
-    const pageNumber = Number.isInteger(page) && page > 0 ? page : 1;
-    const limitNumber = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 20;
-    const skip = (pageNumber - 1) * limitNumber;
+    if (!Types.ObjectId.isValid(ownerId)) {
+      throw new Error("Invalid family tree owner ID");
+    }
 
-    // Important: Do not filter FamilyMember by isDeleted here. A deleted member must still have an accessible audit timeline.
-    const familyMember = await FamilyMember.findOne({ _id: new Types.ObjectId(familyMemberId), ownerId: new Types.ObjectId(ownerId) })
-      .select("fullName relation gender lifeStatus profileImage isDeleted deletedAt deletionReason")
+    if (!Types.ObjectId.isValid(familyMemberId)) {
+      throw new Error("Invalid family member ID");
+    }
+
+    const {
+      searchTerm,
+      page = 1,
+      limit = 20,
+    } = query;
+
+    const pageNumber =
+      Number.isInteger(page) && page > 0
+        ? page
+        : 1;
+
+    const limitNumber =
+      Number.isInteger(limit) && limit > 0
+        ? Math.min(100, limit)
+        : 20;
+
+    const skip =
+      (pageNumber - 1) * limitNumber;
+
+    if (!Number.isSafeInteger(skip)) {
+      throw new HttpError(
+        400,
+        "Invalid pagination"
+      );
+    }
+
+    const ownerObjectId =
+      new Types.ObjectId(ownerId);
+
+    const familyMemberObjectId =
+      new Types.ObjectId(familyMemberId);
+
+    // IMPORTANT:
+    // Deleted members must retain their audit history.
+    // Do not add isDeleted: false to this query.
+    const familyMember = await FamilyMember.findOne({
+      _id: familyMemberObjectId,
+      ownerId: ownerObjectId,
+    })
+      .select(
+        "fullName relation gender lifeStatus profileImage isDeleted deletedAt deletionReason"
+      )
       .lean();
 
-    if (!familyMember) { throw new Error("Family member not found"); }
+    if (!familyMember) {
+      throw new Error("Family member not found");
+    }
 
-    const filter = { ownerId: new Types.ObjectId(ownerId), familyMemberId: new Types.ObjectId(familyMemberId) };
+    // Mandatory owner and family member scope.
+    const filter: Record<string, unknown> = {
+      ownerId: ownerObjectId,
+      familyMemberId: familyMemberObjectId,
+    };
 
-    const [activities, totalActivities] = await Promise.all([
-      FamilyTreeActivity.find(filter)
-        .populate("performedBy", "fullName role userReference profileImage")
-        .populate("bookingId", "bookingReference status")
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limitNumber)
-        .lean(),
+    // Apply search only within this member's history.
+    const searchFilter =
+      await this.buildActivitySearchFilter(
+        filter,
+        searchTerm
+      );
 
-      FamilyTreeActivity.countDocuments(filter),
-    ]);
+    if (searchFilter) {
+      filter.$and = [
+        searchFilter,
+      ];
+    }
 
-    const totalPages = Math.ceil(totalActivities / limitNumber);
+    const [activities, totalActivities] =
+      await Promise.all([
+
+        FamilyTreeActivity.find(filter)
+          .populate(
+            "performedBy",
+            "fullName role userReference profileImage"
+          )
+          .populate(
+            "bookingId",
+            "bookingReference status"
+          )
+          .sort({
+            createdAt: -1,
+            _id: -1,
+          })
+          .skip(skip)
+          .limit(limitNumber)
+          .lean(),
+
+        FamilyTreeActivity.countDocuments(filter),
+
+      ]);
+
+    const totalPages =
+      Math.ceil(totalActivities / limitNumber);
 
     return {
       familyMember,
       activities,
+
       pagination: {
         currentPage: pageNumber,
         totalPages,
@@ -2447,15 +2821,49 @@ class FamilyTreeService {
   }
 
   static async exportFamilyMembersToCsv(ownerId: string, memberIds: string[]) {
-    if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
-    if (!Array.isArray(memberIds) || memberIds.length === 0) { throw new Error("At least one family member ID is required"); }
-    if (memberIds.length > 1000) { throw new Error("A maximum of 1000 family members can be exported at once"); }
-
-    const uniqueMemberIds = [...new Set(memberIds),];
-
-    for (const memberId of uniqueMemberIds) {
-      if (!Types.ObjectId.isValid(memberId)) { throw new Error("Invalid family member ID"); }
+    if (
+      typeof ownerId !== "string" ||
+      !/^[a-fA-F0-9]{24}$/.test(ownerId)
+    ) {
+      throw new Error(
+        "Invalid family tree owner ID"
+      );
     }
+
+    if (
+      !Array.isArray(memberIds) ||
+      memberIds.length === 0
+    ) {
+      throw new Error(
+        "At least one family member ID is required"
+      );
+    }
+
+    if (memberIds.length > 1000) {
+      throw new Error(
+        "A maximum of 1000 family members can be exported at once"
+      );
+    }
+
+    if (
+      memberIds.some(
+        memberId =>
+          typeof memberId !== "string" ||
+          !/^[a-fA-F0-9]{24}$/.test(memberId)
+      )
+    ) {
+      throw new Error(
+        "Invalid family member ID"
+      );
+    }
+
+    const uniqueMemberIds = [
+      ...new Set(
+        memberIds.map(
+          memberId => memberId.toLowerCase()
+        )
+      ),
+    ];
 
     const ownerObjectId = new Types.ObjectId(ownerId);
     const memberObjectIds = uniqueMemberIds.map((memberId) => new Types.ObjectId(memberId));
@@ -2475,23 +2883,26 @@ class FamilyTreeService {
     if (members.length !== uniqueMemberIds.length) { throw new Error("One or more family members not found for export"); }
 
     // Keep CSV rows in the same order as IDs received from frontend.
-    const memberMap = new Map(members.map((member) => [member._id.toString(), member,]));
-    const orderedMembers = uniqueMemberIds.map((memberId) => memberMap.get(memberId)).filter((member): member is NonNullable<typeof member> => Boolean(member));
+    const memberMap = new Map(
+      members.map(member => [
+        member._id.toString(),
+        member,
+      ])
+    );
 
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
+    const orderedMembers = uniqueMemberIds.map(
+      memberId => {
+        const member = memberMap.get(memberId);
 
-      const stringValue = String(value);
+        if (!member) {
+          throw new Error(
+            "One or more family members not found for export"
+          );
+        }
 
-      // Prevent CSV formula injection when the generated file is opened in Excel / Google Sheets.
-      const safeValue = /^(?:[\t\r\n]|\s*[=+\-@])/.test(stringValue) ? `'${stringValue}` : stringValue;
-
-      if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-        return `"${safeValue.replace(/"/g, '""')}"`;
+        return member;
       }
-
-      return safeValue;
-    };
+    );
 
     const formatDate = (value: Date | string | null | undefined): string => {
       if (!value) { return ""; }
@@ -2550,8 +2961,18 @@ class FamilyTreeService {
     },
     );
 
-    const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(",")),].join("\n");
-    return { csv, total: orderedMembers.length };
+    const csv = [
+      headers.map(escapeCsv).join(","),
+
+      ...rows.map(
+        row => row.map(escapeCsv).join(",")
+      ),
+    ].join("\r\n");
+
+    return {
+      csv,
+      total: orderedMembers.length,
+    };
   }
 }
 

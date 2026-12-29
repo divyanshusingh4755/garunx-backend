@@ -72,7 +72,14 @@ export const getMyWalletTransactions = async (req: Request, res: Response) => {
             })
         }
 
-        const { page, limit, type, direction, sortOrder } = req.query;
+        const {
+            page,
+            limit,
+            type,
+            direction,
+            sortOrder,
+            searchTerm,
+        } = req.query;
         const parsedPage: number = parsePositiveInteger(page, 1);
         const parsedLimit: number = parsePositiveInteger(limit, 20, 100);
 
@@ -82,11 +89,26 @@ export const getMyWalletTransactions = async (req: Request, res: Response) => {
             {
                 page: parsedPage,
                 limit: parsedLimit,
-                ...(typeof type === "string" && type.trim() ? { type: type.trim() } : {}),
-                ...(typeof direction === "string" && direction.trim() ? { direction: direction.trim() } : {}),
-                sortOrder: (sortOrder as "asc" | "desc") || "desc"
+
+                ...(typeof searchTerm === "string" &&
+                    searchTerm.trim()
+                    ? { searchTerm: searchTerm.trim() }
+                    : {}),
+
+                ...(typeof type === "string" &&
+                    type.trim()
+                    ? { type: type.trim() }
+                    : {}),
+
+                ...(typeof direction === "string" &&
+                    direction.trim()
+                    ? { direction: direction.trim() }
+                    : {}),
+
+                sortOrder:
+                    (sortOrder as "asc" | "desc") || "desc",
             }
-        )
+        );
 
         return res.status(200).json({
             success: true,

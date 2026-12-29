@@ -213,6 +213,14 @@ export const getMyReviews = async (req: Request, res: Response) => {
     if (req.query.rating !== undefined) { params.rating = Number(req.query.rating); }
     if (typeof req.query.direction === "string") { params.direction = req.query.direction as ReviewDirection; }
 
+    if (typeof req.query.searchTerm === "string") {
+      const searchTerm = req.query.searchTerm.trim();
+
+      if (searchTerm) {
+        params.searchTerm = searchTerm;
+      }
+    }
+
     const result = await ReviewService.getMyReviews(params);
 
     return res.status(200).json({
@@ -254,6 +262,14 @@ export const getMyReceivedReviews = async (req: Request, res: Response) => {
       params.rating = Number(req.query.rating);
     }
 
+    if (typeof req.query.searchTerm === "string") {
+      const searchTerm = req.query.searchTerm.trim();
+
+      if (searchTerm) {
+        params.searchTerm = searchTerm;
+      }
+    }
+
     const result = await ReviewService.getMyReceivedReviews(params);
 
     return res.status(200).json({
@@ -284,6 +300,14 @@ export const getCoordinatorReviews = async (req: Request, res: Response) => {
     };
 
     if (req.query.rating !== undefined) { params.rating = Number(req.query.rating); }
+
+    if (typeof req.query.searchTerm === "string") {
+      const searchTerm = req.query.searchTerm.trim();
+
+      if (searchTerm) {
+        params.searchTerm = searchTerm;
+      }
+    }
 
     const result = await ReviewService.getCoordinatorReviews(params);
 

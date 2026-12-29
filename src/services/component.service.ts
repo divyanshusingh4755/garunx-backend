@@ -7,6 +7,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type CreateComponentInput = {
   name: string;
@@ -240,17 +241,6 @@ export class ComponentService {
 
     const components = await Component.find({ _id: { $in: uniqueComponentIds.map((id) => new Types.ObjectId(id)) } }).select(["name", "categoryId", "description", "imageUrl", "isRemovable", "isBundled", "isActive", "createdAt", "updatedAt"].join(" ")).populate("categoryId", "label value").lean();
     if (components.length === 0) { throw createHttpError("No components found for export", 404); }
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-
-      let stringValue = String(value);
-
-      // Prevent spreadsheet formula interpretation when CSV is opened in Excel/Sheets.
-      if (/^[=+\-@]/.test(stringValue)) { stringValue = `'${stringValue}`; }
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) { return `"${stringValue.replace(/"/g, '""')}"`; }
-      return stringValue;
-    };
 
     const headers = ["Component ID", "Name", "Category ID", "Category Label", "Category Value", "Description", "Image URL", "Removable", "Bundled", "Active", "Created At", "Updated At"];
 

@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation, } from "../utils/searchValidation.js";
 const PLACEMENTS = ["HOME_TOP", "HOME_MIDDLE", "HOME_BOTTOM", "CATEGORY", "PRODUCT"];
 const FORMATS = ["WEB", "MOBILE", "BOTH"];
 const REDIRECT_TYPES = ["NONE", "SERVICE", "PACKAGE", "CATEGORY", "PRODUCT", "URL"];
@@ -52,7 +53,16 @@ const updateBannerValidation = [
         if (!value || typeof value !== "object" || Array.isArray(value)) {
             throw new Error("Request body must be an object");
         }
-        const allowedFields = ["name", "placement", "format", "image", "description", "buttonText", "isActive", "displayOrder", "redirect"];
+        const allowedFields = [
+            "name",
+            "placement",
+            "format",
+            "image",
+            "description",
+            "buttonText",
+            "displayOrder",
+            "redirect"
+        ];
         const suppliedFields = Object.keys(value);
         if (suppliedFields.length === 0) {
             throw new Error("At least one field is required for update");
@@ -69,12 +79,12 @@ const updateBannerValidation = [
     body("image").optional().isString().withMessage("Image must be a string").trim().notEmpty().withMessage("Image cannot be empty").isURL({ protocols: ["http", "https"], require_protocol: true, }).withMessage("Image must be a valid HTTP or HTTPS URL"),
     body("description").optional().isString().withMessage("Description must be a string").trim().notEmpty().withMessage("Description cannot be empty").isLength({ max: 1000 }).withMessage("Description cannot exceed 1000 characters"),
     body("buttonText").optional().isString().withMessage("buttonText must be a string").trim().isLength({ max: 80 }).withMessage("buttonText cannot exceed 80 characters"),
-    body("isActive").optional().isBoolean().withMessage("isActive must be a boolean").toBoolean(),
     body("displayOrder").optional().isInt({ min: 0 }).withMessage("Display order must be a non-negative integer").toInt(),
     ...redirectValidation,
     validate,
 ];
 const listBannerValidation = [
+    optionalSearchValidation("searchTerm", 100),
     query("placement").optional().isIn(PLACEMENTS).withMessage("Invalid placement"),
     query("format").optional().isIn(FORMATS).withMessage("Invalid format"),
     query("redirectType").optional().isIn(REDIRECT_TYPES).withMessage("Invalid redirect type"),
@@ -85,6 +95,7 @@ const listBannerValidation = [
     validate,
 ];
 const listPublicBannerValidation = [
+    optionalSearchValidation("searchTerm", 100),
     query("placement").optional().isIn(PLACEMENTS).withMessage("Invalid placement"),
     query("format").optional().isIn(FORMATS).withMessage("Invalid format"),
     query("redirectType").optional().isIn(REDIRECT_TYPES).withMessage("Invalid redirect type"),
@@ -113,7 +124,7 @@ const router = Router();
 router.get("/", listPublicBannerValidation, getPublicBanners);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("banner.read"), listBannerValidation, getAllBanners);
-router.post("/export", authenticate, auditAdmin("admin.banner.export_banners_csv", "banner"), authorizeRoles(Role.ADMIN), requirePermission("banner.read"), exportBannersValidation, exportBannersCsv);
+router.post("/export", authenticate, auditAdmin("admin.banner.export_banners_csv", "banner"), authorizeRoles(Role.ADMIN), requirePermission("banner.read"), requirePermission("banner.export"), exportBannersValidation, exportBannersCsv);
 router.post("/", authenticate, auditAdmin("admin.banner.create_banner", "banner"), authorizeRoles(Role.ADMIN), requirePermission("banner.create"), createBannerValidation, createBanner);
 // ADMIN - SPECIFIC ID ACTIONS
 router.patch("/:id/status", authenticate, auditAdmin("admin.banner.toggle_banner_status", "banner", "id"), authorizeRoles(Role.ADMIN), requirePermission("banner.status"), bannerIdValidation, toggleBannerStatus);

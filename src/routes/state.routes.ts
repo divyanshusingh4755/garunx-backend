@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -87,7 +88,7 @@ const publicStateListValidation = [
   query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
   query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
   query("sortBy").optional().isIn(["name", "country", "gstCode", "createdAt", "updatedAt", "relevance",]).withMessage("Invalid sortBy value"),
-  query("searchTerm").optional().isString().trim().isLength({ max: 100 }).withMessage("searchTerm cannot exceed 100 characters"),
+  optionalSearchValidation("searchTerm", 100),
   query("countryFilter").optional().isString().trim().isLength({ max: 500 }).withMessage("countryFilter cannot exceed 500 characters"),
   query("stateFilter").optional().isString().trim().isLength({ max: 500 }).withMessage("stateFilter cannot exceed 500 characters"),
   validate,
@@ -125,7 +126,20 @@ router.get("/get-all-state", publicStateListValidation, getAllState);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("state.read"), adminStateListValidation, getAllStatesAdmin);
 router.post("/create-state", authenticate, auditAdmin("admin.state.create_state", "state"), authorizeRoles(Role.ADMIN), requirePermission("state.create"), createStateValidation, createState);
-router.post("/export", authenticate, auditAdmin("admin.state.export_states_csv", "state"), authorizeRoles(Role.ADMIN), requirePermission("state.export"), exportStatesValidation, exportStatesCsv);
+
+router.post(
+  "/export",
+  authenticate,
+  auditAdmin(
+    "admin.state.export_states_csv",
+    "state"
+  ),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("state.read"),
+  requirePermission("state.export"),
+  exportStatesValidation,
+  exportStatesCsv
+);
 
 // ADMIN - PREFIXED STATE ACTIONS
 router.patch("/update-state/:id", authenticate, auditAdmin("admin.state.update_state", "state", "id"), authorizeRoles(Role.ADMIN), requirePermission("state.update"), updateStateValidation, updateState);

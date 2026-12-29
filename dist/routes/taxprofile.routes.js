@@ -6,6 +6,8 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
+import { auditAdmin } from "../middleware/admin-audit.js";
 const router = Router();
 const TAX_TREATMENTS = ["TAXABLE", "EXEMPT", "NIL_RATED", "NON_GST"];
 const taxProfileIdValidation = [param("taxProfileId").isMongoId().withMessage("Invalid taxProfileId"),
@@ -80,7 +82,7 @@ const updateTaxProfileStatusValidation = [
     validate,
 ];
 const listTaxProfilesValidation = [
-    query("search").optional().isString().withMessage("search must be a string").bail().trim().isLength({ max: 100 }).withMessage("search cannot exceed 100 characters"),
+    optionalSearchValidation("search", 100),
     query("treatment").optional().isIn(TAX_TREATMENTS).withMessage("Invalid treatment filter"),
     query("isActive").optional().isBoolean().withMessage("isActive must be true or false"),
     query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer").toInt(),
@@ -95,13 +97,13 @@ const exportTaxProfilesValidation = [
 router.use(authenticate, authorizeRoles(Role.ADMIN));
 // STATIC ROUTES
 router.get("/active", requirePermission("tax_profile.read"), TaxProfileController.listActive);
-router.post("/export", requirePermission("tax_profile.export"), exportTaxProfilesValidation, TaxProfileController.exportCsv);
-router.post("/", requirePermission("tax_profile.create"), createTaxProfileValidation, TaxProfileController.create);
+router.post("/export", auditAdmin("admin.taxprofile.export_tax_profiles_csv", "taxprofile"), requirePermission("tax_profile.read"), requirePermission("tax_profile.export"), exportTaxProfilesValidation, TaxProfileController.exportCsv);
+router.post("/", auditAdmin("admin.taxprofile.create_tax_profile", "taxprofile"), requirePermission("tax_profile.create"), createTaxProfileValidation, TaxProfileController.create);
 router.get("/", requirePermission("tax_profile.read"), listTaxProfilesValidation, TaxProfileController.list);
 // SPECIFIC TAX PROFILE ACTIONS
-router.patch("/:taxProfileId/status", requirePermission("tax_profile.status"), taxProfileIdValidation, updateTaxProfileStatusValidation, TaxProfileController.updateStatus);
+router.patch("/:taxProfileId/status", auditAdmin("admin.taxprofile.update_tax_profile_status", "taxprofile", "taxProfileId"), requirePermission("tax_profile.status"), taxProfileIdValidation, updateTaxProfileStatusValidation, TaxProfileController.updateStatus);
 // GENERIC TAX PROFILE ROUTES
 router.get("/:taxProfileId", requirePermission("tax_profile.read"), taxProfileIdValidation, TaxProfileController.getById);
-router.patch("/:taxProfileId", requirePermission("tax_profile.update"), taxProfileIdValidation, updateTaxProfileValidation, TaxProfileController.update);
+router.patch("/:taxProfileId", auditAdmin("admin.taxprofile.update_tax_profile", "taxprofile", "taxProfileId"), requirePermission("tax_profile.update"), taxProfileIdValidation, updateTaxProfileValidation, TaxProfileController.update);
 export default router;
 //# sourceMappingURL=taxprofile.routes.js.map

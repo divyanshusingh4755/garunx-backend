@@ -8,6 +8,7 @@ import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { State } from "../models/state.model.js";
 import { City } from "../models/city.model.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type LocationUpdate = Partial<
   Pick<ILocation, | "name" | "country" | "fullAddress" | "pincode" | "image" | "description" | "location"> & { stateId?: string; cityId?: string; }
@@ -111,6 +112,9 @@ export class LocationService {
 
           if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
         }
+
+        sortCriteria._id =
+          sortOrder === "asc" ? 1 : -1;
 
         const [data, total,] = await Promise.all([
           Location.find(query).populate("stateId", "name").populate("cityId", "name").sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
@@ -284,26 +288,6 @@ export class LocationService {
       .lean();
 
     if (locations.length === 0) { throw new Error("No locations found for export"); }
-
-    // Protect CSV values both from malformed CSV and spreadsheet formula injection.
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) {
-        return "";
-      }
-
-      let stringValue = String(value);
-
-      // Excel / spreadsheet applications may interpret these prefixes as formulas.
-      if (/^[=+\-@]/.test(stringValue)) {
-        stringValue = `'${stringValue}`;
-      }
-
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
-      }
-
-      return stringValue;
-    };
 
     const headers = ["Location ID", "Location Name", "Country", "State ID", "State Name", "GST Code", "City ID", "City Name", "Full Address", "Pincode", "Longitude", "Latitude", "Image", "Description", "Active", "Created At", "Updated At",];
 

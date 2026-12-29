@@ -4,6 +4,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type StateUpdate = Partial<Pick<IState, | "country" | "name" | "gstCode" | "image" | "description" | "location">>;
 
@@ -103,6 +104,8 @@ export class StateService {
           if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
         }
 
+        sortCriteria._id = -1;
+
         const [data, total] = await Promise.all([
           State.find(query, projection).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
           State.countDocuments(query),
@@ -160,23 +163,6 @@ export class StateService {
         throw createHttpError("One or more selected states were not found", 404);
       }
     }
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) {
-        return "";
-      }
-
-      let stringValue = String(value);
-
-      // Protect CSV files opened in Excel from formula injection.
-      if (/^[=+\-@]/.test(stringValue)) { stringValue = `'${stringValue}`; }
-
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
-      }
-
-      return stringValue;
-    };
 
     const headers = ["State ID", "Country", "State Name", "GST Code", "Description", "Image", "Status", "Longitude", "Latitude", "Created At", "Updated At"];
 

@@ -22,6 +22,7 @@ import { HttpError } from "../utils/httpError.js";
 import { CoordinatorSelectionConfigService } from "./coordinator-selection-config.service.js";
 import { WalletService } from "./wallet.service.js";
 import { FamilyResearchPaymentService } from "./family-research-payment.service.js";
+import { escapeCsv } from "../utils/csv.js";
 
 const COORDINATOR_RESPONSE_TIME_MS = 2 * 60 * 60 * 1000; // for testing only
 // const COORDINATOR_RESPONSE_TIME_MS = 10 * 60 * 1000;
@@ -72,6 +73,76 @@ export interface CoordinatorAvailabilityOptions {
 }
 
 export class BookingService {
+  private static buildBookingSearchFilter(
+    searchTerm?: string
+  ): Record<string, any> | null {
+    const normalizedSearchTerm =
+      searchTerm?.trim() ?? "";
+
+    if (!normalizedSearchTerm) {
+      return null;
+    }
+
+    if (normalizedSearchTerm.length > 100) {
+      throw new Error(
+        "Search term cannot exceed 100 characters"
+      );
+    }
+
+    const regex = new RegExp(
+      escapeRegex(normalizedSearchTerm),
+      "i"
+    );
+
+    const searchFields = [
+      // Booking information
+      "bookingReference",
+
+      // Customer information
+      "customerDetails.name",
+      "customerDetails.email",
+      "customerDetails.phone",
+
+      // Individual service bookings
+      "entries.serviceConfiguration.serviceSnapshot.name",
+      "entries.serviceConfiguration.serviceSnapshot.serviceReference",
+      "entries.serviceConfiguration.tier.name",
+      "entries.serviceConfiguration.location.name",
+
+      // Package bookings
+      "entries.packageConfiguration.packageSnapshot.name",
+      "entries.packageConfiguration.packageSnapshot.packageReference",
+
+      // Services selected within a package
+      "entries.packageConfiguration.selectedServices.serviceSnapshot.name",
+      "entries.packageConfiguration.selectedServices.serviceSnapshot.serviceReference",
+      "entries.packageConfiguration.selectedServices.tier.name",
+      "entries.packageConfiguration.selectedServices.location.name",
+
+      // Add-on services within a package
+      "entries.packageConfiguration.addonServices.serviceSnapshot.name",
+      "entries.packageConfiguration.addonServices.serviceSnapshot.serviceReference",
+      "entries.packageConfiguration.addonServices.tier.name",
+      "entries.packageConfiguration.addonServices.location.name",
+    ];
+
+    const searchConditions: Record<string, any>[] =
+      searchFields.map((field) => ({
+        [field]: regex,
+      }));
+
+    // Support exact MongoDB Booking ID search.
+    if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+      searchConditions.push({
+        _id: new Types.ObjectId(normalizedSearchTerm),
+      });
+    }
+
+    return {
+      $or: searchConditions,
+    };
+  }
+
   private static getReassignmentManualRequestLimit(requestedByRole: ReassignmentRequestedByRole): number {
     return requestedByRole === "COORDINATOR" ? MAX_REASSIGNMENT_COORDINATOR_REQUESTS : MAX_REASSIGNMENT_USER_REQUESTS;
   }
@@ -1082,17 +1153,11 @@ export class BookingService {
           }
 
           //  Search  Search booking reference and customer information.
-          if (searchTerm?.trim()) {
-            const term = escapeRegex(searchTerm.trim());
+          const searchFilter =
+            this.buildBookingSearchFilter(searchTerm);
 
-            andConditions.push({
-              $or: [
-                { bookingReference: { $regex: term, $options: "i" } },
-                { "customerDetails.name": { $regex: term, $options: "i" } },
-                { "customerDetails.email": { $regex: term, $options: "i" } },
-                { "customerDetails.phone": { $regex: term, $options: "i" } },
-              ],
-            });
+          if (searchFilter) {
+            andConditions.push(searchFilter);
           }
 
           if (andConditions.length > 0) { query.$and = andConditions; }
@@ -1103,6 +1168,8 @@ export class BookingService {
 
           // Stable secondary sorting.
           if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
+
+          sortCriteria._id = -1;
 
           // Build Mongo query
           let bookingQuery = Booking.find(query).populate("userId", "fullName email phoneNumber").populate("cartId", "totalAmount status");
@@ -2335,14 +2402,42 @@ export class BookingService {
     };
   }
 
-  static async getMyBookings(params: { userId: string; status?: string; page?: number; limit?: number; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
+  static async getMyBookings(params: {
+    userId: string;
+    searchTerm?: string;
+    status?: string;
+    page?: number;
+    limit?: number;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
     return this.findBookings({
       accessibleByUserId: params.userId,
-      ...(params.status && { status: params.status }),
-      ...(params.page && { page: params.page }),
-      ...(params.limit && { limit: params.limit }),
-      ...(params.sortBy && { sortBy: params.sortBy }),
-      ...(params.sortOrder && { sortOrder: params.sortOrder }),
+
+      ...(params.searchTerm && {
+        searchTerm: params.searchTerm,
+      }),
+
+      ...(params.status && {
+        status: params.status,
+      }),
+
+      ...(params.page && {
+        page: params.page,
+      }),
+
+      ...(params.limit && {
+        limit: params.limit,
+      }),
+
+      ...(params.sortBy && {
+        sortBy: params.sortBy,
+      }),
+
+      ...(params.sortOrder && {
+        sortOrder: params.sortOrder,
+      }),
+
       includeCoordinatorProfile: true,
     });
   }
@@ -3363,8 +3458,26 @@ export class BookingService {
     return result;
   }
 
-  static async getCoordinatorBookingList(params: { coordinatorId: string; view: CoordinatorBookingView; status?: string; page?: number; limit?: number; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { coordinatorId, view, status, page = 1, limit = 20, sortBy, sortOrder } = params;
+  static async getCoordinatorBookingList(params: {
+    coordinatorId: string;
+    view: CoordinatorBookingView;
+    searchTerm?: string;
+    status?: string;
+    page?: number;
+    limit?: number;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
+    const {
+      coordinatorId,
+      view,
+      searchTerm,
+      status,
+      page = 1,
+      limit = 20,
+      sortBy,
+      sortOrder,
+    } = params;
 
     if (!Types.ObjectId.isValid(coordinatorId)) { throw new Error("Invalid coordinator ID"); }
 
@@ -3461,6 +3574,21 @@ export class BookingService {
       const safeSortBy = sortBy && allowedSortFields.has(sortBy) ? sortBy : "scheduledAt";
       sort = { [safeSortBy]: sortOrder === "desc" ? -1 : 1 };
     }
+
+    // Apply search without replacing existing
+    // coordinator eligibility and access conditions.
+    const searchFilter =
+      this.buildBookingSearchFilter(searchTerm);
+
+    if (searchFilter) {
+      query.$and = [
+        ...(query.$and ?? []),
+        searchFilter,
+      ];
+    }
+
+    // Stable pagination when primary sort values match.
+    sort._id = -1;
 
     const [data, total] = await Promise.all([
       Booking.find(query).select(selectFields).populate({ path: "userId", select: { fullName: 1, profileImage: 1, phoneNumber: 1, email: 1, userReference: 1 } }).sort(sort).skip(skip).limit(safeLimit).lean(),
@@ -4666,17 +4794,6 @@ export class BookingService {
       throw new HttpError(404, "No bookings found for export");
     }
 
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-      const stringValue = String(value);
-
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
-      }
-
-      return stringValue;
-    };
-
     const formatDate = (value?: Date | string | null): string => {
       if (!value) { return ""; }
 
@@ -4888,5 +5005,168 @@ export class BookingService {
     const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
 
     return { csv, total: bookings.length };
+  }
+
+  static async exportBookingPaymentsToCsv(
+    bookingIds: string[]
+  ): Promise<{
+    csv: string;
+    total: number;
+  }> {
+    if (
+      !Array.isArray(bookingIds) ||
+      bookingIds.length === 0 ||
+      bookingIds.length > 1000
+    ) {
+      throw new HttpError(
+        400,
+        "Between 1 and 1000 booking IDs are required"
+      );
+    }
+
+    if (
+      bookingIds.some(
+        id =>
+          typeof id !== "string" ||
+          !/^[a-fA-F0-9]{24}$/.test(id)
+      )
+    ) {
+      throw new HttpError(
+        400,
+        "Invalid booking ID"
+      );
+    }
+
+    const uniqueBookingIds = [
+      ...new Set(
+        bookingIds.map(id => id.toLowerCase())
+      ),
+    ];
+
+    const bookings = await Booking.find({
+      _id: {
+        $in: uniqueBookingIds.map(
+          id => new Types.ObjectId(id)
+        ),
+      },
+      isDeleted: false,
+    })
+      .select([
+        "_id",
+        "bookingReference",
+        "userId",
+        "assignment.assignedCoordinatorId",
+        "pricing.grandTotal",
+        "payment.status",
+        "payment.amountPaid",
+        "payment.refundAmount",
+        "payment.paidAt",
+      ].join(" "))
+      .populate<{
+        userId: {
+          fullName?: string;
+        } | null;
+      }>({
+        path: "userId",
+        select: "fullName",
+      })
+      .populate<{
+        assignment: {
+          assignedCoordinatorId?: {
+            fullName?: string;
+          } | null;
+        };
+      }>({
+        path: "assignment.assignedCoordinatorId",
+        select: "fullName",
+      })
+      .lean();
+
+    if (
+      bookings.length !== uniqueBookingIds.length
+    ) {
+      throw new HttpError(
+        404,
+        "One or more bookings are unavailable for export"
+      );
+    }
+
+    const bookingMap = new Map(
+      bookings.map(booking => [
+        booking._id.toString(),
+        booking,
+      ])
+    );
+
+    const headers = [
+      "booking",
+      "customer",
+      "coordinator",
+      "status",
+      "bookedTotal",
+      "paid",
+      "refunded",
+      "netReceived",
+      "paidAt",
+    ];
+
+    const numericValue = (
+      value: unknown
+    ): number | null => {
+      return typeof value === "number" &&
+        Number.isFinite(value)
+        ? value
+        : null;
+    };
+
+    const rows = uniqueBookingIds.map(id => {
+      const booking = bookingMap.get(id)!;
+
+      const paid = numericValue(
+        booking.payment?.amountPaid
+      );
+
+      const refunded = numericValue(
+        booking.payment?.refundAmount
+      );
+
+      const netReceived =
+        paid !== null && refunded !== null
+          ? Math.round(
+            (paid - refunded) * 100
+          ) / 100
+          : null;
+
+      const paidAt = booking.payment?.paidAt;
+
+      const values = [
+        booking.bookingReference,
+        booking.userId?.fullName,
+        booking.assignment
+          ?.assignedCoordinatorId?.fullName,
+        booking.payment?.status,
+        numericValue(
+          booking.pricing?.grandTotal
+        ),
+        paid,
+        refunded,
+        netReceived,
+        paidAt,
+      ];
+
+      return values
+        .map(escapeCsv)
+        .join(",");
+    });
+
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows,
+    ].join("\r\n");
+
+    return {
+      csv,
+      total: bookings.length,
+    };
   }
 }

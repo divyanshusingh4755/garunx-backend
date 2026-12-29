@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -48,7 +49,7 @@ const componentItemStatusValidation = [
 ];
 
 const publicListValidation = [
-  query("searchTerm").optional().isString().withMessage("searchTerm must be a string").trim().isLength({ max: 100 }).withMessage("searchTerm cannot exceed 100 characters"),
+  optionalSearchValidation("searchTerm", 100),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
   query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
   query("sortBy").optional().isIn(["name", "price", "createdAt", "updatedAt", "relevance"]).withMessage("Invalid sortBy value"),
@@ -73,7 +74,21 @@ router.get("/", publicListValidation, getAllComponentItems);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component_item.read"), adminListValidation, getAllComponentItemsAdmin);
-router.post("/export", authenticate, auditAdmin("admin.componentitem.export_component_items_csv", "componentitem"), authorizeRoles(Role.ADMIN), requirePermission("component_item.export"), exportComponentItemsValidation, exportComponentItemsCsv);
+
+router.post(
+  "/export",
+  authenticate,
+  auditAdmin(
+    "admin.componentitem.export_component_items_csv",
+    "componentitem"
+  ),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("component_item.read"),
+  requirePermission("component_item.export"),
+  exportComponentItemsValidation,
+  exportComponentItemsCsv
+);
+
 router.post("/", authenticate, auditAdmin("admin.componentitem.create_component_item", "componentitem"), authorizeRoles(Role.ADMIN), requirePermission("component_item.create"), componentItemValidation, createComponentItem);
 
 // ADMIN - PREFIXED DETAIL ROUTE

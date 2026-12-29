@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -127,12 +128,7 @@ const servicesByLocationValidation = [
     return true;
   }),
 
-  query("searchTerm").optional().custom((value, { req }) => {
-    if (typeof req.query?.searchTerm !== "string" || typeof value !== "string") {
-      throw new Error("searchTerm must be a single string");
-    }
-    return true;
-  }).bail().trim().isLength({ max: 200 }).withMessage("searchTerm must not exceed 200 characters"),
+  optionalSearchValidation("searchTerm", 200),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
   query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
   query("sortBy").optional().isIn(["name", "createdAt", "updatedAt", "startingPrice",]).withMessage("Invalid sortBy value"),
@@ -141,6 +137,7 @@ const servicesByLocationValidation = [
 ];
 
 const publicServiceListValidation = [
+  optionalSearchValidation("searchTerm", 200),
   query("categoryId").optional().isMongoId().withMessage("Invalid category ID"),
   query("locationId").optional().isMongoId().withMessage("Invalid location ID"),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
@@ -151,6 +148,7 @@ const publicServiceListValidation = [
 ];
 
 const adminServiceListValidation = [
+  optionalSearchValidation("searchTerm", 200),
   query("categoryId").optional().isMongoId().withMessage("Invalid category ID"),
   query("locationId").optional().isMongoId().withMessage("Invalid location ID"),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
@@ -174,7 +172,21 @@ router.get("/getServicesByLocation", servicesByLocationValidation, getServicesBy
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("service.read"), adminServiceListValidation, getAllServicesAdmin);
-router.post("/export", authenticate, auditAdmin("admin.service.export_services_csv", "service"), authorizeRoles(Role.ADMIN), requirePermission("service.export"), exportServicesValidation, exportServicesCsv);
+
+router.post(
+  "/export",
+  authenticate,
+  auditAdmin(
+    "admin.componentitem.export_component_items_csv",
+    "componentitem"
+  ),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("component_item.read"),
+  requirePermission("component_item.export"),
+  exportServicesValidation,
+  exportServicesCsv
+);
+
 router.post("/", authenticate, auditAdmin("admin.service.create_service", "service"), authorizeRoles(Role.ADMIN), requirePermission("service.create"), serviceValidation, createService);
 
 // ADMIN - PREFIXED SERVICE ROUTES

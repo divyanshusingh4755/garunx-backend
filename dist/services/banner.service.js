@@ -4,6 +4,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 export class BannerService {
     static async invalidateBannerCache(bannerId) {
         const operations = [RedisCacheService.deleteByPattern(CacheKeys.bannerListPattern())];
@@ -160,6 +161,7 @@ export class BannerService {
                         sortCriteria.createdAt = -1;
                     }
                 }
+                sortCriteria._id = -1;
                 try {
                     const [data, total] = await Promise.all([
                         Banner.find(query, projection).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
@@ -196,18 +198,6 @@ export class BannerService {
         const bannerMap = new Map(banners.map((banner) => [banner._id.toString(), banner]));
         // Preserve the same order in which IDs were received from frontend.
         const orderedBanners = uniqueBannerIds.map((bannerId) => bannerMap.get(bannerId)).filter((banner) => Boolean(banner));
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            // Avoid spreadsheet formula execution for user-entered text.
-            const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-            if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-                return `"${safeValue.replace(/"/g, '""')}"`;
-            }
-            return safeValue;
-        };
         const formatDate = (value) => {
             if (!value) {
                 return "";

@@ -226,6 +226,12 @@ export const getMyReviews = async (req, res) => {
         if (typeof req.query.direction === "string") {
             params.direction = req.query.direction;
         }
+        if (typeof req.query.searchTerm === "string") {
+            const searchTerm = req.query.searchTerm.trim();
+            if (searchTerm) {
+                params.searchTerm = searchTerm;
+            }
+        }
         const result = await ReviewService.getMyReviews(params);
         return res.status(200).json({
             success: true,
@@ -262,6 +268,12 @@ export const getMyReceivedReviews = async (req, res) => {
         if (req.query.rating !== undefined) {
             params.rating = Number(req.query.rating);
         }
+        if (typeof req.query.searchTerm === "string") {
+            const searchTerm = req.query.searchTerm.trim();
+            if (searchTerm) {
+                params.searchTerm = searchTerm;
+            }
+        }
         const result = await ReviewService.getMyReceivedReviews(params);
         return res.status(200).json({
             success: true,
@@ -291,6 +303,12 @@ export const getCoordinatorReviews = async (req, res) => {
         };
         if (req.query.rating !== undefined) {
             params.rating = Number(req.query.rating);
+        }
+        if (typeof req.query.searchTerm === "string") {
+            const searchTerm = req.query.searchTerm.trim();
+            if (searchTerm) {
+                params.searchTerm = searchTerm;
+            }
         }
         const result = await ReviewService.getCoordinatorReviews(params);
         return res.status(200).json({

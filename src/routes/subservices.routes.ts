@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { Role } from "../types/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -51,6 +52,7 @@ const statusValidation = [
 ];
 
 const publicListValidation = [
+  optionalSearchValidation("searchTerm", 100),
   query("serviceId").optional().custom((value) => {
     const ids = String(value).split(",").map((id) => id.trim()).filter(Boolean);
     if (ids.some((id) => !/^[a-f\d]{24}$/i.test(id))) {

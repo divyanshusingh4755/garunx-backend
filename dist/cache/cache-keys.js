@@ -368,6 +368,7 @@ export const CacheKeys = {
     referralStats(userId) { return `${CACHE_PREFIX}:referral:stats:${userId}`; },
     referralHistory(userId, params) {
         const payload = {
+            searchTerm: params.searchTerm?.trim() ?? "",
             page: params.page,
             limit: params.limit,
         };
@@ -375,6 +376,7 @@ export const CacheKeys = {
     },
     referralRewardList(params) {
         const payload = {
+            searchTerm: params.searchTerm?.trim() ?? "",
             userId: params.userId ?? null,
             status: params.status ?? null,
             page: params.page,
@@ -417,10 +419,18 @@ export const CacheKeys = {
     },
     myBookingReview(bookingId, userId) { return `${CACHE_PREFIX}:review:booking:${bookingId}:user:${userId}`; },
     myReviewList(params) {
-        return `${CACHE_PREFIX}:review:mine:${hashPayload(params)}`;
+        const payload = {
+            ...params,
+            searchTerm: params.searchTerm?.trim() ?? "",
+        };
+        return `${CACHE_PREFIX}:review:mine:${hashPayload(payload)}`;
     },
     coordinatorReviewList(params) {
-        return `${CACHE_PREFIX}:review:coordinator:${hashPayload(params)}`;
+        const payload = {
+            ...params,
+            searchTerm: params.searchTerm?.trim() ?? "",
+        };
+        return `${CACHE_PREFIX}:review:coordinator:${hashPayload(payload)}`;
     },
     reviewListPattern() { return `${CACHE_PREFIX}:review:list:*`; },
     myBookingReviewPattern() { return `${CACHE_PREFIX}:review:booking:*`; },
@@ -429,6 +439,7 @@ export const CacheKeys = {
     userQueryMyList(params) {
         const payload = {
             requesterId: params.requesterId,
+            searchTerm: params.searchTerm?.trim() ?? "",
             status: params.status ?? null,
             category: params.category ?? null,
             limit: params.limit,

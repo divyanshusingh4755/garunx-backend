@@ -36,42 +36,95 @@ export const createFamilyResearchRequest = async (req: Request, res: Response, n
 };
 
 // Parse validated query parameters
-const getResearchQueryParams = (req: Request): FamilyResearchQueryParams => {
+const getResearchQueryParams = (
+    req: Request
+): FamilyResearchQueryParams => {
     const status = req.query.status;
     const paymentStatus = req.query.paymentStatus;
     const bookingId = req.query.bookingId;
     const customerId = req.query.customerId;
     const treeOwnerId = req.query.treeOwnerId;
 
+    const searchTerm =
+        typeof req.query.searchTerm === "string"
+            ? req.query.searchTerm.trim()
+            : "";
+
     return {
-        page: req.query.page !== undefined ? Number(req.query.page) : 1,
-        limit: req.query.limit !== undefined ? Number(req.query.limit) : 20,
+        page:
+            req.query.page !== undefined
+                ? Number(req.query.page)
+                : 1,
+
+        limit:
+            req.query.limit !== undefined
+                ? Number(req.query.limit)
+                : 20,
+
         ...(typeof status === "string"
-            ? { status: status as NonNullable<FamilyResearchQueryParams["status"]> }
+            ? {
+                status: status as NonNullable<
+                    FamilyResearchQueryParams["status"]
+                >,
+            }
             : {}),
+
         ...(typeof paymentStatus === "string"
-            ? { paymentStatus: paymentStatus as NonNullable<FamilyResearchQueryParams["paymentStatus"]> }
+            ? {
+                paymentStatus: paymentStatus as NonNullable<
+                    FamilyResearchQueryParams["paymentStatus"]
+                >,
+            }
             : {}),
-        ...(typeof bookingId === "string" ? { bookingId } : {}),
-        ...(typeof customerId === "string" ? { customerId } : {}),
-        ...(typeof treeOwnerId === "string" ? { treeOwnerId } : {}),
+
+        ...(typeof bookingId === "string"
+            ? { bookingId }
+            : {}),
+
+        ...(typeof customerId === "string"
+            ? { customerId }
+            : {}),
+
+        ...(typeof treeOwnerId === "string"
+            ? { treeOwnerId }
+            : {}),
+
+        ...(searchTerm
+            ? { searchTerm }
+            : {}),
     };
 };
 
 // USER / COORDINATOR Get own research requests
-export const getMyFamilyResearchRequests = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+export const getMyFamilyResearchRequests = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
         const actorId = req.user?.userId;
         const actorRole = req.user?.role;
 
         if (!actorId || !actorRole) {
-            throw new HttpError(401, "Authentication required");
+            throw new HttpError(
+                401,
+                "Authentication required"
+            );
         }
 
-        const data = await FamilyResearchQueryService.getMyRequests({ actorId, actorRole }, getResearchQueryParams(req));
+        const data =
+            await FamilyResearchQueryService.getMyRequests(
+                {
+                    actorId,
+                    actorRole,
+                },
+                getResearchQueryParams(req)
+            );
+
         res.status(200).json({
             success: true,
-            message: "Research requests fetched successfully",
+            message:
+                "Research requests fetched successfully",
             data,
         });
 
@@ -109,12 +162,21 @@ export const getMyFamilyResearchRequestById = async (req: Request, res: Response
 };
 
 // ADMIN Get all research requests
-export const getAdminFamilyResearchRequests = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+export const getAdminFamilyResearchRequests = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const data = await FamilyResearchQueryService.getAdminRequests(getResearchQueryParams(req));
+        const data =
+            await FamilyResearchQueryService.getAdminRequests(
+                getResearchQueryParams(req)
+            );
+
         res.status(200).json({
             success: true,
-            message: "Research requests fetched successfully",
+            message:
+                "Research requests fetched successfully",
             data,
         });
 

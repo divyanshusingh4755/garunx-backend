@@ -5,6 +5,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 const createHttpError = (message, statusCode) => {
     const error = new Error(message);
     error.statusCode = statusCode;
@@ -108,6 +109,7 @@ export class CityService {
                         sortCriteria.createdAt = -1;
                     }
                 }
+                sortCriteria._id = -1;
                 const [data, total,] = await Promise.all([
                     City.find(query, projection).populate("stateId", "name").sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
                     City.countDocuments(query),
@@ -170,20 +172,6 @@ export class CityService {
         if (cities.length === 0) {
             throw createHttpError("No cities found for export", 404);
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            let stringValue = String(value);
-            // Prevent spreadsheet applications from interpreting exported values as formulas.
-            if (/^[=+\-@]/.test(stringValue)) {
-                stringValue = `'${stringValue}`;
-            }
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
         const headers = ["City ID", "City Name", "Country", "State ID", "Active", "Longitude", "Latitude", "Image", "Description", "Created At", "Updated At",];
         const rows = cities.map((city) => [city._id.toString(), city.name, city.country, city.stateId.toString(), city.isActive, city.location?.coordinates?.[0] ?? "", city.location?.coordinates?.[1] ?? "", city.image ?? "", city.description ?? "", city.createdAt ? new Date(city.createdAt).toISOString() : "", city.updatedAt ? new Date(city.updatedAt).toISOString() : "",]);
         const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(",")),].join("\n");

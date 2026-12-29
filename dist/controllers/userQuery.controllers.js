@@ -75,6 +75,12 @@ export const getMyQueries = async (req, res) => {
         if (typeof req.query.category === "string") {
             params.category = req.query.category;
         }
+        if (typeof req.query.searchTerm === "string") {
+            const searchTerm = req.query.searchTerm.trim();
+            if (searchTerm) {
+                params.searchTerm = searchTerm;
+            }
+        }
         const result = await UserQueryService.getMyQueries(params);
         return res.status(200).json({
             success: true,

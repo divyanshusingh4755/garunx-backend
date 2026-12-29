@@ -16,6 +16,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type CreateServiceInput = {
   name: string;
@@ -854,18 +855,6 @@ export class ServiceService {
     // Preserve the order supplied by the admin/frontend.
     const serviceMap = new Map(services.map((service) => [service._id.toString(), service]));
     const orderedServices = uniqueServiceIds.map((id) => serviceMap.get(id)).filter((service): service is NonNullable<typeof service> => Boolean(service));
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) {
-        return '""';
-      }
-
-      let text = String(value);
-
-      // Prevent CSV / spreadsheet formula injection when opened in Excel.
-      if (/^[=+\-@]/.test(text)) { text = `'${text}`; }
-
-      return `"${text.replace(/"/g, '""')}"`;
-    };
 
     const formatDate = (value: unknown): string => {
       if (!value) { return ""; }

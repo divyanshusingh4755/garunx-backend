@@ -630,10 +630,13 @@ export const CacheKeys = {
     referralHistory(
         userId: string,
         params: {
-            page: number; limit: number;
+            page: number;
+            limit: number;
+            searchTerm?: string | undefined;
         },
     ): string {
         const payload = {
+            searchTerm: params.searchTerm?.trim() ?? "",
             page: params.page,
             limit: params.limit,
         };
@@ -644,11 +647,13 @@ export const CacheKeys = {
         params: {
             userId?: string | undefined;
             status?: string | undefined;
+            searchTerm?: string | undefined;
             page: number;
             limit: number;
         },
     ): string {
         const payload = {
+            searchTerm: params.searchTerm?.trim() ?? "",
             userId: params.userId ?? null,
             status: params.status ?? null,
             page: params.page,
@@ -723,6 +728,7 @@ export const CacheKeys = {
     myReviewList(
         params: {
             userId: string;
+            searchTerm?: string | undefined;
             rating?: number | undefined;
             direction?: string | undefined;
             limit: number;
@@ -731,12 +737,18 @@ export const CacheKeys = {
             sortOrder: "asc" | "desc";
         },
     ): string {
-        return `${CACHE_PREFIX}:review:mine:${hashPayload(params)}`;
+        const payload = {
+            ...params,
+            searchTerm: params.searchTerm?.trim() ?? "",
+        };
+
+        return `${CACHE_PREFIX}:review:mine:${hashPayload(payload)}`;
     },
 
     coordinatorReviewList(
         params: {
             coordinatorId: string;
+            searchTerm?: string | undefined;
             rating?: number | undefined;
             limit: number;
             page: number;
@@ -744,7 +756,12 @@ export const CacheKeys = {
             sortOrder: "asc" | "desc";
         },
     ): string {
-        return `${CACHE_PREFIX}:review:coordinator:${hashPayload(params)}`;
+        const payload = {
+            ...params,
+            searchTerm: params.searchTerm?.trim() ?? "",
+        };
+
+        return `${CACHE_PREFIX}:review:coordinator:${hashPayload(payload)}`;
     },
 
     reviewListPattern(): string { return `${CACHE_PREFIX}:review:list:*` },
@@ -755,6 +772,7 @@ export const CacheKeys = {
     userQueryMyList(
         params: {
             requesterId: string;
+            searchTerm?: string | undefined;
             status?: string | undefined;
             category?: string | undefined;
             limit: number;
@@ -765,6 +783,7 @@ export const CacheKeys = {
     ): string {
         const payload = {
             requesterId: params.requesterId,
+            searchTerm: params.searchTerm?.trim() ?? "",
             status: params.status ?? null,
             category: params.category ?? null,
             limit: params.limit,
@@ -772,8 +791,10 @@ export const CacheKeys = {
             sortBy: params.sortBy,
             sortOrder: params.sortOrder,
         };
+
         return `${CACHE_PREFIX}:user-query:my-list:${hashPayload(payload)}`;
     },
+
     userQueryUserDetail(queryId: string, requesterId: string): string { return `${CACHE_PREFIX}:user-query:user-detail:${queryId}:${requesterId}` },
 
     userQueryAdminList(

@@ -8,6 +8,8 @@ import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { sortByRelatedUser } from "../utils/sortByRelatedUser.js";
+import { escapeCsv } from "../utils/csv.js";
 
 interface AdjustRatingAggregateInput {
   revieweeId: Types.ObjectId;
@@ -60,6 +62,83 @@ export class ReviewService {
       RedisCacheService.deleteByPattern(CacheKeys.coordinatorReviewListPattern()),
       RedisCacheService.deleteByPattern(CacheKeys.bookingListPattern()),
     ]);
+  }
+
+  private static normalizeReviewSearch(
+    searchTerm?: string
+  ): string {
+    const normalizedSearchTerm =
+      searchTerm?.trim() ?? "";
+
+    if (normalizedSearchTerm.length > 200) {
+      throw new Error(
+        "Search term cannot exceed 200 characters"
+      );
+    }
+
+    return normalizedSearchTerm;
+  }
+
+  private static buildReviewSearchFilter(
+    searchTerm: string,
+    scope: "PERSONAL" | "PUBLIC"
+  ): ReviewQuery | null {
+    if (!searchTerm) {
+      return null;
+    }
+
+    const regex = new RegExp(
+      escapeRegex(searchTerm),
+      "i"
+    );
+
+    const conditions: ReviewQuery[] = [
+      {
+        review: regex,
+      },
+    ];
+
+    // Ratings are numeric in MongoDB.
+    // Search for an exact rating from 1 to 5.
+    if (/^[1-5]$/.test(searchTerm)) {
+      conditions.push({
+        rating: Number(searchTerm),
+      });
+    }
+
+    // Additional fields for authenticated
+    // personal review listings only.
+    if (scope === "PERSONAL") {
+      const directionRegex = new RegExp(
+        escapeRegex(
+          searchTerm.replace(/\s+/g, "_")
+        ),
+        "i"
+      );
+
+      conditions.push({
+        direction: directionRegex,
+      });
+
+      // Exact MongoDB identifiers.
+      if (/^[a-fA-F0-9]{24}$/.test(searchTerm)) {
+        const objectId =
+          new Types.ObjectId(searchTerm);
+
+        conditions.push(
+          {
+            _id: objectId,
+          },
+          {
+            bookingId: objectId,
+          }
+        );
+      }
+    }
+
+    return {
+      $or: conditions,
+    };
   }
 
   private static safePagination(page: number, limit: number, defaultLimit: number) {
@@ -213,7 +292,13 @@ export class ReviewService {
     if (bookingId && !Types.ObjectId.isValid(bookingId)) { throw new Error("Invalid booking id"); }
 
     // Normalize the sort field so the cache key represents the actual MongoDB query.
-    const allowedSortFields = new Set(["createdAt", "updatedAt", "rating", "editedAt"]);
+    const allowedSortFields = new Set([
+      "createdAt",
+      "updatedAt",
+      "rating",
+      "editedAt",
+      "reviewerName",
+    ]);
     const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
     const cacheKey = CacheKeys.reviewList({ searchTerm, direction, visibility, moderationStatus, isDeleted, rating, reviewerId, revieweeId, bookingId, limit: safeLimit, page: safePage, sortBy: safeSortBy, sortOrder });
 
@@ -230,34 +315,111 @@ export class ReviewService {
         if (reviewerId) { query.reviewerId = new Types.ObjectId(reviewerId); }
         if (revieweeId) { query.revieweeId = new Types.ObjectId(revieweeId); }
         if (bookingId) { query.bookingId = new Types.ObjectId(bookingId); }
-        if (searchTerm?.trim()) {
-          query.review = {
-            $regex: escapeRegex(searchTerm.trim()),
-            $options: "i",
-          };
+
+        const normalizedSearch = searchTerm?.trim();
+        if (normalizedSearch) {
+          const regex = new RegExp(escapeRegex(normalizedSearch), "i");
+          const matchingReviewers = await User.find({
+            $or: [
+              { fullName: regex },
+              { userReference: regex },
+            ],
+          })
+            .select("_id")
+            .lean();
+
+          query.$or = [
+            { review: regex },
+            { reviewerId: { $in: matchingReviewers.map((reviewer) => reviewer._id) } }
+          ];
         }
 
-        const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
-
         try {
-          const [data, total] = await Promise.all([
-            Review.find(query).
-              populate("reviewerId", "fullName profileImage role userReference")
-              .populate("revieweeId", "fullName profileImage role userReference")
-              .populate("bookingId", "bookingReference status completedAt")
-              .populate("moderatedBy", "fullName role userReference")
-              .populate("deletedBy", "fullName role userReference")
-              .sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+          const populateReview = (criteria: ReviewQuery) =>
+            Review.find(criteria)
+              .populate(
+                "reviewerId",
+                "fullName profileImage role userReference"
+              )
+              .populate(
+                "revieweeId",
+                "fullName profileImage role userReference"
+              )
+              .populate(
+                "bookingId",
+                "bookingReference status completedAt"
+              )
+              .populate(
+                "moderatedBy",
+                "fullName role userReference"
+              )
+              .populate(
+                "deletedBy",
+                "fullName role userReference"
+              );
 
+          const fetchRows = async () => {
+            if (safeSortBy === "reviewerName") {
+              const ids = await sortByRelatedUser({
+                model: Review,
+                filter: query,
+                userField: "reviewerId",
+                sortOrder,
+                skip,
+                limit: safeLimit,
+              });
+
+              const rows = await populateReview({
+                ...query,
+                _id: { $in: ids },
+              }).lean();
+
+              const rowMap = new Map(
+                rows.map((row) => [
+                  String(row._id),
+                  row,
+                ])
+              );
+
+              return ids.flatMap((id) => {
+                const row = rowMap.get(String(id));
+                return row ? [row] : [];
+              });
+            }
+
+            return populateReview(query)
+              .sort(
+                this.getSortCriteria(
+                  safeSortBy,
+                  sortOrder
+                )
+              )
+              .skip(skip)
+              .limit(safeLimit)
+              .lean();
+          };
+
+          const [data, total] = await Promise.all([
+            fetchRows(),
             Review.countDocuments(query),
           ]);
 
           return {
-            data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit),
+            data,
+            total,
+            page: safePage,
+            limit: safeLimit,
+            totalPages: Math.ceil(total / safeLimit),
           };
         } catch (error: unknown) {
-          const message = error instanceof Error ? error.message : "Unknown error";
-          throw new Error(`Review fetch failed: ${message}`);
+          const message =
+            error instanceof Error
+              ? error.message
+              : "Unknown error";
+
+          throw new Error(
+            `Review fetch failed: ${message}`
+          );
         }
       },
     });
@@ -527,76 +689,234 @@ export class ReviewService {
     });
   }
 
-  static async getMyReviews(params: { userId: string; rating?: number; direction?: ReviewDirection; limit?: number; page?: number; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { userId, rating, direction, limit = 20, page = 1, sortBy = "createdAt", sortOrder = "desc" } = params;
+  static async getMyReviews(params: {
+    userId: string;
+    searchTerm?: string;
+    rating?: number;
+    direction?: ReviewDirection;
+    limit?: number;
+    page?: number;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
+    const {
+      userId,
+      searchTerm,
+      rating,
+      direction,
+      limit = 20,
+      page = 1,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = params;
 
-    if (!Types.ObjectId.isValid(userId)) { throw new Error("Invalid user id"); }
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new Error("Invalid user id");
+    }
 
-    const { safePage, safeLimit, skip } = this.safePagination(page, limit, 20);
-    const allowedSortFields = new Set(["createdAt", "updatedAt", "rating", "editedAt"]);
-    const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const cacheKey = CacheKeys.myReviewList({ userId, rating, direction, limit: safeLimit, page: safePage, sortBy: safeSortBy, sortOrder });
+    const normalizedSearchTerm =
+      this.normalizeReviewSearch(searchTerm);
+
+    const { safePage, safeLimit, skip } =
+      this.safePagination(page, limit, 20);
+
+    const allowedSortFields = new Set([
+      "createdAt",
+      "updatedAt",
+      "rating",
+      "editedAt",
+    ]);
+
+    const safeSortBy = allowedSortFields.has(sortBy)
+      ? sortBy
+      : "createdAt";
+
+    const cacheKey = CacheKeys.myReviewList({
+      userId,
+      searchTerm: normalizedSearchTerm,
+      rating,
+      direction,
+      limit: safeLimit,
+      page: safePage,
+      sortBy: safeSortBy,
+      sortOrder,
+    });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
       ttlSeconds: CACHE_TTL_SECONDS.MY_REVIEW_LIST,
-      loader: async () => {
-        const query: ReviewQuery = { reviewerId: new Types.ObjectId(userId), isDeleted: false };
 
-        if (rating !== undefined) { query.rating = rating; }
-        if (direction) { query.direction = direction; }
-        const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
+      loader: async () => {
+        const query: ReviewQuery = {
+          reviewerId: new Types.ObjectId(userId),
+          isDeleted: false,
+        };
+
+        if (rating !== undefined) {
+          query.rating = rating;
+        }
+
+        if (direction) {
+          query.direction = direction;
+        }
+
+        const searchFilter =
+          this.buildReviewSearchFilter(
+            normalizedSearchTerm,
+            "PERSONAL"
+          );
+
+        if (searchFilter) {
+          query.$and = [searchFilter];
+        }
+
+        const sortCriteria = this.getSortCriteria(
+          safeSortBy,
+          sortOrder
+        );
+
+        sortCriteria._id = -1;
 
         try {
           const [data, total] = await Promise.all([
             Review.find(query)
-              .populate("revieweeId", "fullName profileImage role userReference")
-              .populate("bookingId", "bookingReference status completedAt scheduledAt")
-              .sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+              .populate(
+                "revieweeId",
+                "fullName profileImage role userReference"
+              )
+              .populate(
+                "bookingId",
+                "bookingReference status completedAt scheduledAt"
+              )
+              .sort(sortCriteria)
+              .skip(skip)
+              .limit(safeLimit)
+              .lean(),
 
             Review.countDocuments(query),
           ]);
 
           return {
-            data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit),
+            data,
+            total,
+            page: safePage,
+            limit: safeLimit,
+            totalPages: Math.ceil(total / safeLimit),
           };
         } catch (error: unknown) {
-          const message = error instanceof Error ? error.message : "Unknown error";
-          throw new Error(`My reviews fetch failed: ${message}`);
+          const message =
+            error instanceof Error
+              ? error.message
+              : "Unknown error";
+
+          throw new Error(
+            `My reviews fetch failed: ${message}`
+          );
         }
       },
     });
   }
 
-  static async getMyReceivedReviews(params: { userId: string; rating?: number; limit?: number; page?: number; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { userId, rating, limit = 20, page = 1, sortBy = "createdAt", sortOrder = "desc", } = params;
+  static async getMyReceivedReviews(params: {
+    userId: string;
+    searchTerm?: string;
+    rating?: number;
+    limit?: number;
+    page?: number;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
+    const {
+      userId,
+      searchTerm,
+      rating,
+      limit = 20,
+      page = 1,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = params;
 
-    if (!Types.ObjectId.isValid(userId)) { throw new Error("Invalid user id"); }
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new Error("Invalid user id");
+    }
 
-    const { safePage, safeLimit, skip } = this.safePagination(page, limit, 20);
+    const normalizedSearchTerm =
+      this.normalizeReviewSearch(searchTerm);
 
-    const allowedSortFields = new Set(["createdAt", "updatedAt", "rating", "editedAt",]);
-    const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const userObjectId = new Types.ObjectId(userId);
+    const { safePage, safeLimit, skip } =
+      this.safePagination(page, limit, 20);
 
-    const query: ReviewQuery = { revieweeId: userObjectId, direction: "COORDINATOR_TO_CUSTOMER", visibility: "PUBLISHED", isDeleted: false, };
-    if (rating !== undefined) { query.rating = rating; }
+    const allowedSortFields = new Set([
+      "createdAt",
+      "updatedAt",
+      "rating",
+      "editedAt",
+    ]);
 
-    const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
+    const safeSortBy = allowedSortFields.has(sortBy)
+      ? sortBy
+      : "createdAt";
+
+    const userObjectId =
+      new Types.ObjectId(userId);
+
+    const query: ReviewQuery = {
+      revieweeId: userObjectId,
+      direction: "COORDINATOR_TO_CUSTOMER",
+      visibility: "PUBLISHED",
+      isDeleted: false,
+    };
+
+    if (rating !== undefined) {
+      query.rating = rating;
+    }
+
+    const searchFilter =
+      this.buildReviewSearchFilter(
+        normalizedSearchTerm,
+        "PERSONAL"
+      );
+
+    if (searchFilter) {
+      query.$and = [searchFilter];
+    }
+
+    const sortCriteria = this.getSortCriteria(
+      safeSortBy,
+      sortOrder
+    );
+
+    sortCriteria._id = -1;
 
     try {
-      const [data, total, user] = await Promise.all([Review.find(query)
-        .populate("reviewerId", "fullName profileImage role userReference")
-        .populate("bookingId", "bookingReference status completedAt scheduledAt")
-        .sort(sortCriteria)
-        .skip(skip)
-        .limit(safeLimit)
-        .lean(),
+      const [data, total, user] =
+        await Promise.all([
+          Review.find(query)
+            .populate(
+              "reviewerId",
+              "fullName profileImage role userReference"
+            )
+            .populate(
+              "bookingId",
+              "bookingReference status completedAt scheduledAt"
+            )
+            .sort(sortCriteria)
+            .skip(skip)
+            .limit(safeLimit)
+            .lean(),
 
-      Review.countDocuments(query),
-      User.findById(userObjectId).select("fullName profileImage userReference ratingSummary").lean(),]);
+          Review.countDocuments(query),
 
-      if (!user) { throw new Error("User not found"); }
+          User.findById(userObjectId)
+            .select(
+              "fullName profileImage userReference ratingSummary"
+            )
+            .lean(),
+        ]);
+
+      if (!user) {
+        throw new Error("User not found");
+      }
 
       return {
         user: {
@@ -604,9 +924,14 @@ export class ReviewService {
           fullName: user.fullName,
           profileImage: user.profileImage,
           userReference: user.userReference,
-          averageRating: user.ratingSummary?.averageRating ?? 0,
-          totalRatings: user.ratingSummary?.totalRatings ?? 0,
+
+          averageRating:
+            user.ratingSummary?.averageRating ?? 0,
+
+          totalRatings:
+            user.ratingSummary?.totalRatings ?? 0,
         },
+
         data,
         total,
         page: safePage,
@@ -614,42 +939,140 @@ export class ReviewService {
         totalPages: Math.ceil(total / safeLimit),
       };
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Unknown error";
-      throw new Error(`Received reviews fetch failed: ${message}`);
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Unknown error";
+
+      throw new Error(
+        `Received reviews fetch failed: ${message}`
+      );
     }
   }
 
-  static async getCoordinatorReviews(params: { coordinatorId: string; rating?: number; limit?: number; page?: number; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { coordinatorId, rating, limit = 20, page = 1, sortBy = "createdAt", sortOrder = "desc" } = params;
-    if (!Types.ObjectId.isValid(coordinatorId)) { throw new Error("Invalid coordinator id"); }
+  static async getCoordinatorReviews(params: {
+    coordinatorId: string;
+    searchTerm?: string;
+    rating?: number;
+    limit?: number;
+    page?: number;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
+    const {
+      coordinatorId,
+      searchTerm,
+      rating,
+      limit = 20,
+      page = 1,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = params;
 
-    const { safePage, safeLimit, skip } = this.safePagination(page, limit, 20);
-    const allowedSortFields = new Set(["createdAt", "updatedAt", "rating", "editedAt"]);
-    const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const cacheKey = CacheKeys.coordinatorReviewList({ coordinatorId, rating, limit: safeLimit, page: safePage, sortBy: safeSortBy, sortOrder });
+    if (!Types.ObjectId.isValid(coordinatorId)) {
+      throw new Error("Invalid coordinator id");
+    }
+
+    const normalizedSearchTerm =
+      this.normalizeReviewSearch(searchTerm);
+
+    const { safePage, safeLimit, skip } =
+      this.safePagination(page, limit, 20);
+
+    const allowedSortFields = new Set([
+      "createdAt",
+      "updatedAt",
+      "rating",
+      "editedAt",
+    ]);
+
+    const safeSortBy = allowedSortFields.has(sortBy)
+      ? sortBy
+      : "createdAt";
+
+    const cacheKey = CacheKeys.coordinatorReviewList({
+      coordinatorId,
+      searchTerm: normalizedSearchTerm,
+      rating,
+      limit: safeLimit,
+      page: safePage,
+      sortBy: safeSortBy,
+      sortOrder,
+    });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
-      ttlSeconds: CACHE_TTL_SECONDS.COORDINATOR_REVIEW_LIST,
+
+      ttlSeconds:
+        CACHE_TTL_SECONDS.COORDINATOR_REVIEW_LIST,
+
       loader: async () => {
-        const coordinatorObjectId = new Types.ObjectId(coordinatorId);
+        const coordinatorObjectId =
+          new Types.ObjectId(coordinatorId);
 
-        // This coordinator data contains the aggregate rating and therefore benefits from the same cache entry as the reviews.
-        const coordinator = await User.findById(coordinatorObjectId).select("fullName profileImage role userReference coordinatorProfile.averageRating coordinatorProfile.totalRatings").lean();
-        if (!coordinator) { throw new Error("Coordinator not found"); }
-        if (!coordinator.coordinatorProfile) { throw new Error("Coordinator profile not found"); }
+        const coordinator = await User.findById(
+          coordinatorObjectId
+        )
+          .select(
+            "fullName profileImage role userReference " +
+            "coordinatorProfile.averageRating " +
+            "coordinatorProfile.totalRatings"
+          )
+          .lean();
 
-        const query: ReviewQuery = { revieweeId: coordinatorObjectId, direction: "CUSTOMER_TO_COORDINATOR", visibility: "PUBLISHED", isDeleted: false };
+        if (!coordinator) {
+          throw new Error("Coordinator not found");
+        }
 
-        if (rating !== undefined) { query.rating = rating; }
-        const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
+        if (!coordinator.coordinatorProfile) {
+          throw new Error(
+            "Coordinator profile not found"
+          );
+        }
+
+        const query: ReviewQuery = {
+          revieweeId: coordinatorObjectId,
+          direction: "CUSTOMER_TO_COORDINATOR",
+          visibility: "PUBLISHED",
+          isDeleted: false,
+        };
+
+        if (rating !== undefined) {
+          query.rating = rating;
+        }
+
+        const searchFilter =
+          this.buildReviewSearchFilter(
+            normalizedSearchTerm,
+            "PUBLIC"
+          );
+
+        if (searchFilter) {
+          query.$and = [searchFilter];
+        }
+
+        const sortCriteria = this.getSortCriteria(
+          safeSortBy,
+          sortOrder
+        );
+
+        sortCriteria._id = -1;
 
         try {
           const [data, total] = await Promise.all([
             Review.find(query)
-              .populate("reviewerId", "fullName profileImage userReference")
-              .populate("bookingId", "bookingReference completedAt")
-              .sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+              .populate(
+                "reviewerId",
+                "fullName profileImage userReference"
+              )
+              .populate(
+                "bookingId",
+                "bookingReference completedAt"
+              )
+              .sort(sortCriteria)
+              .skip(skip)
+              .limit(safeLimit)
+              .lean(),
 
             Review.countDocuments(query),
           ]);
@@ -660,9 +1083,14 @@ export class ReviewService {
               fullName: coordinator.fullName,
               profileImage: coordinator.profileImage,
               userReference: coordinator.userReference,
-              averageRating: coordinator.coordinatorProfile.averageRating,
-              totalRatings: coordinator.coordinatorProfile.totalRatings,
+
+              averageRating:
+                coordinator.coordinatorProfile.averageRating,
+
+              totalRatings:
+                coordinator.coordinatorProfile.totalRatings,
             },
+
             data,
             total,
             page: safePage,
@@ -670,9 +1098,14 @@ export class ReviewService {
             totalPages: Math.ceil(total / safeLimit),
           };
         } catch (error: unknown) {
-          const message = error instanceof Error ? error.message : "Unknown error";
+          const message =
+            error instanceof Error
+              ? error.message
+              : "Unknown error";
 
-          throw new Error(`Coordinator reviews fetch failed: ${message}`);
+          throw new Error(
+            `Coordinator reviews fetch failed: ${message}`
+          );
         }
       },
     });
@@ -704,20 +1137,6 @@ export class ReviewService {
     // Preserve frontend selection order.
     const reviewMap = new Map(reviews.map((review) => [review._id.toString(), review]));
     const orderedReviews = uniqueReviewIds.map((reviewId) => reviewMap.get(reviewId)).filter((review): review is NonNullable<typeof review> => Boolean(review));
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-
-      const stringValue = String(value);
-
-      // Prevent spreadsheet formula injection when opened in Excel or similar software.
-      const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-      if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-        return `"${safeValue.replace(/"/g, '""')}"`;
-      }
-
-      return safeValue;
-    };
-
     const formatDate = (value: Date | string | null | undefined): string => {
       if (!value) { return ""; }
       const date = new Date(value);

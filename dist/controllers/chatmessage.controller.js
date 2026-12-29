@@ -2,12 +2,16 @@ import { ChatMessageService } from "../services/chatmessage.service.js";
 export const getMessages = async (req, res) => {
     try {
         const { conversationId } = req.params;
-        const { cursor, limit } = req.query;
+        const { cursor, limit, searchTerm, } = req.query;
         const requestedBy = req.user?.userId;
         if (!requestedBy) {
-            return res.status(401).json({ success: false, message: "Unauthorized" });
+            return res.status(401).json({
+                success: false,
+                message: "Unauthorized",
+            });
         }
-        if (!conversationId || Array.isArray(conversationId)) {
+        if (!conversationId ||
+            Array.isArray(conversationId)) {
             return res.status(400).json({
                 success: false,
                 message: "Valid conversation ID is required",
@@ -16,19 +20,28 @@ export const getMessages = async (req, res) => {
         const result = await ChatMessageService.getMessages({
             conversationId,
             requestedBy,
-            ...(typeof cursor === "string" ? { cursor } : {}),
-            ...(typeof limit === "string" ? { limit: Number(limit) } : {})
+            ...(typeof cursor === "string"
+                ? { cursor }
+                : {}),
+            ...(typeof limit === "string" ||
+                typeof limit === "number"
+                ? { limit: Number(limit) }
+                : {}),
+            ...(typeof searchTerm === "string" &&
+                searchTerm.trim()
+                ? { searchTerm: searchTerm.trim() }
+                : {}),
         });
         return res.status(200).json({
             success: true,
             message: "Chat messages fetched successfully",
-            data: result
+            data: result,
         });
     }
     catch (error) {
         return res.status(400).json({
             success: false,
-            message: error.message || "Failed to get messages"
+            message: error.message || "Failed to get messages",
         });
     }
 };

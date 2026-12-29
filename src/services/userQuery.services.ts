@@ -10,6 +10,8 @@ import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_PREFIX, CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { sortByRelatedUser } from "../utils/sortByRelatedUser.js";
+import { escapeCsv } from "../utils/csv.js";
 
 interface CreateUserQueryInput {
   requesterId: string;
@@ -100,12 +102,33 @@ export class UserQueryService {
     return { safePage, safeLimit, skip: (safePage - 1) * safeLimit };
   }
 
-  private static getSortCriteria(sortBy: string, sortOrder: "asc" | "desc", allowPriority = false): SortSpecification {
-    const allowedSortFields = new Set(["createdAt", "updatedAt", "latestMessageAt", "lastActionAt", ...(allowPriority ? ["priority"] : [])]);
-    const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const sortCriteria: SortSpecification = { [safeSortBy]: sortOrder === "asc" ? 1 : -1 };
+  private static getSortCriteria(
+    sortBy: string,
+    sortOrder: "asc" | "desc",
+    allowPriority = false
+  ): SortSpecification {
+    const allowedSortFields = new Set([
+      "createdAt",
+      "updatedAt",
+      "latestMessageAt",
+      "lastActionAt",
+      ...(allowPriority ? ["priority"] : []),
+    ]);
 
-    if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
+    const safeSortBy = allowedSortFields.has(sortBy)
+      ? sortBy
+      : "createdAt";
+
+    const sortCriteria: SortSpecification = {
+      [safeSortBy]: sortOrder === "asc" ? 1 : -1,
+    };
+
+    if (safeSortBy !== "createdAt") {
+      sortCriteria.createdAt = -1;
+    }
+
+    sortCriteria._id = -1;
+
     return sortCriteria;
   }
 
@@ -121,13 +144,35 @@ export class UserQueryService {
     await UserQueryActivity.create([activity], { session: input.session });
   }
 
-  private static async ensureAdmin(adminId: Types.ObjectId, session?: ClientSession) {
-    let userQuery = User.findById(adminId).select("_id role");
-    if (session) { userQuery = userQuery.session(session); }
+  private static async ensureAdmin(
+    adminId: Types.ObjectId,
+    session?: ClientSession
+  ) {
+    let userQuery = User.findById(adminId)
+      .select("_id role isActive");
+
+    if (session) {
+      userQuery = userQuery.session(session);
+    }
 
     const admin = await userQuery;
-    if (!admin) { throw new Error("Admin not found"); }
-    if (admin.role !== Role.ADMIN) { throw new Error("Selected user is not an admin"); }
+
+    if (!admin) {
+      throw new Error("Admin not found");
+    }
+
+    if (admin.role !== Role.ADMIN) {
+      throw new Error(
+        "Selected user is not an admin"
+      );
+    }
+
+    if (admin.isActive !== true) {
+      throw new Error(
+        "Selected administrator is inactive"
+      );
+    }
+
     return admin;
   }
 
@@ -220,38 +265,129 @@ export class UserQueryService {
     }
   }
 
-  static async getMyQueries(params: { requesterId: string; status?: UserQueryStatus; category?: UserQueryCategory; limit?: number; page?: number; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { requesterId, status, category, limit = 20, page = 1, sortBy = "createdAt", sortOrder = "desc" } = params;
+  static async getMyQueries(params: {
+    requesterId: string;
+    searchTerm?: string;
+    status?: UserQueryStatus;
+    category?: UserQueryCategory;
+    limit?: number;
+    page?: number;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
+    const {
+      requesterId,
+      searchTerm,
+      status,
+      category,
+      limit = 20,
+      page = 1,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = params;
 
     this.validateObjectId(requesterId, "requester id");
 
-    const { safePage, safeLimit, skip } = this.safePagination(page, limit, 20);
-    const allowedSortFields = new Set(["createdAt", "updatedAt", "latestMessageAt", "lastActionAt"]);
-    const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const cacheKey = CacheKeys.userQueryMyList({ requesterId, status, category, limit: safeLimit, page: safePage, sortBy: safeSortBy, sortOrder });
+    const normalizedSearchTerm = searchTerm?.trim() ?? "";
+
+    if (normalizedSearchTerm.length > 200) {
+      throw new Error(
+        "Search term cannot exceed 200 characters"
+      );
+    }
+
+    const { safePage, safeLimit, skip } =
+      this.safePagination(page, limit, 20);
+
+    const allowedSortFields = new Set([
+      "createdAt",
+      "updatedAt",
+      "latestMessageAt",
+      "lastActionAt",
+    ]);
+
+    const safeSortBy = allowedSortFields.has(sortBy)
+      ? sortBy
+      : "createdAt";
+
+    const cacheKey = CacheKeys.userQueryMyList({
+      requesterId,
+      searchTerm: normalizedSearchTerm,
+      status,
+      category,
+      limit: safeLimit,
+      page: safePage,
+      sortBy: safeSortBy,
+      sortOrder,
+    });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
       ttlSeconds: CACHE_TTL_SECONDS.USER_QUERY_MY_LIST,
+
       loader: async () => {
-        const filter: QueryFilter = { requesterId: new Types.ObjectId(requesterId), isDeleted: false };
+        const filter: QueryFilter = {
+          requesterId: new Types.ObjectId(requesterId),
+          isDeleted: false,
+        };
 
-        if (status) { filter.status = status; }
-        if (category) { filter.category = category; }
+        if (status) {
+          filter.status = status;
+        }
 
-        const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
+        if (category) {
+          filter.category = category;
+        }
+
+        if (normalizedSearchTerm) {
+          const regex = new RegExp(
+            escapeRegex(normalizedSearchTerm),
+            "i"
+          );
+
+          const searchConditions: Record<string, unknown>[] = [
+            { queryReference: regex },
+            { subject: regex },
+            { category: regex },
+            { status: regex },
+            { priority: regex },
+            { latestMessage: regex },
+          ];
+
+          if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+            searchConditions.push({
+              _id: new Types.ObjectId(normalizedSearchTerm),
+            });
+          }
+
+          filter.$or = searchConditions;
+        }
+
+        const sortCriteria = this.getSortCriteria(
+          safeSortBy,
+          sortOrder
+        );
 
         const [data, total] = await Promise.all([
           UserQuery.find(filter)
-            .populate("assignedAdminId", "fullName profileImage role userReference")
-            .sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+            .populate(
+              "assignedAdminId",
+              "fullName profileImage role userReference"
+            )
+            .sort(sortCriteria)
+            .skip(skip)
+            .limit(safeLimit)
+            .lean(),
 
           UserQuery.countDocuments(filter),
         ]);
 
         return {
-          data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit,
-          ),
+          data,
+          total,
+          page: safePage,
+          limit: safeLimit,
+          totalPages: Math.ceil(total / safeLimit),
         };
       },
     });
@@ -388,7 +524,15 @@ export class UserQueryService {
     if (assignedAdminId) { this.validateObjectId(assignedAdminId, "assigned admin id"); }
     if (requesterId) { this.validateObjectId(requesterId, "requester id"); }
 
-    const allowedSortFields = new Set(["createdAt", "updatedAt", "latestMessageAt", "lastActionAt", "priority"]);
+    const allowedSortFields = new Set([
+      "createdAt",
+      "updatedAt",
+      "latestMessageAt",
+      "lastActionAt",
+      "priority",
+      "category",
+      "requesterName",
+    ]);
     const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
     const normalizedSearch = searchTerm?.trim();
 
@@ -408,24 +552,100 @@ export class UserQueryService {
         if (normalizedSearch) {
           const escapedTerm = escapeRegex(normalizedSearch);
           const regex = new RegExp(escapedTerm, "i");
-
-          const matchingUsers = await User.find({ $or: [{ fullName: regex }, { userReference: regex }] }).select("_id").lean();
+          const matchingUsers = await User.find({
+            $or: [
+              { fullName: regex },
+              { userReference: regex },
+              { email: regex },
+            ],
+          })
+            .select("_id")
+            .lean();
           filter.$or = [
             { queryReference: regex },
             { subject: regex },
             { latestMessage: regex },
             { requesterId: { $in: matchingUsers.map((user) => user._id) } },
           ];
+
+          if (/^[a-fA-F0-9]{24}$/.test(normalizedSearch)) {
+            filter.$or = [
+              ...(filter.$or as Record<string, unknown>[]),
+              {
+                _id: new Types.ObjectId(normalizedSearch),
+              },
+            ];
+          }
         }
 
-        const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder, true);
-        const [data, total] = await Promise.all([
-          UserQuery.find(filter)
-            .populate("requesterId", "fullName profileImage role userReference email")
-            .populate("assignedAdminId", "fullName profileImage role userReference")
-            .populate("lastActionBy", "fullName role userReference")
-            .sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+        const populateQuery = (criteria: QueryFilter) =>
+          UserQuery.find(criteria)
+            .populate(
+              "requesterId",
+              "fullName profileImage role userReference email"
+            )
+            .populate(
+              "assignedAdminId",
+              "fullName profileImage role userReference"
+            )
+            .populate(
+              "lastActionBy",
+              "fullName role userReference"
+            );
 
+        const fetchRows = async () => {
+          if (safeSortBy === "requesterName") {
+            const ids = await sortByRelatedUser({
+              model: UserQuery,
+              filter,
+              userField: "requesterId",
+              sortOrder,
+              skip,
+              limit: safeLimit,
+            });
+
+            const rows = await populateQuery({
+              ...filter,
+              _id: { $in: ids },
+            }).lean();
+
+            const rowMap = new Map(
+              rows.map((row) => [
+                String(row._id),
+                row,
+              ])
+            );
+
+            return ids.flatMap((id) => {
+              const row = rowMap.get(String(id));
+              return row ? [row] : [];
+            });
+          }
+
+          const direction: 1 | -1 =
+            sortOrder === "asc" ? 1 : -1;
+
+          const sortCriteria =
+            safeSortBy === "category"
+              ? {
+                category: direction,
+                _id: direction,
+              }
+              : this.getSortCriteria(
+                safeSortBy,
+                sortOrder,
+                true
+              );
+
+          return populateQuery(filter)
+            .sort(sortCriteria)
+            .skip(skip)
+            .limit(safeLimit)
+            .lean();
+        };
+
+        const [data, total] = await Promise.all([
+          fetchRows(),
           UserQuery.countDocuments(filter),
         ]);
 
@@ -860,17 +1080,6 @@ export class UserQueryService {
     // Keep rows in the same order selected by the frontend.
     const queryMap = new Map(queries.map((query) => [query._id.toString(), query]));
     const orderedQueries = uniqueQueryIds.map((queryId) => queryMap.get(queryId)).filter((query): query is NonNullable<typeof query> => Boolean(query));
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-      const stringValue = String(value);
-
-      // Protect Excel / spreadsheet applications from formula injection.
-      const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-      if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-        return `"${safeValue.replace(/"/g, '""')}"`;
-      }
-      return safeValue;
-    };
 
     const formatDate = (value: Date | string | null | undefined): string => {
       if (!value) { return ""; }

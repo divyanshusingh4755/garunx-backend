@@ -74,7 +74,7 @@ export declare const AdminApplication: import("mongoose").Model<IAdminApplicatio
     }, "id"> & {
         id: string;
     }>;
-    status?: import("mongoose").SchemaDefinitionProperty<"PENDING" | "APPROVED" | "REJECTED", IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
+    status?: import("mongoose").SchemaDefinitionProperty<"PENDING" | "REJECTED" | "APPROVED", IAdminApplication, import("mongoose").Document<unknown, {}, IAdminApplication, {
         id: string;
     }, import("mongoose").DefaultSchemaOptions> & Omit<IAdminApplication & {
         _id: Types.ObjectId;

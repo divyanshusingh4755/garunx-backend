@@ -8,6 +8,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 export class TierService {
     static async invalidateTierCache(tierId) {
         const operations = [RedisCacheService.deleteByPattern(CacheKeys.tierListPattern())];
@@ -198,6 +199,8 @@ export class TierService {
                         sortCriteria.createdAt = -1;
                     }
                 }
+                sortCriteria._id =
+                    sortOrder === "desc" ? -1 : 1;
                 try {
                     const [data, total] = await Promise.all([Tier.find(query, projection).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
                         Tier.countDocuments(query),
@@ -218,20 +221,6 @@ export class TierService {
         if (tiers.length === 0) {
             throw new Error("No tiers found for export");
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            let stringValue = String(value);
-            // Prevent spreadsheet formula injection when CSV is opened in Excel/Sheets.
-            if (/^[=+\-@]/.test(stringValue)) {
-                stringValue = `'${stringValue}`;
-            }
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
         const headers = ["Tier ID", "Name", "Tier Reference", "Status", "Created At", "Updated At"];
         const rows = tiers.map((tier) => [tier._id.toString(), tier.name, tier.tierReference ?? "", tier.isActive ? "Active" : "Inactive", tier.createdAt ? new Date(tier.createdAt).toISOString() : "", tier.updatedAt ? new Date(tier.updatedAt).toISOString() : ""]);
         const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");

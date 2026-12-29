@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 const router = Router();
 const createComponentValidation = [
     body("name").isString().withMessage("Component name must be a string").trim().notEmpty().withMessage("Component name is required"),
@@ -52,7 +53,7 @@ const componentStatusValidation = [
 ];
 const publicListValidation = [
     query("categoryId").optional().isMongoId().withMessage("Invalid category ID"),
-    query("searchTerm").optional().isString().withMessage("searchTerm must be a string").trim().isLength({ max: 100 }).withMessage("searchTerm cannot exceed 100 characters"),
+    optionalSearchValidation("searchTerm", 100),
     query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
     query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
     query("isRemovable").optional().isBoolean().withMessage("isRemovable must be true or false"),
@@ -75,7 +76,7 @@ const exportComponentsValidation = [
 router.get("/", publicListValidation, getAllComponents);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("component.read"), adminListValidation, getAllComponentsAdmin);
-router.post("/export", authenticate, auditAdmin("admin.component.export_components_csv", "component"), authorizeRoles(Role.ADMIN), requirePermission("component.export"), exportComponentsValidation, exportComponentsCsv);
+router.post("/export", authenticate, auditAdmin("admin.component.export_components_csv", "component"), authorizeRoles(Role.ADMIN), requirePermission("component.read"), requirePermission("component.export"), exportComponentsValidation, exportComponentsCsv);
 router.post("/", authenticate, auditAdmin("admin.component.create_component", "component"), authorizeRoles(Role.ADMIN), requirePermission("component.create"), createComponentValidation, createComponent);
 // ADMIN - SPECIFIC COMPONENT ACTIONS
 router.patch("/:componentId/status", authenticate, auditAdmin("admin.component.toggle_component_status", "component", "componentId"), authorizeRoles(Role.ADMIN), requirePermission("component.status"), componentStatusValidation, toggleComponentStatus);

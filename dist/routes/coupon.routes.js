@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 const APPLICABLE_TYPES = ["ALL", "SERVICE", "PACKAGE", "REFERRAL"];
 const DISCOUNT_TYPES = ["PERCENTAGE", "FIXED"];
 const SORT_FIELDS = ["createdAt", "updatedAt", "name", "couponCode", "applicableOn", "discount", "usageLimit", "usedCount", "validFrom", "validTill", "isActive", "relevance"];
@@ -108,6 +109,7 @@ const couponLookupValidation = [
     validate,
 ];
 const listCouponValidation = [
+    optionalSearchValidation("searchTerm", 100),
     query("isActive").optional().isBoolean().withMessage("isActive must be true or false"),
     query("assignedUserId").optional().isMongoId().withMessage("Invalid assigned user ID"),
     query("applicableOn").optional().custom((value) => {
@@ -121,9 +123,20 @@ const listCouponValidation = [
     validate,
 ];
 const availableCouponsValidation = [
-    query("serviceId").optional().isMongoId().withMessage("Invalid service ID"),
-    query("packageId").optional().isMongoId().withMessage("Invalid package ID"),
-    query("amount").optional().isFloat({ min: 0 }).withMessage("amount must be a non-negative number").toFloat(),
+    optionalSearchValidation("searchTerm", 100),
+    query("serviceId")
+        .optional()
+        .isMongoId()
+        .withMessage("Invalid service ID"),
+    query("packageId")
+        .optional()
+        .isMongoId()
+        .withMessage("Invalid package ID"),
+    query("amount")
+        .optional()
+        .isFloat({ min: 0 })
+        .withMessage("amount must be a non-negative number")
+        .toFloat(),
     validate,
 ];
 const exportCouponsValidation = [
@@ -137,7 +150,7 @@ router.get("/available", authenticate, authorizeRoles(Role.USER), availableCoupo
 router.post("/validate", authenticate, authorizeRoles(Role.USER), couponLookupValidation, validateCoupon);
 // ADMIN - STATIC ROUTES
 router.get("/", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coupon.read"), listCouponValidation, getAllCoupons);
-router.post("/export", authenticate, auditAdmin("admin.coupon.export_coupons_csv", "coupon"), authorizeRoles(Role.ADMIN), requirePermission("coupon.export"), exportCouponsValidation, exportCouponsCsv);
+router.post("/export", authenticate, auditAdmin("admin.coupon.export_coupons_csv", "coupon"), authorizeRoles(Role.ADMIN), requirePermission("coupon.read"), requirePermission("coupon.export"), exportCouponsValidation, exportCouponsCsv);
 router.post("/", authenticate, auditAdmin("admin.coupon.create_coupon", "coupon"), authorizeRoles(Role.ADMIN), requirePermission("coupon.create"), createCouponValidation, createCoupon);
 // ADMIN - SPECIFIC COUPON ACTIONS
 router.patch("/:id/status", authenticate, auditAdmin("admin.coupon.toggle_coupon_status", "coupon", "id"), authorizeRoles(Role.ADMIN), requirePermission("coupon.status"), couponIdValidation, toggleCouponStatus);

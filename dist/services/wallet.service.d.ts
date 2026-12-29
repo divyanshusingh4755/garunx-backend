@@ -141,6 +141,7 @@ export declare class WalletService {
     static getMyTransactions(ownerId: string | Types.ObjectId, ownerRole: WalletOwnerRole, options?: {
         page?: number;
         limit?: number;
+        searchTerm?: string;
         type?: string;
         direction?: string;
         sortOrder?: "asc" | "desc";

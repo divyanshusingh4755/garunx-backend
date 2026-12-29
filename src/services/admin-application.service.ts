@@ -8,6 +8,7 @@ import { Role } from "../types/rbac.js";
 import { generateUniqueCode } from "../utils/generateUniqueCode.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 
 export class AdminApplicationService {
     static async submit(input: {
@@ -62,11 +63,124 @@ export class AdminApplicationService {
         };
     }
 
-    static async list(status = "PENDING") {
-        return AdminApplication.find({ status })
-            .select("-passwordHash")
-            .sort({ createdAt: -1 })
-            .lean();
+    static async list(
+        status = "PENDING",
+        options: {
+            page?: number;
+            limit?: number;
+            searchTerm?: string;
+        } = {}
+    ) {
+        const {
+            page = 1,
+            limit = 17,
+            searchTerm = "",
+        } = options;
+
+        if (
+            !["PENDING", "APPROVED", "REJECTED"]
+                .includes(status)
+        ) {
+            throw new Error(
+                "Invalid application status"
+            );
+        }
+
+        const safePage =
+            Number.isSafeInteger(page) &&
+                page > 0 &&
+                page <= 1000000
+                ? page
+                : 1;
+
+        const safeLimit =
+            Number.isSafeInteger(limit) && limit > 0
+                ? Math.min(limit, 100)
+                : 17;
+
+        const skip =
+            (safePage - 1) * safeLimit;
+
+        // Mandatory application status filter.
+        const filter: Record<string, unknown> = {
+            status,
+        };
+
+        // Server-side search.
+        const term = searchTerm.trim();
+
+        if (term.length > 100) {
+            throw new Error(
+                "searchTerm cannot exceed 100 characters"
+            );
+        }
+
+        if (term) {
+            const regex = new RegExp(
+                escapeRegex(term),
+                "i"
+            );
+
+            const conditions:
+                Record<string, unknown>[] = [
+                    { fullName: regex },
+                    { email: regex },
+                    { phoneNumber: regex },
+                ];
+
+            // Exact application ID search.
+            if (/^[a-fA-F0-9]{24}$/.test(term)) {
+                conditions.push({
+                    _id: new Types.ObjectId(term),
+                });
+            }
+
+            // Preserve partial application ID search.
+            else if (/^[a-fA-F0-9]{1,23}$/.test(term)) {
+                conditions.push({
+                    $expr: {
+                        $regexMatch: {
+                            input: {
+                                $toString: "$_id",
+                            },
+                            regex: escapeRegex(term),
+                            options: "i",
+                        },
+                    },
+                });
+            }
+
+            filter.$or = conditions;
+        }
+
+        const [data, total] = await Promise.all([
+            AdminApplication.find(filter)
+                .select("-passwordHash")
+                .sort({
+                    createdAt: -1,
+                    _id: -1,
+                })
+                .skip(skip)
+                .limit(safeLimit)
+                .lean(),
+
+            AdminApplication.countDocuments(filter),
+        ]);
+
+        return {
+            data,
+
+            total,
+
+            currentPage: safePage,
+
+            limit: safeLimit,
+
+            totalPages: Math.max(
+                1,
+                Math.ceil(total / safeLimit)
+            ),
+        };
     }
 
     static async decide(applicationId: string, adminId: string, decision: "APPROVED" | "REJECTED") {

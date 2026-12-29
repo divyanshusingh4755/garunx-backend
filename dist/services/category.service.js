@@ -7,6 +7,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 export class CategoryService {
     static async invalidateCategoryCache(categoryId) {
         const operations = [
@@ -195,6 +196,7 @@ export class CategoryService {
                     if (effectiveSortBy !== "createdAt") {
                         sortCriteria.createdAt = -1;
                     }
+                    sortCriteria._id = -1;
                 }
                 try {
                     const [data, total] = await Promise.all([
@@ -216,16 +218,6 @@ export class CategoryService {
         if (categories.length === 0) {
             throw new Error("No categories found for export");
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
         const headers = ["Category ID", "Label", "Value", "Type", "Description", "Image", "Display Order", "Active"];
         const rows = categories.map((category) => [category._id.toString(), category.label, category.value, category.type, category.description ?? "", category.image ?? "", category.displayOrder, category.isActive]);
         const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");

@@ -41,6 +41,7 @@ export declare class NotificationService {
         limit?: number;
         isRead?: boolean;
         type?: NotificationType;
+        searchTerm?: string;
     }): Promise<{
         notifications: (import("mongoose").Document<unknown, {}, import("../models/notification.model.js").INotification, {}, import("mongoose").DefaultSchemaOptions> & import("../models/notification.model.js").INotification & Required<{
             _id: Types.ObjectId;

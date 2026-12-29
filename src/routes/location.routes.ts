@@ -7,6 +7,9 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { Role } from "../types/rbac.js";
 import { validate } from "../utils/validate.js";
+import {
+  optionalSearchValidation,
+} from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -97,6 +100,7 @@ const locationIdsValidation = [
 ];
 
 const publicListValidation = [
+  optionalSearchValidation("searchTerm", 100),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
   query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
   query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
@@ -122,7 +126,21 @@ router.post("/get-location-by-ids", locationIdsValidation, getLocationIds);
 
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("location.read"), adminListValidation, getAllLocationsAdmin);
-router.post("/export-locations", authenticate, auditAdmin("admin.location.export_locations_csv", "location"), authorizeRoles(Role.ADMIN), requirePermission("location.export"), exportLocationsValidation, exportLocationsCsv);
+
+router.post(
+  "/export-locations",
+  authenticate,
+  auditAdmin(
+    "admin.location.export_locations_csv",
+    "location"
+  ),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("location.read"),
+  requirePermission("location.export"),
+  exportLocationsValidation,
+  exportLocationsCsv
+);
+
 router.post("/create-location", authenticate, auditAdmin("admin.location.create_location", "location"), authorizeRoles(Role.ADMIN), requirePermission("location.create"), createLocationValidation, createLocation);
 
 // ADMIN - PREFIXED LOCATION ACTIONS

@@ -40,9 +40,36 @@ export const createCategory = async (req: Request, res: Response) => {
 export const updateCategory = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { label, value, type, image, description, displayOrder, isActive } = req.body;
 
-    const updatedCategory = await CategoryService.updateCategory(id as string, { label, value, type, image, description, displayOrder, isActive });
+    const {
+      label,
+      value,
+      type,
+      image,
+      description,
+      displayOrder
+    } = req.body;
+
+    if (req.body.isActive !== undefined) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Category status must be changed through the dedicated status endpoint",
+      });
+    }
+
+    const updatedCategory =
+      await CategoryService.updateCategory(
+        id as string,
+        {
+          label,
+          value,
+          type,
+          image,
+          description,
+          displayOrder
+        }
+      );
 
     return res.status(200).json({
       success: true,

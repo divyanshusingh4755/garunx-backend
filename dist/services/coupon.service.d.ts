@@ -6,6 +6,7 @@ interface GetAvailableCouponsInput {
     serviceId?: string;
     packageId?: string;
     orderAmount?: number;
+    searchTerm?: string;
 }
 interface ValidateCouponInput {
     couponCode: string;
@@ -15,6 +16,7 @@ interface ValidateCouponInput {
     userId?: string;
 }
 export declare class CouponService {
+    private static buildAvailableCouponSearchFilter;
     private static validateCouponReferences;
     private static isUserFirstOrder;
     private static invalidateCouponCache;
@@ -73,7 +75,7 @@ export declare class CouponService {
         discountAmount: number;
         finalAmount: number;
     }>;
-    static getAvailableCoupons({ userId, serviceId, packageId, orderAmount }: GetAvailableCouponsInput): Promise<(ICoupon & Required<{
+    static getAvailableCoupons({ userId, serviceId, packageId, orderAmount, searchTerm, }: GetAvailableCouponsInput): Promise<(ICoupon & Required<{
         _id: Types.ObjectId;
     }> & {
         __v: number;

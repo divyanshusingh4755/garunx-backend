@@ -7,6 +7,7 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { HttpError } from "../utils/httpError.js";
+import { escapeCsv } from "../utils/csv.js";
 export class TaxProfileService {
     static async invalidateTaxProfileCache(taxProfileId) {
         const operations = [
@@ -235,20 +236,6 @@ export class TaxProfileService {
         if (taxProfiles.length === 0) {
             throw new HttpError(404, "No tax profiles found for export");
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            let stringValue = String(value);
-            // Protect CSV files opened in Excel / spreadsheet software from formula injection.
-            if (/^[=+\-@]/.test(stringValue.trimStart())) {
-                stringValue = `'${stringValue}`;
-            }
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
         const headers = ["Code", "Name", "Treatment", "Total Rate (%)", "Description", "Active", "Created At", "Updated At"];
         const rows = taxProfiles.map((taxProfile) => [taxProfile.code, taxProfile.name, taxProfile.treatment, taxProfile.totalRate, taxProfile.description ?? "", taxProfile.isActive ? "Yes" : "No", taxProfile.createdAt ? new Date(taxProfile.createdAt).toISOString() : "", taxProfile.updatedAt ? new Date(taxProfile.updatedAt).toISOString() : ""]);
         const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");

@@ -1,24 +1,117 @@
+import { Types } from "mongoose";
+import { escapeRegex } from "../utils/escapeRegex.js";
 import { EmailDeliveryLog } from "../models/email-delivery-log.model.js";
 import { Notification } from "../models/notification.model.js";
 import { notificationEmailQueue } from "../queues/notification-email.queue.js";
 import { EmailService } from "../utils/sendEmail.js";
-import { safeFailureCode, safeQueueJobId } from "../utils/emailAuditPolicy.js";
+import { safeFailureCode, safeQueueJobId, } from "../utils/emailAuditPolicy.js";
 const LOG_FIELDS = "_id kind source status notificationId referenceId templateCode attempt maxAttempts finalAttempt errorCode startedAt finishedAt acceptedAt durationMs";
 const pageParams = (req) => ({ page: Number(req.query.page ?? 1), limit: Number(req.query.limit ?? 20) });
 const fail = (res) => res.status(503).json({ success: false, message: "Email monitoring is temporarily unavailable" });
 const pagination = (page, limit, total) => ({ page, limit, total, totalPages: Math.ceil(total / limit) });
+const buildEmailMonitoringSearchFilter = (searchTerm, scope) => {
+    const normalizedSearchTerm = searchTerm.trim();
+    if (!normalizedSearchTerm) {
+        return null;
+    }
+    const enumRegex = new RegExp(escapeRegex(normalizedSearchTerm.replace(/\s+/g, "_")), "i");
+    const conditions = [
+        {
+            templateCode: enumRegex,
+        },
+    ];
+    if (scope === "LOGS") {
+        conditions.push({
+            kind: enumRegex,
+        }, {
+            source: enumRegex,
+        }, {
+            status: enumRegex,
+        }, {
+            errorCode: enumRegex,
+        });
+    }
+    if (scope === "FAILURES") {
+        conditions.push({
+            recipientRole: enumRegex,
+        }, {
+            "emailDelivery.status": enumRegex,
+        });
+    }
+    // ObjectId fields must use exact equality.
+    if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+        const objectId = new Types.ObjectId(normalizedSearchTerm);
+        conditions.push({
+            _id: objectId,
+        }, {
+            referenceId: objectId,
+        });
+        if (scope === "LOGS") {
+            conditions.push({
+                notificationId: objectId,
+            });
+        }
+    }
+    return {
+        $or: conditions,
+    };
+};
 export async function getEmailLogs(req, res) {
     try {
-        const { page, limit } = pageParams(req);
-        const filter = { startedAt: { $gte: new Date(Date.now() - Number(req.query.days ?? 7) * 86400000) },
-            ...(req.query.status && { status: req.query.status }), ...(req.query.kind && { kind: req.query.kind }),
-            ...(req.query.notificationId && { notificationId: req.query.notificationId }),
-            ...(req.query.templateCode && { templateCode: req.query.templateCode }) };
+        const { page, limit, } = pageParams(req);
+        const searchTerm = typeof req.query.searchTerm === "string"
+            ? req.query.searchTerm.trim()
+            : "";
+        if (searchTerm.length > 100) {
+            return res.status(400).json({
+                success: false,
+                message: "Search term cannot exceed 100 characters",
+            });
+        }
+        const filter = {
+            startedAt: {
+                $gte: new Date(Date.now() -
+                    Number(req.query.days ?? 7) *
+                        86400000),
+            },
+            ...(req.query.status && {
+                status: req.query.status,
+            }),
+            ...(req.query.kind && {
+                kind: req.query.kind,
+            }),
+            ...(req.query.notificationId && {
+                notificationId: req.query.notificationId,
+            }),
+            ...(req.query.templateCode && {
+                templateCode: req.query.templateCode,
+            }),
+        };
+        const searchFilter = buildEmailMonitoringSearchFilter(searchTerm, "LOGS");
+        if (searchFilter) {
+            filter.$and = [
+                searchFilter,
+            ];
+        }
         const [logs, total] = await Promise.all([
-            EmailDeliveryLog.find(filter).select(LOG_FIELDS).sort({ startedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+            EmailDeliveryLog.find(filter)
+                .select(LOG_FIELDS)
+                .sort({
+                startedAt: -1,
+                _id: -1,
+            })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
             EmailDeliveryLog.countDocuments(filter),
         ]);
-        return res.json({ success: true, data: { logs, pagination: pagination(page, limit, total) } });
+        return res.json({
+            success: true,
+            data: {
+                logs,
+                pagination: pagination(page, limit, total),
+            },
+        });
     }
     catch {
         return fail(res);
@@ -26,14 +119,45 @@ export async function getEmailLogs(req, res) {
 }
 export async function getEmailFailures(req, res) {
     try {
-        const { page, limit } = pageParams(req);
-        const filter = { isDeleted: false, "emailDelivery.status": "FAILED" };
+        const { page, limit, } = pageParams(req);
+        const searchTerm = typeof req.query.searchTerm === "string"
+            ? req.query.searchTerm.trim()
+            : "";
+        if (searchTerm.length > 100) {
+            return res.status(400).json({
+                success: false,
+                message: "Search term cannot exceed 100 characters",
+            });
+        }
+        const filter = {
+            isDeleted: false,
+            "emailDelivery.status": "FAILED",
+        };
+        const searchFilter = buildEmailMonitoringSearchFilter(searchTerm, "FAILURES");
+        if (searchFilter) {
+            filter.$and = [
+                searchFilter,
+            ];
+        }
         const [rows, total] = await Promise.all([
-            Notification.find(filter).select("_id templateCode referenceId recipientRole emailDelivery.status emailDelivery.failedAt updatedAt")
-                .sort({ "emailDelivery.failedAt": -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+            Notification.find(filter)
+                .select("_id templateCode referenceId recipientRole emailDelivery.status emailDelivery.failedAt updatedAt")
+                .sort({
+                "emailDelivery.failedAt": -1,
+                _id: -1,
+            })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
             Notification.countDocuments(filter),
         ]);
-        return res.json({ success: true, data: { notifications: rows, pagination: pagination(page, limit, total) } });
+        return res.json({
+            success: true,
+            data: {
+                notifications: rows,
+                pagination: pagination(page, limit, total),
+            },
+        });
     }
     catch {
         return fail(res);

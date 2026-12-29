@@ -7,6 +7,7 @@ import { WalletTransaction, type WalletTransactionDirection, type WalletTransact
 import { OutboxService } from "./outbox.service.js";
 import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { Booking } from "../models/booking.model.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 
 type WalletOwnerRole = Role.USER | Role.COORDINATOR;
 
@@ -582,7 +583,14 @@ export class WalletService {
     static async getMyTransactions(
         ownerId: string | Types.ObjectId,
         ownerRole: WalletOwnerRole,
-        options: { page?: number; limit?: number; type?: string; direction?: string; sortOrder?: "asc" | "desc"; } = {}
+        options: {
+            page?: number;
+            limit?: number;
+            searchTerm?: string;
+            type?: string;
+            direction?: string;
+            sortOrder?: "asc" | "desc";
+        } = {}
     ) {
         this.validateOwnerRole(ownerRole);
 
@@ -609,10 +617,131 @@ export class WalletService {
             filter.direction = options.direction;
         }
 
+        const normalizedSearchTerm =
+            options.searchTerm?.trim() ?? "";
+
+        if (normalizedSearchTerm.length > 100) {
+            throw new Error(
+                "Search term cannot exceed 100 characters"
+            );
+        }
+
+        if (normalizedSearchTerm) {
+            const regex = new RegExp(
+                escapeRegex(normalizedSearchTerm),
+                "i"
+            );
+
+            const enumRegex = new RegExp(
+                escapeRegex(
+                    normalizedSearchTerm.replace(/\s+/g, "_")
+                ),
+                "i"
+            );
+
+            const searchConditions: Record<string, unknown>[] = [
+                {
+                    reference: regex,
+                },
+                {
+                    description: regex,
+                },
+                {
+                    type: enumRegex,
+                },
+                {
+                    direction: enumRegex,
+                },
+            ];
+
+            // Exact transaction and related document IDs.
+            if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+                const objectId =
+                    new Types.ObjectId(normalizedSearchTerm);
+
+                searchConditions.push(
+                    {
+                        _id: objectId,
+                    },
+                    {
+                        bookingId: objectId,
+                    },
+                    {
+                        withdrawalRequestId: objectId,
+                    },
+                    {
+                        familyResearchRequestId: objectId,
+                    }
+                );
+            }
+
+            // Exact transaction amount search.
+            if (/^\d+(?:\.\d{1,2})?$/.test(normalizedSearchTerm)) {
+                const amount = Number(normalizedSearchTerm);
+
+                if (Number.isFinite(amount) && amount > 0) {
+                    searchConditions.push({
+                        amount,
+                    });
+                }
+            }
+
+            // Search booking references only among bookings
+            // already associated with this user's transactions.
+            const ownedBookingIds =
+                await WalletTransaction.distinct(
+                    "bookingId",
+                    {
+                        ownerId: ownerObjectId,
+                        ownerRole,
+                        bookingId: {
+                            $type: "objectId",
+                        },
+                    }
+                );
+
+            if (ownedBookingIds.length > 0) {
+                const matchingBookings = await Booking.find({
+                    _id: {
+                        $in: ownedBookingIds,
+                    },
+                    isDeleted: false,
+                    bookingReference: regex,
+                })
+                    .select("_id")
+                    .lean();
+
+                if (matchingBookings.length > 0) {
+                    searchConditions.push({
+                        bookingId: {
+                            $in: matchingBookings.map(
+                                booking => booking._id
+                            ),
+                        },
+                    });
+                }
+            }
+
+            filter.$and = [
+                {
+                    $or: searchConditions,
+                },
+            ];
+        }
+
         const sortOrder = options.sortOrder === "asc" ? 1 : -1;
 
         const [transactions, total] = await Promise.all([
-            WalletTransaction.find(filter).select("-idempotencyKey").sort({ createdAt: sortOrder }).skip((page - 1) * limit).limit(limit).lean(),
+            WalletTransaction.find(filter)
+                .select("-idempotencyKey")
+                .sort({
+                    createdAt: sortOrder,
+                    _id: sortOrder,
+                })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
+
             WalletTransaction.countDocuments(filter),
         ]);
 

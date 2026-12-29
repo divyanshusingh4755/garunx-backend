@@ -22,10 +22,21 @@ import { NotificationService } from "./notification.service.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { RbacRole } from "../models/role.model.js";
+import { escapeCsv } from "../utils/csv.js";
+import { HttpError } from "../utils/httpError.js";
 // Prefix distinguishes hashed credentials from legacy JWTs during migration.
 const refreshDigest = (token) => crypto.createHash("sha256").update(token).digest("hex");
 const storedRefreshToken = (token) => `sha256:${refreshDigest(token)}`;
 const matchesRefreshToken = (stored, token) => stored === storedRefreshToken(token) || stored === token;
+export const ADMIN_USER_EXPORT_COLUMNS = [
+    "fullName",
+    "email",
+    "phoneNumber",
+    "rbacRoles",
+    "isActive",
+    "createdAt",
+];
 export class RefreshAuthError extends Error {
     statusCode;
     constructor(statusCode, message) {
@@ -34,6 +45,124 @@ export class RefreshAuthError extends Error {
     }
 }
 class AuthService {
+    static async getManageableAdmin(actorId, adminId, session) {
+        if (!mongoose.isValidObjectId(actorId) ||
+            !mongoose.isValidObjectId(adminId)) {
+            throw new HttpError(400, "Invalid administrator ID");
+        }
+        const query = User.findOne({
+            _id: adminId,
+            role: Role.ADMIN,
+        }).select("_id fullName isActive rbacRoles");
+        if (session) {
+            query.session(session);
+        }
+        const admin = await query.lean();
+        if (!admin) {
+            throw new HttpError(404, "Administrator not found");
+        }
+        const protectedRoleQuery = RbacRole.exists({
+            _id: {
+                $in: admin.rbacRoles || [],
+            },
+            $or: [
+                { isSystem: true },
+                { key: "SUPER_ADMIN" },
+            ],
+        });
+        if (session) {
+            protectedRoleQuery.session(session);
+        }
+        const protectedRole = await protectedRoleQuery;
+        if (protectedRole) {
+            throw new HttpError(403, "Protected system administrator cannot be modified");
+        }
+        return admin;
+    }
+    static async updateAdminProfile(actorId, adminId, fullName) {
+        if (typeof fullName !== "string" ||
+            fullName.trim().length < 2 ||
+            fullName.trim().length > 100) {
+            throw new HttpError(400, "Full name must contain between 2 and 100 characters");
+        }
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                const admin = await this.getManageableAdmin(actorId, adminId, session);
+                const result = await User.updateOne({
+                    _id: admin._id,
+                    role: Role.ADMIN,
+                }, {
+                    $set: {
+                        fullName: fullName.trim(),
+                    },
+                }, {
+                    session,
+                    runValidators: true,
+                });
+                if (result.matchedCount !== 1) {
+                    throw new HttpError(404, "Administrator not found");
+                }
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+        await this.invalidateUserCache(adminId);
+        return {
+            success: true,
+            message: "Administrator profile updated successfully",
+        };
+    }
+    static async updateAdminStatus(actorId, adminId, isActive) {
+        if (typeof isActive !== "boolean") {
+            throw new HttpError(400, "Account status must be boolean");
+        }
+        if (actorId.toLowerCase() ===
+            adminId.toLowerCase()) {
+            throw new HttpError(403, "You cannot change your own administrator account status");
+        }
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                const admin = await this.getManageableAdmin(actorId, adminId, session);
+                const result = await User.updateOne({
+                    _id: admin._id,
+                    role: Role.ADMIN,
+                }, {
+                    $set: {
+                        isActive,
+                    },
+                }, {
+                    session,
+                    runValidators: true,
+                });
+                if (result.matchedCount !== 1) {
+                    throw new HttpError(404, "Administrator not found");
+                }
+                if (!isActive) {
+                    await Session.deleteMany({
+                        userId: admin._id,
+                    }, {
+                        session,
+                    });
+                }
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+        await Promise.all([
+            this.invalidateUserCache(adminId),
+            RedisCacheService.delete(CacheKeys.rbacUserAccess(adminId)),
+        ]);
+        return {
+            success: true,
+            message: isActive
+                ? "Administrator activated successfully"
+                : "Administrator deactivated successfully and all sessions revoked",
+        };
+    }
     static registrationOtpTestMode() {
         return process.env.NODE_ENV !== "production" && process.env.OTP_TEST_MODE === "true";
     }
@@ -539,9 +668,12 @@ class AuthService {
                 try {
                     const skip = (page - 1) * limit;
                     const filter = {};
-                    if (role) {
-                        filter.role = role;
-                    }
+                    filter.role = role ?? {
+                        $in: [
+                            Role.USER,
+                            Role.COORDINATOR,
+                        ],
+                    };
                     if (typeof isComplete === "boolean") {
                         filter.isComplete = isComplete;
                     }
@@ -568,9 +700,13 @@ class AuthService {
                         sortCriteria = { score: { $meta: "textScore" } };
                     }
                     else {
-                        sortCriteria[sortBy] = sortOrder === "desc" ? -1 : 1;
-                        sortCriteria.createdAt = -1;
+                        sortCriteria[sortBy] =
+                            sortOrder === "desc" ? -1 : 1;
+                        if (sortBy !== "createdAt") {
+                            sortCriteria.createdAt = -1;
+                        }
                     }
+                    sortCriteria._id = -1;
                     const [users, total] = await Promise.all([
                         User.find(filter).select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires").sort(sortCriteria).skip(skip).limit(limit).lean(),
                         User.countDocuments(filter),
@@ -590,7 +726,14 @@ class AuthService {
             ttlSeconds: CACHE_TTL_SECONDS.USER_DETAIL,
             loader: async () => {
                 try {
-                    const user = await User.findById(userId).select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires").lean();
+                    const user = await User.findById(userId)
+                        .select("-password -otp -otpExpiresAt " +
+                        "-resetPasswordToken -resetPasswordExpires")
+                        .populate({
+                        path: "coordinatorProfile.serviceableLocations.locationId",
+                        select: "_id name",
+                    })
+                        .lean();
                     if (!user) {
                         throw new Error("User not found with the provided ID");
                     }
@@ -622,11 +765,17 @@ class AuthService {
             throw new Error(error.message || "Failed to fetch user");
         }
     }
-    static async deactivateUser(userId, status) {
+    static async deactivateUser(userId, status, authorizedRoles) {
         const session = await mongoose.startSession();
         session.startTransaction();
         try {
-            const user = await User.findOneAndUpdate({ _id: userId, role: { $ne: Role.ADMIN } }, { $set: { isActive: status } }, { session, new: true, runValidators: true });
+            const user = await User.findOneAndUpdate({
+                _id: userId,
+                role: {
+                    $in: authorizedRoles.filter(role => role === Role.USER ||
+                        role === Role.COORDINATOR),
+                },
+            }, { $set: { isActive: status } }, { session, new: true, runValidators: true });
             if (!user) {
                 throw new Error("User not found");
             }
@@ -868,8 +1017,14 @@ class AuthService {
         await this.invalidateUserCache(userId);
         return updatedUser;
     }
-    static async updateVerificationStatus(userId, type, status, rejectionReason) {
-        const user = await User.findById(userId);
+    static async updateVerificationStatus(userId, type, status, rejectionReason, authorizedRoles) {
+        const user = await User.findOne({
+            _id: userId,
+            role: {
+                $in: authorizedRoles.filter(role => role === Role.USER ||
+                    role === Role.COORDINATOR),
+            },
+        });
         if (!user) {
             throw new Error("User not found");
         }
@@ -1167,9 +1322,17 @@ class AuthService {
         await AccountEmailService.notify(admin._id.toString(), Role.ADMIN, "AUTH_ADMIN_CREATED", admin._id.toString(), Boolean(admin.email));
         return adminObject;
     }
-    static async exportUsersToCsv(userIds) {
+    static async exportUsersToCsv(userIds, authorizedRoles) {
         const uniqueUserIds = [...new Set(userIds)];
-        const users = await User.find({ _id: { $in: uniqueUserIds } })
+        const users = await User.find({
+            _id: {
+                $in: uniqueUserIds,
+            },
+            role: {
+                $in: authorizedRoles.filter(role => role === Role.USER ||
+                    role === Role.COORDINATOR),
+            },
+        })
             .select([
             "userReference",
             "fullName",
@@ -1192,20 +1355,125 @@ class AuthService {
         if (users.length === 0) {
             throw new Error("No users found for export");
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
+        if (users.length !== uniqueUserIds.length) {
+            throw new Error("One or more users were not found or cannot be exported");
+        }
         const headers = ["User Reference", "Full Name", "Email", "Phone Number", "Role", "Active", "Profile Complete", "OTP Verified", "Document Verified", "Bank Verified", "Document Status", "Bank Status", "Coordinator Approval", "Coordinator Availability", "Average Rating", "Completed Bookings", "Created At"];
         const rows = users.map((user) => [user.userReference, user.fullName, user.email, user.phoneNumber, user.role, user.isActive, user.isComplete, user.isOtpVerified, user.isDocumentVerified, user.isBankDocumentVerified, user.documentVerification?.status, user.bankDocumentVerification?.status, user.coordinatorProfile?.approvalStatus, user.coordinatorProfile?.availabilityStatus, user.coordinatorProfile?.averageRating, user.coordinatorProfile?.totalCompletedBookings, user.createdAt ? new Date(user.createdAt).toISOString() : ""]);
         const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
         return { csv, total: users.length };
+    }
+    static async exportAdminUsersToCsv(userIds, columns = [
+        ...ADMIN_USER_EXPORT_COLUMNS,
+    ]) {
+        if (!Array.isArray(userIds) ||
+            userIds.length === 0 ||
+            userIds.length > 1000) {
+            throw new HttpError(400, "Between 1 and 1000 user IDs are required");
+        }
+        if (userIds.some(id => typeof id !== "string" ||
+            !/^[a-fA-F0-9]{24}$/.test(id))) {
+            throw new HttpError(400, "Invalid administrator ID");
+        }
+        if (!Array.isArray(columns) ||
+            columns.length === 0 ||
+            columns.length > ADMIN_USER_EXPORT_COLUMNS.length ||
+            columns.some(column => !ADMIN_USER_EXPORT_COLUMNS.includes(column))) {
+            throw new HttpError(400, "Invalid export columns");
+        }
+        const uniqueUserIds = [
+            ...new Set(userIds.map(id => id.toLowerCase())),
+        ];
+        const uniqueColumns = [
+            ...new Set(columns),
+        ];
+        // Mandatory ADMIN scope.
+        const admins = await User.find({
+            _id: {
+                $in: uniqueUserIds.map(id => new mongoose.Types.ObjectId(id)),
+            },
+            role: Role.ADMIN,
+        })
+            .select("_id fullName email phoneNumber rbacRoles isActive createdAt")
+            .lean();
+        // Reject missing or non-admin records.
+        if (admins.length !== uniqueUserIds.length) {
+            throw new HttpError(404, "One or more administrators are unavailable for export");
+        }
+        // Resolve role names only when required.
+        const roleIds = [
+            ...new Set(admins.flatMap(admin => (admin.rbacRoles || []).map(id => id.toString()))),
+        ];
+        const roles = uniqueColumns.includes("rbacRoles") &&
+            roleIds.length > 0
+            ? await RbacRole.find({
+                _id: {
+                    $in: roleIds,
+                },
+            })
+                .select("_id name isActive")
+                .lean()
+            : [];
+        const roleMap = new Map(roles.map(role => [
+            role._id.toString(),
+            role,
+        ]));
+        const adminMap = new Map(admins.map(admin => [
+            admin._id.toString(),
+            admin,
+        ]));
+        const formatDate = (value) => {
+            if (!value) {
+                return "—";
+            }
+            const date = new Date(value);
+            if (Number.isNaN(date.getTime())) {
+                return "—";
+            }
+            return date.toLocaleDateString("en-GB", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+                timeZone: "Asia/Kolkata",
+            });
+        };
+        // Preserve the frontend's selected record order.
+        const rows = uniqueUserIds.map(userId => {
+            const admin = adminMap.get(userId);
+            const roleNames = (admin.rbacRoles || [])
+                .map(roleId => {
+                const id = roleId.toString();
+                const role = roleMap.get(id);
+                if (!role) {
+                    return id;
+                }
+                return role.isActive === false
+                    ? `${role.name} (Inactive)`
+                    : role.name;
+            })
+                .join("; ");
+            const row = {
+                fullName: admin.fullName || "",
+                email: admin.email || "",
+                phoneNumber: admin.phoneNumber || "",
+                rbacRoles: roleNames || "Not Assigned",
+                isActive: admin.isActive === true
+                    ? "Active"
+                    : admin.isActive === false
+                        ? "Inactive"
+                        : "Unknown",
+                createdAt: formatDate(admin.createdAt),
+            };
+            return uniqueColumns.map(column => escapeCsv(row[column])).join(",");
+        });
+        const csv = [
+            uniqueColumns.map(escapeCsv).join(","),
+            ...rows,
+        ].join("\r\n");
+        return {
+            csv,
+            total: admins.length,
+        };
     }
     static async updateCoordinatorUnavailableDates(coordinatorId, unavailableDates) {
         const coordinator = await User.findOne({

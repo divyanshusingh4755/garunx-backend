@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { Role } from "../types/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -91,7 +92,7 @@ const publicCityListValidation = [
   query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
   query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
   query("sortBy").optional().isIn(["name", "country", "createdAt", "updatedAt", "relevance"]).withMessage("Invalid sortBy value"),
-  query("searchTerm").optional().isString().trim().isLength({ max: 100 }).withMessage("searchTerm cannot exceed 100 characters"),
+  optionalSearchValidation("searchTerm", 100),
   query("cityFilter").optional().isString().trim().isLength({ max: 500 }).withMessage("cityFilter cannot exceed 500 characters"),
   query("countryFilter").optional().isString().trim().isLength({ max: 500 }).withMessage("countryFilter cannot exceed 500 characters"),
   query("stateIdFilter").optional().isString().custom((value: string) => {
@@ -123,7 +124,20 @@ router.get("/get-all-city", publicCityListValidation, getAllCity);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("city.read"), adminCityListValidation, getAllCitiesAdmin);
 router.post("/create-city", authenticate, auditAdmin("admin.city.create_city", "city"), authorizeRoles(Role.ADMIN), requirePermission("city.create"), createCityValidation, createCity);
-router.post("/export-cities", authenticate, auditAdmin("admin.city.export_cities_csv", "city"), authorizeRoles(Role.ADMIN), requirePermission("city.export"), exportCitiesValidation, exportCitiesCsv);
+
+router.post(
+  "/export-cities",
+  authenticate,
+  auditAdmin(
+    "admin.city.export_cities_csv",
+    "city"
+  ),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("city.read"),
+  requirePermission("city.export"),
+  exportCitiesValidation,
+  exportCitiesCsv
+);
 
 // ADMIN - PREFIXED CITY ACTIONS
 router.patch("/update-city/:id", authenticate, auditAdmin("admin.city.update_city", "city", "id"), authorizeRoles(Role.ADMIN), requirePermission("city.update"), updateCityValidation, updateCity);

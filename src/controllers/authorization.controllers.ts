@@ -27,6 +27,19 @@ export async function updatePolicy(req: Request, res: Response) {
             res.status(400).json({ success: false, message: "Invalid or protected authorization policy" }); return;
         }
         const keys = [...new Set<string>(requiredPermissions)];
+        if (
+            keys.some(key =>
+                isProtectedCapability(key)
+            )
+        ) {
+            res.status(400).json({
+                success: false,
+                message:
+                    "Protected permissions cannot be used in ordinary authorization policies",
+            });
+
+            return;
+        }
         if (await Permission.countDocuments({ key: { $in: keys }, isActive: true }) !== keys.length) { res.status(400).json({ success: false, message: "Unknown or inactive permission" }); return; }
         const data = await AuthorizationPolicy.findOneAndUpdate({ capability }, { $set: { requiredPermissions: keys, matchType, isActive, updatedBy: req.user!.userId } }, { upsert: true, new: true, runValidators: true });
         res.json({ success: true, data });

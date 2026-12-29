@@ -14,6 +14,7 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import mongoose from "mongoose";
+import { escapeCsv } from "../utils/csv.js";
 const createHttpError = (message, statusCode) => {
     const error = new Error(message);
     error.statusCode = statusCode;
@@ -906,8 +907,14 @@ export class PackageService {
         }
     }
     static async exportPackagesToCsv(packageIds) {
-        if (!Array.isArray(packageIds) || packageIds.length === 0) {
-            throw createHttpError("At least one package ID is required", 400);
+        if (!Array.isArray(packageIds) ||
+            packageIds.length === 0 ||
+            packageIds.length > 1000) {
+            throw createHttpError("Between 1 and 1000 package IDs are required", 400);
+        }
+        if (packageIds.some(id => typeof id !== "string" ||
+            !/^[a-fA-F0-9]{24}$/.test(id))) {
+            throw createHttpError("Invalid package ID", 400);
         }
         const uniquePackageIds = [...new Set(packageIds)];
         // Defensive validation. Route validation already catches this, but service should remain safe if called from somewhere else later.
@@ -924,16 +931,6 @@ export class PackageService {
         if (packages.length === 0) {
             throw createHttpError("No packages found for export", 404);
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
         const headers = ["Package Reference", "Package Name", "Short Description", "Category", "Category Value", "Active", "Complete", "Starting Price", "Commission Percentage", "Location Count", "Active Location Count", "Locations", "Tier Count", "Tiers", "Created At", "Updated At"];
         const rows = packages.map((pkg) => {
             const locations = pkg.locations ?? [];

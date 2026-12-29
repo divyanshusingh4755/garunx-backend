@@ -21,6 +21,7 @@ import { NotificationDeviceService } from "./notification-device.service.js";
 import { NotificationPreferenceService } from "./notification-preference.service.js";
 import type { NotificationCategory } from "../models/notification-template.model.js";
 import { NotificationQueueService } from "./notification-queue.service.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 
 export interface NotificationChannels { email?: boolean; push?: boolean; inApp?: boolean; }
 
@@ -112,30 +113,112 @@ export class NotificationService {
         return { notification, created: true };
     }
 
-    static async getMyNotifications(params: { userId: string; page?: number; limit?: number; isRead?: boolean; type?: NotificationType; }) {
-        const { userId, page = 1, limit = 20, isRead, type } = params;
+    static async getMyNotifications(params: {
+        userId: string;
+        page?: number;
+        limit?: number;
+        isRead?: boolean;
+        type?: NotificationType;
+        searchTerm?: string;
+    }) {
+        const {
+            userId,
+            page = 1,
+            limit = 20,
+            isRead,
+            type,
+            searchTerm,
+        } = params;
 
-        if (!Types.ObjectId.isValid(userId)) { throw new Error("Invalid user ID"); }
+        if (!Types.ObjectId.isValid(userId)) {
+            throw new Error("Invalid user ID");
+        }
 
-        const safePage = Number.isInteger(page) && page > 0 ? page : 1;
-        const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
-        const skip = (safePage - 1) * safeLimit;
+        const safePage =
+            Number.isInteger(page) && page > 0
+                ? page
+                : 1;
 
-        const recipientId = new Types.ObjectId(userId);
+        const safeLimit =
+            Number.isInteger(limit) && limit > 0
+                ? Math.min(limit, 100)
+                : 20;
 
-        const query: Record<string, any> = { recipientId, isDeleted: false, showInApp: true };
-        if (typeof isRead === "boolean") { query.isRead = isRead; }
-        if (type) { query.type = type; }
+        const skip =
+            (safePage - 1) * safeLimit;
 
-        const [notifications, total, unreadCount,] = await Promise.all([
-            Notification.find(query).sort({ createdAt: -1 }).skip(skip).limit(safeLimit),
+        const recipientId =
+            new Types.ObjectId(userId);
+
+        // Mandatory recipient and visibility scope.
+        const query: Record<string, any> = {
+            recipientId,
+            isDeleted: false,
+            showInApp: true,
+        };
+
+        // Existing read/unread filter.
+        if (typeof isRead === "boolean") {
+            query.isRead = isRead;
+        }
+
+        // Existing notification type filter.
+        if (type) {
+            query.type = type;
+        }
+
+        // Server-side search.
+        const normalizedSearch =
+            searchTerm?.trim();
+
+        if (normalizedSearch) {
+            const regex = new RegExp(
+                escapeRegex(normalizedSearch),
+                "i"
+            );
+
+            query.$or = [
+                { title: regex },
+                { message: regex },
+                { type: regex },
+            ];
+        }
+
+        const [
+            notifications,
+            total,
+            unreadCount,
+        ] = await Promise.all([
+            Notification.find(query)
+                .sort({
+                    createdAt: -1,
+                    _id: -1,
+                })
+                .skip(skip)
+                .limit(safeLimit),
+
             Notification.countDocuments(query),
-            Notification.countDocuments({ recipientId, isRead: false, isDeleted: false, showInApp: true }),
+
+            Notification.countDocuments({
+                recipientId,
+                isRead: false,
+                isDeleted: false,
+                showInApp: true,
+            }),
         ]);
 
         return {
             notifications,
-            pagination: { page: safePage, limit: safeLimit, total, totalPages: Math.ceil(total / safeLimit) },
+
+            pagination: {
+                page: safePage,
+                limit: safeLimit,
+                total,
+                totalPages: Math.ceil(
+                    total / safeLimit
+                ),
+            },
+
             unreadCount,
         };
     }

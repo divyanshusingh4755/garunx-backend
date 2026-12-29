@@ -40,6 +40,7 @@ interface AddRolePermissionsParams {
     permissions: string[];
 }
 export declare class RbacService {
+    private static validateAssignablePermissions;
     private static assertRoleManagementAllowed;
     private static invalidatePermissionCaches;
     private static invalidateRoleCaches;

@@ -9,6 +9,7 @@ import { authenticate } from "../middleware/authenticate.js";
 import { addRolePermissions, assignUserRoles, createPermission, createRole, exportRolesCsv, getPermissionById, getPermissions, getRoleById, getRoles, getUserAccess, removeAllUserRoles, removeRolePermission, removeUserRole, updatePermission, updatePermissionStatus, updateRole, updateRoleStatus } from "../controllers/rbac.controllers.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const createPermissionValidator = [
     body("name").trim().notEmpty().withMessage("Permission name is required").isLength({ min: 2, max: 100 }).withMessage("Permission name must be between 2 and 100 characters"),
@@ -128,7 +129,7 @@ router.get("/audit-logs", authenticate, requirePermission("audit.read"), [
     query("actorId").optional().isMongoId(), query("actorRole").optional().isIn(["ADMIN", "USER", "COORDINATOR", "SYSTEM"]),
     query("outcome").optional().isIn(["SUCCESS", "DENIED", "FAILURE"]), query("category").optional().isIn(["admin", "rbac", "finance", "security"]),
     query("action").optional().isString().matches(/^[a-zA-Z0-9_.:-]{1,100}$/), query("resourceType").optional().isString().matches(/^[a-zA-Z0-9_.:-]{1,80}$/),
-    query("search").optional().isString().isLength({ max: 100 }),
+    optionalSearchValidation("search", 100),
     query("from").optional().isString().matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true }), query("to").optional().isString().matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true }), validate
 ], listAuditLogs);
 router.post("/audit-logs/export", authenticate, auditRbac("rbac.audit.export", "AuditLog"), requirePermission("audit.read"), requirePermission("audit.export"), [body("ids").isArray({ min: 1, max: 100 }), body("ids.*").isMongoId(), validate], exportAuditLogs);
@@ -141,7 +142,17 @@ router.put("/policies/:capability", authenticate, invalidateAuthorizationShadow,
 
 // ROLES - COLLECTION / STATIC ROUTES
 router.post("/roles", authenticate, invalidateAuthorizationShadow, auditRbac("rbac.role.create", "Role"), requirePermission("rbac.manage"), createRoleValidator, createRole);
-router.post("/roles/export", authenticate, requirePermission("rbac.read"), exportRolesValidator, exportRolesCsv);
+
+router.post(
+    "/roles/export",
+    authenticate,
+    auditRbac("rbac.role.export", "Role"),
+    requirePermission("rbac.read"),
+    requirePermission("rbac.role_export"),
+    exportRolesValidator,
+    exportRolesCsv
+);
+
 router.get("/roles", authenticate, requirePermission("rbac.read"), getRolesValidator, getRoles);
 
 // PERMISSIONS - COLLECTION / STATIC ROUTES

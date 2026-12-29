@@ -1,12 +1,10 @@
 import { invalidateAuthorizationShadow } from "../middleware/authorization-invalidation.js";
 import { auditAdmin } from "../middleware/admin-audit.js";
 import rateLimit from "express-rate-limit";
-import { User } from "../models/user.model.js";
-import { grantDigest } from "../utils/emailOtp.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { Role } from "../types/rbac.js";
-import { login, register, resendOtp, verifyOtp, refreshToken, logout, forgotPassword, resetPassword, getUserById, getAllUsers, deactivateUser, completeProfile, updateProfile, uploadSingle, uploadMutliple, getUserByEmailOrPhone, submitVerificationDocuments, approveOrRejectDocs, changePassword, socialAuth, updateCoordinatorAvailability, getCurrentUser, updateCoordinatorSettings, updateServiceableLocations, getCoordinators, getCoordinatorById, updateCoordinatorApproval, createAdmin, exportUsersCsv, coordinatorUnavailableDates } from "../controllers/auth.controllers.js";
+import { login, register, resendOtp, verifyOtp, refreshToken, logout, forgotPassword, resetPassword, getUserById, getAllUsers, deactivateUser, completeProfile, updateProfile, uploadSingle, uploadMutliple, getUserByEmailOrPhone, submitVerificationDocuments, approveOrRejectDocs, changePassword, socialAuth, updateCoordinatorAvailability, getCurrentUser, updateCoordinatorSettings, updateServiceableLocations, getCoordinators, getCoordinatorById, updateCoordinatorApproval, createAdmin, exportUsersCsv, coordinatorUnavailableDates, exportAdminUsersCsv, getAllAdminUsers, updateAdminProfile, updateAdminStatus } from "../controllers/auth.controllers.js";
 import { authRateLimiter, otpRateLimiter, passwordResetRateLimiter } from "../utils/rateLimiter.js";
 import { authenticate, optionalAuthenticate } from "../middleware/authenticate.js";
 import { upload } from "../middleware/upload.js";
@@ -15,6 +13,9 @@ import { validate } from "../utils/validate.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { decideAdminApplication, listAdminApplications, submitAdminApplication } from "../controllers/admin-application.controller.js";
+import { optionalSearchValidation, } from "../utils/searchValidation.js";
+import { ADMIN_USER_EXPORT_COLUMNS, } from "../services/auth.service.js";
+import { requireAccountPermission, } from "../middleware/account-rbac.js";
 const router = Router();
 // Validation Middleware
 const registerValidation = [
@@ -130,7 +131,7 @@ export const coordinatorListValidation = [
     query("gotra").optional().isIn(Object.values(Gotra)).withMessage("Invalid gotra"),
     query("autoAssignmentEnabled").optional().isBoolean().withMessage("autoAssignmentEnabled must be boolean").toBoolean(),
     query("minimumRating").optional().isFloat({ min: 0, max: 5 }).withMessage("Minimum rating must be between 0 and 5").toFloat(),
-    query("search").optional().isString().trim().isLength({ max: 100 }).withMessage("Search cannot exceed 100 characters"),
+    optionalSearchValidation("search", 100),
     query("sortBy").optional().isIn(["createdAt", "fullName", "averageRating", "totalCompletedBookings", "acceptanceRate"]).withMessage("Invalid sort field"),
     query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("Sort order must be asc or desc"),
     validate,
@@ -198,6 +199,32 @@ const exportUsersValidation = [
     body("userIds.*").isMongoId().withMessage("Each userId must be a valid MongoDB ID"),
     validate,
 ];
+const exportAdminUsersValidation = [
+    body("userIds")
+        .isArray({
+        min: 1,
+        max: 1000,
+    })
+        .withMessage("userIds must contain between 1 and 1000 user IDs"),
+    body("userIds.*")
+        .isString()
+        .bail()
+        .isMongoId()
+        .withMessage("Each userId must be a valid MongoDB ID"),
+    body("columns")
+        .optional()
+        .isArray({
+        min: 1,
+        max: ADMIN_USER_EXPORT_COLUMNS.length,
+    })
+        .withMessage("Invalid number of export columns"),
+    body("columns.*")
+        .isString()
+        .bail()
+        .isIn([...ADMIN_USER_EXPORT_COLUMNS])
+        .withMessage("Invalid export column"),
+    validate,
+];
 const coordinatorUnavailableDatesValidation = [
     body("unavailableDates").isArray().withMessage("unavailableDates must be an array"),
     body("unavailableDates.*").isString().withMessage("Each unavailable date must be string").matches(/^\d{4}-\d{2}-\d{2}$/).withMessage("Each unavailable date must be in YYYY-MM-DD format").custom((value) => {
@@ -244,8 +271,31 @@ router.post("/social", authRateLimiter, socialRegisterValidation, socialAuth);
 router.post("/refresh-token", refreshToken);
 router.post("/logout", logout);
 // Admin Application
+router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("admin.read"), optionalSearchValidation("search", 100), validate, getAllAdminUsers);
 router.post("/admin/applications", authRateLimiter, publicAdminApplicationValidation, submitAdminApplication);
-router.get("/admin/applications", authenticate, authorizeRoles(Role.ADMIN), requirePermission("admin.create"), listAdminApplications);
+router.get("/admin/applications", authenticate, authorizeRoles(Role.ADMIN), requirePermission("admin.create"), query("status")
+    .optional()
+    .isString()
+    .bail()
+    .isIn([
+    "PENDING",
+    "APPROVED",
+    "REJECTED",
+])
+    .withMessage("Invalid application status"), query("page")
+    .optional()
+    .isInt({ min: 1, max: 1000000 })
+    .withMessage("Invalid page number"), query("limit")
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage("Limit must be between 1 and 100"), query("searchTerm")
+    .optional()
+    .custom(value => typeof value === "string")
+    .withMessage("searchTerm must be a string")
+    .bail()
+    .trim()
+    .isLength({ max: 100 })
+    .withMessage("searchTerm cannot exceed 100 characters"), validate, listAdminApplications);
 router.patch("/admin/applications/:id/decision", authenticate, auditAdmin("admin.auth.decide_admin_application", "auth", "id"), authorizeRoles(Role.ADMIN), requirePermission("admin.create"), adminApplicationDecisionValidation, decideAdminApplication);
 // PASSWORD RECOVERY
 router.post("/forgot-password", passwordResetRateLimiter, forgotPasswordValidation, forgotPassword);
@@ -263,13 +313,49 @@ router.put("/coordinator/unavailable-dates", authenticate, authorizeRoles(Role.C
 router.put("/coordinator/serviceable-locations", authenticate, authorizeRoles(Role.COORDINATOR), serviceableLocationsValidation, updateServiceableLocations);
 // ADMIN - STATIC ROUTES
 router.post("/admin", authenticate, invalidateAuthorizationShadow, auditAdmin("admin.auth.create_admin", "auth"), authorizeRoles(Role.ADMIN), requirePermission("admin.create"), createAdminValidation, createAdmin);
-router.post("/export-users", authenticate, auditAdmin("admin.auth.export_users_csv", "auth"), authorizeRoles(Role.ADMIN), requirePermission("user.export"), exportUsersValidation, exportUsersCsv);
-router.get("/get-all-user", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.read"), getAllUsers);
-router.patch("/verify-documents", authenticate, auditAdmin("admin.auth.approve_or_reject_docs", "auth"), authorizeRoles(Role.ADMIN), requirePermission("user.verify_documents"), verificationStatusValidation, approveOrRejectDocs);
+router.patch("/admin/:id", authenticate, auditAdmin("admin.auth.update_admin_profile", "auth", "id"), authorizeRoles(Role.ADMIN), requirePermission("admin.read"), requirePermission("admin.update"), param("id")
+    .isMongoId()
+    .withMessage("Invalid administrator ID"), body().custom(value => {
+    if (!value ||
+        typeof value !== "object" ||
+        Array.isArray(value) ||
+        Object.keys(value).some(key => key !== "fullName")) {
+        throw new Error("Only fullName can be updated");
+    }
+    return true;
+}), body("fullName")
+    .isString()
+    .bail()
+    .trim()
+    .isLength({
+    min: 2,
+    max: 100,
+})
+    .withMessage("Full name must contain between 2 and 100 characters"), validate, updateAdminProfile);
+router.patch("/admin/:id/status", authenticate, invalidateAuthorizationShadow, auditAdmin("admin.auth.update_admin_status", "auth", "id"), authorizeRoles(Role.ADMIN), requirePermission("admin.read"), requirePermission("admin.status"), param("id")
+    .isMongoId()
+    .withMessage("Invalid administrator ID"), body().custom(value => {
+    if (!value ||
+        typeof value !== "object" ||
+        Array.isArray(value) ||
+        Object.keys(value).some(key => key !== "isActive") ||
+        typeof value.isActive !== "boolean") {
+        throw new Error("Only a boolean isActive field is allowed");
+    }
+    return true;
+}), validate, updateAdminStatus);
+router.post("/export-users", authenticate, auditAdmin("admin.auth.export_users_csv", "auth"), authorizeRoles(Role.ADMIN), exportUsersValidation, requireAccountPermission("export", "exportIds"), exportUsersCsv);
+router.post("/export-admin-users", authenticate, auditAdmin("admin.auth.export_admin_users_csv", "auth"), authorizeRoles(Role.ADMIN), requirePermission("admin.read"), requirePermission("admin.export"), exportAdminUsersValidation, exportAdminUsersCsv);
+router.get("/get-all-user", authenticate, authorizeRoles(Role.ADMIN), optionalSearchValidation("search", 100), validate, requireAccountPermission("read", "list"), getAllUsers);
+router.patch("/verify-documents", authenticate, auditAdmin("admin.auth.approve_or_reject_docs", "auth"), authorizeRoles(Role.ADMIN), verificationStatusValidation, requireAccountPermission("verify_documents", "bodyId"), approveOrRejectDocs);
 // ADMIN - USER PARAMETERIZED ROUTES
-router.get("/get-user-by-email-or-phone/:identifier", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.read"), getUserByEmailOrPhone);
-router.get("/get-user-by-id/:id", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user.read"), getUserById);
-router.patch("/deactivate-user/:id", authenticate, invalidateAuthorizationShadow, auditAdmin("admin.auth.deactivate_user", "auth", "id"), authorizeRoles(Role.ADMIN), requirePermission("user.status"), body("status").isBoolean().withMessage("Status must be boolean").toBoolean(), validate, deactivateUser);
+router.patch("/deactivate-user/:id", authenticate, invalidateAuthorizationShadow, auditAdmin("admin.auth.deactivate_user", "auth", "id"), authorizeRoles(Role.ADMIN), param("id").isMongoId()
+    .withMessage("Invalid account ID"), body("status")
+    .isBoolean()
+    .withMessage("Status must be boolean")
+    .toBoolean(), validate, requireAccountPermission("status", "id"), deactivateUser);
+router.get("/get-user-by-id/:id", authenticate, authorizeRoles(Role.ADMIN), requireAccountPermission("read", "id"), getUserById);
+router.get("/get-user-by-email-or-phone/:identifier", authenticate, authorizeRoles(Role.ADMIN), requireAccountPermission("read", "lookup"), getUserByEmailOrPhone);
 // ADMIN - COORDINATORS
 // Static coordinator collection route first.
 router.get("/coordinators", authenticate, authorizeRoles(Role.ADMIN), requirePermission("coordinator.read"), coordinatorListValidation, getCoordinators);

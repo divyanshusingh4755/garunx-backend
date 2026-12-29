@@ -11,6 +11,7 @@ import { requireAdminPermission } from "../middleware/requireAdminPermission.js"
 import { requirePermission } from "../middleware/rbac.js";
 import { acceptFamilyTreeInvitation, activateFamilyTreeJoinRequest, createFamilyTreeInvitation, decideFamilyTreeJoinRequest, getFamilyTreeInvitationHistory, getFamilyTreeJoinRequestHistory, getPendingFamilyTreeInvitations, getPendingFamilyTreeJoinRequests, rejectFamilyTreeInvitation, requestDiscoveredFamilyTreeJoin, requestFamilyTreeJoin, validateFamilyTreeInvitation } from "../controllers/family-tree-access-request.controller.js";
 import { getAdminFamilyTreeLinkedUsers, getAdminFamilyTrees } from "../controllers/family-tree-admin.controller.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -140,7 +141,7 @@ const deleteFamilyMemberValidation = [
 ];
 
 const getFamilyMembersValidation = [
-  query("search").optional().isString().withMessage("Search must be a string").trim().isLength({ max: 120 }).withMessage("Search cannot exceed 120 characters"),
+  optionalSearchValidation("search", 120),
   query("relation").optional().isIn(Object.values(FamilyRelation)).withMessage("Invalid family relation"),
   query("gender").optional().isIn(Object.values(Gender)).withMessage("Invalid gender"),
   query("lifeStatus").optional().isIn(Object.values(MemberLifeStatus)).withMessage("Invalid life status"),
@@ -150,12 +151,40 @@ const getFamilyMembersValidation = [
 ];
 
 const getFamilyTreeActivitiesValidation = [
-  query("action").optional().isIn(FAMILY_TREE_ACTIVITY_ACTIONS).withMessage("Invalid family tree activity action"),
-  query("familyMemberId").optional().isMongoId().withMessage("Invalid family member ID"),
-  query("performedBy").optional().isMongoId().withMessage("Invalid performed-by user ID"),
-  query("bookingId").optional().isMongoId().withMessage("Invalid booking ID"),
-  query("page").optional().isInt({ min: 1, }).withMessage("Page must be at least 1").toInt(),
-  query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
+  optionalSearchValidation("searchTerm", 120),
+
+  query("action")
+    .optional()
+    .isIn(FAMILY_TREE_ACTIVITY_ACTIONS)
+    .withMessage("Invalid family tree activity action"),
+
+  query("familyMemberId")
+    .optional()
+    .isMongoId()
+    .withMessage("Invalid family member ID"),
+
+  query("performedBy")
+    .optional()
+    .isMongoId()
+    .withMessage("Invalid performed-by user ID"),
+
+  query("bookingId")
+    .optional()
+    .isMongoId()
+    .withMessage("Invalid booking ID"),
+
+  query("page")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("Page must be at least 1")
+    .toInt(),
+
+  query("limit")
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage("Limit must be between 1 and 100")
+    .toInt(),
+
   validate,
 ];
 
@@ -178,19 +207,50 @@ const restoreFamilyMemberValidation = [
 ];
 
 const exportFamilyMembersValidation = [
-  body("memberIds").isArray({ min: 1, max: 1000 }).withMessage("memberIds must contain between 1 and 1000 family member IDs"),
-  body("memberIds.*").isMongoId().withMessage("Each memberId must be a valid MongoDB ID"),
-  body("memberIds").custom((memberIds) => {
-    if (!Array.isArray(memberIds)) { return true; }
+  body("memberIds")
+    .isArray({ min: 1, max: 1000 })
+    .withMessage(
+      "memberIds must contain between 1 and 1000 family member IDs"
+    ),
 
-    const uniqueIds = new Set(memberIds);
+  body("memberIds.*")
+    .isString()
+    .withMessage("Each memberId must be a string")
+    .bail()
+    .isMongoId()
+    .withMessage(
+      "Each memberId must be a valid MongoDB ID"
+    ),
+
+  body("memberIds").custom((memberIds) => {
+    if (!Array.isArray(memberIds)) {
+      return true;
+    }
+
+    // Individual validators handle invalid values.
+    if (
+      memberIds.some(
+        id => typeof id !== "string"
+      )
+    ) {
+      return true;
+    }
+
+    const normalizedIds = memberIds.map(
+      id => id.toLowerCase()
+    );
+
+    const uniqueIds = new Set(normalizedIds);
 
     if (uniqueIds.size !== memberIds.length) {
-      throw new Error("Duplicate family member IDs are not allowed");
+      throw new Error(
+        "Duplicate family member IDs are not allowed"
+      );
     }
 
     return true;
   }),
+
   validate,
 ];
 
@@ -249,10 +309,34 @@ const rejectInvitationValidation = [
 ];
 
 const invitationHistoryValidation = [
-  query("direction").optional().isIn(["ALL", "INCOMING", "OUTGOING"]).withMessage("Invalid invitation direction"),
-  query("status").optional().isIn(["ALL", "PENDING", "APPROVED", "REJECTED", "EXPIRED"]).withMessage("Invalid invitation status"),
-  query("page").optional().isInt({ min: 1 }).withMessage("Invalid page number"),
-  query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Invalid limit"),
+  optionalSearchValidation("searchTerm", 120),
+
+  query("direction")
+    .optional()
+    .isIn(["ALL", "INCOMING", "OUTGOING"])
+    .withMessage("Invalid invitation direction"),
+
+  query("status")
+    .optional()
+    .isIn([
+      "ALL",
+      "PENDING",
+      "APPROVED",
+      "REJECTED",
+      "EXPIRED",
+    ])
+    .withMessage("Invalid invitation status"),
+
+  query("page")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("Invalid page number"),
+
+  query("limit")
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage("Invalid limit"),
+
   validate,
 ];
 
@@ -288,17 +372,49 @@ const discoveredJoinRequestValidation = [
 ];
 
 const joinRequestHistoryValidation = [
-  query("direction").optional().isString().isIn(["ALL", "INCOMING", "OUTGOING"]).withMessage("Invalid direction"),
-  query("status").optional().isString().isIn(["ALL", "PENDING", "APPROVED", "REJECTED"]).withMessage("Invalid status"),
-  query("page").optional().isString().isInt({ min: 1 }).withMessage("Invalid page"),
-  query("limit").optional().isString().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100"),
+  optionalSearchValidation("searchTerm", 120),
+
+  query("direction")
+    .optional()
+    .isString()
+    .isIn(["ALL", "INCOMING", "OUTGOING"])
+    .withMessage("Invalid direction"),
+
+  query("status")
+    .optional()
+    .isString()
+    .isIn([
+      "ALL",
+      "PENDING",
+      "APPROVED",
+      "REJECTED",
+    ])
+    .withMessage("Invalid status"),
+
+  query("page")
+    .optional()
+    .isString()
+    .isInt({ min: 1 })
+    .withMessage("Invalid page"),
+
+  query("limit")
+    .optional()
+    .isString()
+    .isInt({ min: 1, max: 100 })
+    .withMessage("Limit must be between 1 and 100"),
+
+  validate,
+];
+
+const pendingAccessRequestValidation = [
+  optionalSearchValidation("searchTerm", 120),
   validate,
 ];
 
 const getAdminFamilyTreesValidation = [
   query("page").optional().isInt({ min: 1, max: 100000 }).withMessage("Invalid page number").toInt(),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
-  query("search").optional().isString().withMessage("Search must be a string").bail().trim().isLength({ max: 120 }).withMessage("Search cannot exceed 120 characters"),
+  optionalSearchValidation("search", 120),
   query("treeType").optional().isIn(["ALL", "INDIVIDUAL", "SHARED"]).withMessage("Invalid family tree type"),
   validate,
 ];
@@ -314,7 +430,12 @@ router.post("/join-requests/discovered", authorizeRoles(Role.USER), discoveredJo
 
 // FAMILY TREE INVITATIONS
 router.post("/invitations", authorizeRoles(Role.USER), createInvitationValidation, createFamilyTreeInvitation);
-router.get("/invitations/pending", authorizeRoles(Role.USER), getPendingFamilyTreeInvitations);
+router.get(
+  "/invitations/pending",
+  authorizeRoles(Role.USER),
+  pendingAccessRequestValidation,
+  getPendingFamilyTreeInvitations
+);
 router.get("/invitations/validate/:token", authorizeRoles(Role.USER), invitationTokenParamValidation, validateFamilyTreeInvitation);
 router.post("/invitations/accept", authorizeRoles(Role.USER), acceptInvitationValidation, acceptFamilyTreeInvitation);
 router.post("/invitations/reject", authorizeRoles(Role.USER), rejectInvitationValidation, rejectFamilyTreeInvitation);
@@ -322,7 +443,12 @@ router.get("/invitations/history", authorizeRoles(Role.USER), invitationHistoryV
 
 // FAMILY TREE JOIN REQUESTS
 router.post("/join-requests", authorizeRoles(Role.USER), requestJoinValidation, requestFamilyTreeJoin);
-router.get("/join-requests/pending", authorizeRoles(Role.USER), getPendingFamilyTreeJoinRequests);
+router.get(
+  "/join-requests/pending",
+  authorizeRoles(Role.USER),
+  pendingAccessRequestValidation,
+  getPendingFamilyTreeJoinRequests
+);
 router.get("/join-requests/history", authorizeRoles(Role.USER), joinRequestHistoryValidation, getFamilyTreeJoinRequestHistory);
 router.patch("/join-requests/:requestId/decision", authorizeRoles(Role.USER), decideJoinValidation, decideFamilyTreeJoinRequest);
 router.post("/join-requests/:requestId/activate", authorizeRoles(Role.USER), joinRequestIdValidation, activateFamilyTreeJoinRequest);
@@ -357,7 +483,36 @@ router.delete("/family-members/:id/relationships/:relatedMemberId", authorizeRol
 
 // ADMIN / COORDINATOR - USER FAMILY TREE
 router.post("/users/:ownerId/add-member", auditAdmin("admin.family_tree.add_family_member", "family_tree", "ownerId"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.create_any"), familyTreeOwnerIdValidation, addFamilyMemberValidation, requireResearchUpdateForRequest, addFamilyMember);
-router.post("/users/:ownerId/export", auditAdmin("admin.family_tree.export_family_members_csv", "family_tree", "ownerId"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, exportFamilyMembersValidation, exportFamilyMembersCsv);
+
+router.post(
+  "/users/:ownerId/export",
+
+  auditAdmin(
+    "admin.family_tree.export_family_members_csv",
+    "family_tree",
+    "ownerId"
+  ),
+
+  authorizeRoles(
+    Role.ADMIN,
+    Role.COORDINATOR
+  ),
+
+  requireAdminPermission(
+    "family_tree.read_any"
+  ),
+
+  requireAdminPermission(
+    "family_tree.export_any"
+  ),
+
+  familyTreeOwnerIdValidation,
+
+  exportFamilyMembersValidation,
+
+  exportFamilyMembersCsv
+);
+
 router.post("/users/:ownerId/family-members/:id/relationships", auditAdmin("admin.family_tree.link_family_relationship", "family_tree", "id"), authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.update_any"), familyTreeOwnerIdValidation, linkFamilyRelationshipValidation, linkFamilyRelationship);
 router.get("/users/:ownerId/get-family-tree", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, getFamilyTree);
 router.get("/users/:ownerId/get-members", authorizeRoles(Role.ADMIN, Role.COORDINATOR), requireAdminPermission("family_tree.read_any"), familyTreeOwnerIdValidation, getFamilyMembersValidation, getFamilyMembers);

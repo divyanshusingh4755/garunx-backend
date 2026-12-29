@@ -3,6 +3,7 @@ import { Content } from "../models/policy.model.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 export class PolicyService {
     static async invalidatePolicyCache(type, userType) {
         const operations = [
@@ -136,18 +137,6 @@ export class PolicyService {
         // Preserve the same selection order received from the frontend.
         const policyMap = new Map(policies.map((policy) => [policy._id.toString(), policy]));
         const orderedPolicies = uniquePolicyIds.map((policyId) => policyMap.get(policyId)).filter((policy) => Boolean(policy));
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            // Prevent CSV/spreadsheet formula injection from policy content.
-            const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-            if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-                return `"${safeValue.replace(/"/g, '""')}"`;
-            }
-            return safeValue;
-        };
         const formatDate = (value) => {
             if (!value) {
                 return "";

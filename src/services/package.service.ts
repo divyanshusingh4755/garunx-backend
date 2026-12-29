@@ -14,6 +14,7 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import mongoose from "mongoose";
+import { escapeCsv } from "../utils/csv.js";
 
 const createHttpError = (message: string, statusCode: number) => {
   const error = new Error(message) as Error & { statusCode: number; };
@@ -974,7 +975,29 @@ export class PackageService {
   }
 
   static async exportPackagesToCsv(packageIds: string[]) {
-    if (!Array.isArray(packageIds) || packageIds.length === 0) { throw createHttpError("At least one package ID is required", 400); }
+    if (
+      !Array.isArray(packageIds) ||
+      packageIds.length === 0 ||
+      packageIds.length > 1000
+    ) {
+      throw createHttpError(
+        "Between 1 and 1000 package IDs are required",
+        400
+      );
+    }
+
+    if (
+      packageIds.some(
+        id =>
+          typeof id !== "string" ||
+          !/^[a-fA-F0-9]{24}$/.test(id)
+      )
+    ) {
+      throw createHttpError(
+        "Invalid package ID",
+        400
+      );
+    }
 
     const uniquePackageIds = [...new Set(packageIds)];
 
@@ -990,17 +1013,6 @@ export class PackageService {
       .lean();
 
     if (packages.length === 0) { throw createHttpError("No packages found for export", 404); }
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-      const stringValue = String(value);
-
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
-      }
-
-      return stringValue;
-    };
 
     const headers = ["Package Reference", "Package Name", "Short Description", "Category", "Category Value", "Active", "Complete", "Starting Price", "Commission Percentage", "Location Count", "Active Location Count", "Locations", "Tier Count", "Tiers", "Created At", "Updated At"];
 

@@ -7,6 +7,7 @@ import { authenticate, optionalAuthenticate } from "../middleware/authenticate.j
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -60,7 +61,25 @@ router.post("/merge", authenticate, authorizeRoles(Role.USER), mergeGuestCartToU
 router.post("/export", authenticate, auditAdmin("admin.cart.export_carts_csv", "cart"), authorizeRoles(Role.ADMIN), requirePermission("cart.export"), exportCartsValidation, exportCartsCsv);
 
 // CART LIST
-router.get("/", optionalAuthenticate, query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer"), query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"), validate, getUserCarts);
+router.get(
+  "/",
+  optionalAuthenticate,
+
+  optionalSearchValidation("searchTerm", 100),
+
+  query("page")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("page must be a positive integer"),
+
+  query("limit")
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage("limit must be between 1 and 100"),
+
+  validate,
+  getUserCarts
+);
 
 // SHARED VALIDATION
 const serviceSelectionValidation = [

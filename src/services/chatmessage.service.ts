@@ -4,6 +4,7 @@ import { ChatConversationService, } from "./chatconversation.service.js";
 import { ChatConversation, ChatConversationStatus, } from "../models/chatconversation.model.js";
 import { toChatMessageSocketDto, } from "../socket/socket.dto.js";
 import { ChatPushQueueService } from "./chat-push-queue.service.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 
 export interface SendMessageResult {
   message: IChatMessage;
@@ -173,58 +174,250 @@ export class ChatMessageService {
     return { message, created: true, };
   }
 
-  static async getMessages(params: { conversationId: string; requestedBy: string; cursor?: string; limit?: number; }) {
-    const { conversationId, requestedBy, cursor, limit = 30, } = params;
+  private static buildMessageSearchFilter(
+    searchTerm?: string
+  ): Record<string, unknown> | null {
 
-    if (!Types.ObjectId.isValid(conversationId,)) { throw new Error("Invalid conversation ID",); }
-    if (!Types.ObjectId.isValid(requestedBy,)) { throw new Error("Invalid user ID",); }
+    if (
+      searchTerm !== undefined &&
+      typeof searchTerm !== "string"
+    ) {
+      throw new Error(
+        "Search term must be a single string"
+      );
+    }
 
-    const conversation = await ChatConversationService.assertParticipant({ conversationId, userId: requestedBy, });
-    const otherParticipant = conversation.participants.find((participant,) => participant.userId.toString() !== requestedBy,);
+    const normalizedSearchTerm =
+      searchTerm?.trim() ?? "";
+
+    if (!normalizedSearchTerm) {
+      return null;
+    }
+
+    if (normalizedSearchTerm.length > 200) {
+      throw new Error(
+        "Search term cannot exceed 200 characters"
+      );
+    }
+
+    const regex = new RegExp(
+      escapeRegex(normalizedSearchTerm),
+      "i"
+    );
+
+    const conditions: Record<string, unknown>[] = [
+      {
+        text: regex,
+      },
+      {
+        type: regex,
+      },
+    ];
+
+    // Exact message ID search.
+    if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+      conditions.push({
+        _id: new Types.ObjectId(
+          normalizedSearchTerm
+        ),
+      });
+    }
+
+    return {
+      $or: conditions,
+    };
+  }
+
+  static async getMessages(params: {
+    conversationId: string;
+    requestedBy: string;
+    cursor?: string;
+    limit?: number;
+    searchTerm?: string;
+  }) {
+    const {
+      conversationId,
+      requestedBy,
+      cursor,
+      searchTerm,
+      limit = 30,
+    } = params;
+
+    if (!Types.ObjectId.isValid(conversationId)) {
+      throw new Error("Invalid conversation ID");
+    }
+
+    if (!Types.ObjectId.isValid(requestedBy)) {
+      throw new Error("Invalid user ID");
+    }
+
+    // Mandatory conversation membership verification.
+    const conversation =
+      await ChatConversationService.assertParticipant({
+        conversationId,
+        userId: requestedBy,
+      });
+
+    const conversationObjectId =
+      new Types.ObjectId(conversationId);
+
+    const otherParticipant =
+      conversation.participants.find(
+        participant =>
+          participant.userId.toString() !== requestedBy
+      );
 
     let lastDeliveredMessage: IChatMessage | null = null;
     let lastReadMessage: IChatMessage | null = null;
 
+    // Preserve existing delivery receipt resolution.
     if (otherParticipant?.lastDeliveredMessageId) {
-      lastDeliveredMessage = await ChatMessage.findOne({ _id: otherParticipant.lastDeliveredMessageId, conversationId: new Types.ObjectId(conversationId,), });
+      lastDeliveredMessage = await ChatMessage.findOne({
+        _id: otherParticipant.lastDeliveredMessageId,
+        conversationId: conversationObjectId,
+      });
     }
 
+    // Preserve existing read receipt resolution.
     if (otherParticipant?.lastReadMessageId) {
-      lastReadMessage = await ChatMessage.findOne({ _id: otherParticipant.lastReadMessageId, conversationId: new Types.ObjectId(conversationId,), });
+      lastReadMessage = await ChatMessage.findOne({
+        _id: otherParticipant.lastReadMessageId,
+        conversationId: conversationObjectId,
+      });
     }
 
-    const safeLimit = Number.isInteger(limit,) && limit > 0 ? Math.min(limit, 100,) : 30;
-    const query: Record<string, any> = { conversationId: new Types.ObjectId(conversationId,), };
+    const safeLimit =
+      Number.isInteger(limit) && limit > 0
+        ? Math.min(limit, 100)
+        : 30;
 
+    // Mandatory conversation scope.
+    const query: Record<string, any> = {
+      conversationId: conversationObjectId,
+    };
+
+    const andConditions: Record<string, unknown>[] = [];
+
+    // Preserve existing cursor-based pagination.
     if (cursor) {
-      if (!Types.ObjectId.isValid(cursor,)) { throw new Error("Invalid message cursor",); }
+      if (!Types.ObjectId.isValid(cursor)) {
+        throw new Error("Invalid message cursor");
+      }
 
-      const cursorMessage = await ChatMessage.findOne({ _id: new Types.ObjectId(cursor,), conversationId: new Types.ObjectId(conversationId,), }).select({ _id: 1, createdAt: 1, });
-      if (!cursorMessage) { throw new Error("Message cursor not found",); }
+      const cursorMessage = await ChatMessage.findOne({
+        _id: new Types.ObjectId(cursor),
+        conversationId: conversationObjectId,
+      }).select({
+        _id: 1,
+        createdAt: 1,
+      });
 
-      query.$or = [
-        { createdAt: { $lt: cursorMessage.createdAt, }, },
-        { createdAt: cursorMessage.createdAt, _id: { $lt: cursorMessage._id, }, },
-      ];
+      if (!cursorMessage) {
+        throw new Error("Message cursor not found");
+      }
+
+      andConditions.push({
+        $or: [
+          {
+            createdAt: {
+              $lt: cursorMessage.createdAt,
+            },
+          },
+          {
+            createdAt: cursorMessage.createdAt,
+            _id: {
+              $lt: cursorMessage._id,
+            },
+          },
+        ],
+      });
     }
 
-    const messages = await ChatMessage.find(query,).sort({ createdAt: -1, _id: -1, }).limit(safeLimit + 1,);
-    const hasMore = messages.length > safeLimit;
-    const result = hasMore ? messages.slice(0, safeLimit,) : messages;
-    const nextCursor = hasMore && result.length > 0 ? result[result.length - 1]?._id.toString() ?? null : null;
-    const replyMessageIds = result.map((message,) => message.replyToMessageId,).filter((messageId,): messageId is Types.ObjectId => Boolean(messageId,),);
-    const replyMessages = replyMessageIds.length > 0 ? await ChatMessage.find({ _id: { $in: replyMessageIds, }, conversationId: new Types.ObjectId(conversationId,), }) : [];
-    const replyMessageMap = new Map<string, IChatMessage>(replyMessages.map((message,) => [message._id.toString(), message,],),);
-    const formattedMessages = result.map((message,) => {
-      const replyMessage = message.replyToMessageId ? replyMessageMap.get(message.replyToMessageId.toString(),) ?? null : null;
-      if (message.senderId.toString() === requestedBy) {
-        return toChatMessageSocketDto(message, { lastDeliveredMessage, lastReadMessage, replyMessage, includeDeliveryStatus: true, },);
-      }
-      return toChatMessageSocketDto(message, { replyMessage, },);
-    },
-    );
+    // Apply search independently of cursor conditions.
+    const searchFilter =
+      this.buildMessageSearchFilter(searchTerm);
 
-    return { messages: formattedMessages, nextCursor, hasMore, };
+    if (searchFilter) {
+      andConditions.push(searchFilter);
+    }
+
+    if (andConditions.length > 0) {
+      query.$and = andConditions;
+    }
+
+    // Retrieve one additional matching message
+    // to determine whether another page exists.
+    const messages = await ChatMessage.find(query)
+      .sort({
+        createdAt: -1,
+        _id: -1,
+      })
+      .limit(safeLimit + 1);
+
+    const hasMore = messages.length > safeLimit;
+
+    const result = hasMore
+      ? messages.slice(0, safeLimit)
+      : messages;
+
+    const nextCursor =
+      hasMore && result.length > 0
+        ? result[result.length - 1]?._id.toString() ?? null
+        : null;
+
+    // Preserve existing reply-message resolution.
+    const replyMessageIds = result
+      .map(message => message.replyToMessageId)
+      .filter(
+        (messageId): messageId is Types.ObjectId =>
+          Boolean(messageId)
+      );
+
+    const replyMessages =
+      replyMessageIds.length > 0
+        ? await ChatMessage.find({
+          _id: {
+            $in: replyMessageIds,
+          },
+          conversationId: conversationObjectId,
+        })
+        : [];
+
+    const replyMessageMap =
+      new Map<string, IChatMessage>(
+        replyMessages.map(message => [
+          message._id.toString(),
+          message,
+        ])
+      );
+
+    // Preserve existing message DTO formatting.
+    const formattedMessages = result.map(message => {
+      const replyMessage = message.replyToMessageId
+        ? replyMessageMap.get(
+          message.replyToMessageId.toString()
+        ) ?? null
+        : null;
+
+      if (message.senderId.toString() === requestedBy) {
+        return toChatMessageSocketDto(message, {
+          lastDeliveredMessage,
+          lastReadMessage,
+          replyMessage,
+          includeDeliveryStatus: true,
+        });
+      }
+
+      return toChatMessageSocketDto(message, {
+        replyMessage,
+      });
+    });
+
+    return {
+      messages: formattedMessages,
+      nextCursor,
+      hasMore,
+    };
   }
 
   static async getUnreadCountByBookingId(params: { bookingId: string; userId: string; }) {

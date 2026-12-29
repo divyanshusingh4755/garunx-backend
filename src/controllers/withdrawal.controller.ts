@@ -1,6 +1,21 @@
 import type { Request, Response } from "express"
 import { Role } from "../types/rbac.js"
 import { WithdrawalService } from "../services/withdrawal.service.js"
+import { WithdrawalRequest } from "../models/withdrawal-request.model.js";
+import { escapeCsv } from "../utils/csv.js";
+import { Types } from "mongoose";
+
+export const WITHDRAWAL_EXPORT_COLUMNS = [
+    "requestedBy",
+    "ownerRole",
+    "withdrawalId",
+    "amount",
+    "status",
+    "createdAt",
+] as const;
+
+type WithdrawalExportColumn =
+    typeof WITHDRAWAL_EXPORT_COLUMNS[number];
 
 const getErrorStatus = (message: string) => {
     if (message.includes("not found")) {
@@ -82,16 +97,31 @@ export const getMyWithdrawals = async (req: Request, res: Response) => {
             })
         }
 
-        const { status, page, limit } = req.query;
+        const {
+            status,
+            page,
+            limit,
+            searchTerm,
+        } = req.query;
         const parsedPage = parsePositiveInteger(page, 1);
         const parsedLimit = parsePositiveInteger(limit, 20, 100);
 
         const result = await WithdrawalService.getMyWithdrawals({
             ownerId: userId,
             ownerRole: role,
-            ...(typeof status === "string" && status.trim() ? { statu: status.trim() } : {}),
+
+            ...(typeof status === "string" &&
+                status.trim()
+                ? { status: status.trim() }
+                : {}),
+
+            ...(typeof searchTerm === "string" &&
+                searchTerm.trim()
+                ? { searchTerm: searchTerm.trim() }
+                : {}),
+
             page: parsedPage,
-            limit: parsedLimit
+            limit: parsedLimit,
         });
 
         return res.status(200).json({
@@ -177,22 +207,68 @@ export const cancelWithdrawal = async (req: Request, res: Response) => {
     }
 };
 
-export const getAllWithdrawalsAdmin = async (req: Request, res: Response) => {
+export const getAllWithdrawalsAdmin = async (
+    req: Request,
+    res: Response
+) => {
     try {
-        const { status, ownerRole, ownerId, page, limit, sortOrder } = req.query;
-        const parsedPage = parsePositiveInteger(page, 1,);
-        const parsedLimit = parsePositiveInteger(limit, 20, 100,);
-        const validOwnerRole = ownerRole === Role.USER || ownerRole === Role.COORDINATOR ? ownerRole : undefined;
+        const {
+            status,
+            ownerRole,
+            ownerId,
+            page,
+            limit,
+            sortOrder,
+            searchTerm,
+        } = req.query;
 
-        const result = await WithdrawalService.getAllWithdrawals({
-            ...(typeof status === "string" && status.trim()
-                ? { status: status.trim() } : {}),
-            ...(validOwnerRole ? { ownerRole: validOwnerRole } : {}),
-            ...(typeof ownerId === "string" && ownerId.trim() ? { ownerId: ownerId.trim() } : {}),
-            page: parsedPage,
-            limit: parsedLimit,
-            sortOrder: sortOrder === "asc" ? "asc" : "desc",
-        });
+        const parsedPage = parsePositiveInteger(
+            page,
+            1
+        );
+
+        const parsedLimit = parsePositiveInteger(
+            limit,
+            20,
+            100
+        );
+
+        const validOwnerRole =
+            ownerRole === Role.USER ||
+                ownerRole === Role.COORDINATOR
+                ? ownerRole
+                : undefined;
+
+        const result =
+            await WithdrawalService.getAllWithdrawals({
+                ...(typeof status === "string" &&
+                    status.trim()
+                    ? { status: status.trim() }
+                    : {}),
+
+                ...(validOwnerRole
+                    ? { ownerRole: validOwnerRole }
+                    : {}),
+
+                ...(typeof ownerId === "string" &&
+                    ownerId.trim()
+                    ? { ownerId: ownerId.trim() }
+                    : {}),
+
+                ...(typeof searchTerm === "string" &&
+                    searchTerm.trim()
+                    ? { searchTerm: searchTerm.trim() }
+                    : {}),
+
+                page: parsedPage,
+
+                limit: parsedLimit,
+
+                sortOrder:
+                    sortOrder === "asc"
+                        ? "asc"
+                        : "desc",
+            });
 
         return res.status(200).json({
             success: true,
@@ -202,9 +278,243 @@ export const getAllWithdrawalsAdmin = async (req: Request, res: Response) => {
             totalPages: result.pagination.totalPages,
         });
     } catch (error: any) {
-        return res.status(getErrorStatus(error.message)).json({
+        return res.status(
+            getErrorStatus(error.message)
+        ).json({
             success: false,
-            message: error.message || "Failed to fetch withdrawal requests",
+            message:
+                error.message ||
+                "Failed to fetch withdrawal requests",
+        });
+    }
+};
+
+export const exportAdminWithdrawalsCsv = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const {
+            withdrawalIds,
+            columns = [...WITHDRAWAL_EXPORT_COLUMNS],
+        } = req.body ?? {};
+
+        // Validate withdrawal IDs.
+        if (
+            !Array.isArray(withdrawalIds) ||
+            withdrawalIds.length === 0 ||
+            withdrawalIds.length > 1000
+        ) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Between 1 and 1000 withdrawal IDs are required",
+            });
+        }
+
+        if (
+            withdrawalIds.some(
+                id =>
+                    typeof id !== "string" ||
+                    !/^[a-fA-F0-9]{24}$/.test(id)
+            )
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid withdrawal ID",
+            });
+        }
+
+        // Validate requested export columns.
+        if (
+            !Array.isArray(columns) ||
+            columns.length === 0 ||
+            columns.length >
+            WITHDRAWAL_EXPORT_COLUMNS.length
+        ) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Invalid withdrawal export columns",
+            });
+        }
+
+        const allowedColumns = new Set<string>(
+            WITHDRAWAL_EXPORT_COLUMNS
+        );
+
+        if (
+            columns.some(
+                column =>
+                    typeof column !== "string" ||
+                    !allowedColumns.has(column)
+            )
+        ) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Unsupported withdrawal export column",
+            });
+        }
+
+        // Remove duplicate IDs and columns.
+        const uniqueWithdrawalIds = [
+            ...new Set<string>(
+                withdrawalIds.map(
+                    (id: string) => id.toLowerCase()
+                )
+            ),
+        ];
+
+        const selectedColumns = [
+            ...new Set<WithdrawalExportColumn>(
+                columns as WithdrawalExportColumn[]
+            ),
+        ];
+
+        // Retrieve only fields required for the report.
+        const withdrawals =
+            await WithdrawalRequest.find({
+                _id: {
+                    $in: uniqueWithdrawalIds.map(
+                        id => new Types.ObjectId(id)
+                    ),
+                },
+            })
+                .select([
+                    "_id",
+                    "ownerId",
+                    "ownerRole",
+                    "amount",
+                    "status",
+                    "createdAt",
+                ].join(" "))
+                .populate<{
+                    ownerId: {
+                        _id: Types.ObjectId;
+                        fullName?: string;
+                        role?: Role;
+                    } | null;
+                }>({
+                    path: "ownerId",
+                    select: "fullName role",
+                })
+                .maxTimeMS(15000)
+                .lean();
+
+        // Reject incomplete financial exports.
+        if (
+            withdrawals.length !==
+            uniqueWithdrawalIds.length
+        ) {
+            return res.status(404).json({
+                success: false,
+                message:
+                    "One or more withdrawals are unavailable for export",
+            });
+        }
+
+        const withdrawalMap = new Map(
+            withdrawals.map(withdrawal => [
+                withdrawal._id.toString(),
+                withdrawal,
+            ])
+        );
+
+        // Preserve requested record order.
+        const rows = uniqueWithdrawalIds.map(id => {
+            const withdrawal =
+                withdrawalMap.get(id)!;
+
+            const amount =
+                typeof withdrawal.amount === "number" &&
+                    Number.isFinite(withdrawal.amount)
+                    ? withdrawal.amount
+                    : null;
+
+            const values: Record<
+                WithdrawalExportColumn,
+                unknown
+            > = {
+                requestedBy:
+                    withdrawal.ownerId?.fullName ??
+                    withdrawal.ownerId?._id?.toString() ??
+                    null,
+
+                ownerRole:
+                    withdrawal.ownerRole ??
+                    withdrawal.ownerId?.role,
+
+                withdrawalId:
+                    withdrawal._id.toString(),
+
+                amount,
+
+                status:
+                    withdrawal.status,
+
+                createdAt:
+                    withdrawal.createdAt,
+            };
+
+            return selectedColumns
+                .map(column =>
+                    escapeCsv(values[column])
+                )
+                .join(",");
+        });
+
+        // Generate CSV using selected columns.
+        const csv = [
+            selectedColumns
+                .map(escapeCsv)
+                .join(","),
+
+            ...rows,
+        ].join("\r\n");
+
+        const date =
+            new Date().toISOString().slice(0, 10);
+
+        res.setHeader(
+            "Content-Type",
+            "text/csv; charset=utf-8"
+        );
+
+        res.setHeader(
+            "Content-Disposition",
+            `attachment; filename="withdrawals-${date}.csv"`
+        );
+
+        res.setHeader(
+            "Cache-Control",
+            "private, no-store"
+        );
+
+        res.setHeader(
+            "X-Content-Type-Options",
+            "nosniff"
+        );
+
+        res.setHeader(
+            "X-Export-Count",
+            String(rows.length)
+        );
+
+        return res
+            .status(200)
+            .send("\uFEFF" + csv);
+
+    } catch (error) {
+        console.error(
+            "Admin withdrawal export failed",
+            error
+        );
+
+        return res.status(500).json({
+            success: false,
+            message:
+                "Unable to export withdrawal records",
         });
     }
 };

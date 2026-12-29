@@ -19,6 +19,7 @@ export interface CoordinatorAvailabilityOptions {
     searchTerm?: string;
 }
 export declare class BookingService {
+    private static buildBookingSearchFilter;
     private static getReassignmentManualRequestLimit;
     private static invalidateBookingCache;
     private static buildCustomerPricing;
@@ -458,6 +459,7 @@ export declare class BookingService {
     }>;
     static getMyBookings(params: {
         userId: string;
+        searchTerm?: string;
         status?: string;
         page?: number;
         limit?: number;
@@ -572,6 +574,7 @@ export declare class BookingService {
     static getCoordinatorBookingList(params: {
         coordinatorId: string;
         view: CoordinatorBookingView;
+        searchTerm?: string;
         status?: string;
         page?: number;
         limit?: number;
@@ -831,6 +834,10 @@ export declare class BookingService {
         failed: number;
     }>;
     static exportBookingsToCsv(bookingIds: string[]): Promise<{
+        csv: string;
+        total: number;
+    }>;
+    static exportBookingPaymentsToCsv(bookingIds: string[]): Promise<{
         csv: string;
         total: number;
     }>;

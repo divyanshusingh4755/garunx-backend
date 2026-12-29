@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { Role } from "../types/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 const router = Router();
 const categoryIdValidation = [
     param("id").isMongoId().withMessage("Invalid category ID"),
@@ -29,7 +30,7 @@ const categoryStatusValidation = [
 ];
 const publicCategoryListValidation = [
     query("type").optional().isIn(["service", "product"]).withMessage("Type must be either 'service' or 'product'"),
-    query("searchTerm").optional().isString().trim().isLength({ max: 100 }).withMessage("searchTerm cannot exceed 100 characters"),
+    optionalSearchValidation("searchTerm", 100),
     query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
     query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer"),
     query("sortBy").optional().isIn(["label", "value", "type", "displayOrder", "createdAt", "updatedAt", "relevance"]).withMessage("Invalid sortBy value"),
@@ -53,7 +54,7 @@ router.get("/", publicCategoryListValidation, getAllCategories);
 // Active / inactive / all categories
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("category.read"), adminCategoryListValidation, getAllCategoriesAdmin);
 // Export selected categories
-router.post("/export", authenticate, auditAdmin("admin.category.export_categories_csv", "category"), authorizeRoles(Role.ADMIN), requirePermission("category.export"), exportCategoriesValidation, exportCategoriesCsv);
+router.post("/export", authenticate, auditAdmin("admin.category.export_categories_csv", "category"), authorizeRoles(Role.ADMIN), requirePermission("category.read"), requirePermission("category.export"), exportCategoriesValidation, exportCategoriesCsv);
 // Create category
 router.post("/", authenticate, auditAdmin("admin.category.create_category", "category"), authorizeRoles(Role.ADMIN), requirePermission("category.create"), categoryBodyValidation, createCategory);
 // ADMIN - SPECIFIC CATEGORY ACTIONS

@@ -20,6 +20,7 @@ import { EmailService } from "../utils/sendEmail.js";
 import { NotificationDeviceService } from "./notification-device.service.js";
 import { NotificationPreferenceService } from "./notification-preference.service.js";
 import { NotificationQueueService } from "./notification-queue.service.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 export class NotificationService {
     static isCategoryEnabled(params) {
         const { category, preferences } = params;
@@ -99,29 +100,66 @@ export class NotificationService {
         return { notification, created: true };
     }
     static async getMyNotifications(params) {
-        const { userId, page = 1, limit = 20, isRead, type } = params;
+        const { userId, page = 1, limit = 20, isRead, type, searchTerm, } = params;
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
-        const safePage = Number.isInteger(page) && page > 0 ? page : 1;
-        const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
+        const safePage = Number.isInteger(page) && page > 0
+            ? page
+            : 1;
+        const safeLimit = Number.isInteger(limit) && limit > 0
+            ? Math.min(limit, 100)
+            : 20;
         const skip = (safePage - 1) * safeLimit;
         const recipientId = new Types.ObjectId(userId);
-        const query = { recipientId, isDeleted: false, showInApp: true };
+        // Mandatory recipient and visibility scope.
+        const query = {
+            recipientId,
+            isDeleted: false,
+            showInApp: true,
+        };
+        // Existing read/unread filter.
         if (typeof isRead === "boolean") {
             query.isRead = isRead;
         }
+        // Existing notification type filter.
         if (type) {
             query.type = type;
         }
+        // Server-side search.
+        const normalizedSearch = searchTerm?.trim();
+        if (normalizedSearch) {
+            const regex = new RegExp(escapeRegex(normalizedSearch), "i");
+            query.$or = [
+                { title: regex },
+                { message: regex },
+                { type: regex },
+            ];
+        }
         const [notifications, total, unreadCount,] = await Promise.all([
-            Notification.find(query).sort({ createdAt: -1 }).skip(skip).limit(safeLimit),
+            Notification.find(query)
+                .sort({
+                createdAt: -1,
+                _id: -1,
+            })
+                .skip(skip)
+                .limit(safeLimit),
             Notification.countDocuments(query),
-            Notification.countDocuments({ recipientId, isRead: false, isDeleted: false, showInApp: true }),
+            Notification.countDocuments({
+                recipientId,
+                isRead: false,
+                isDeleted: false,
+                showInApp: true,
+            }),
         ]);
         return {
             notifications,
-            pagination: { page: safePage, limit: safeLimit, total, totalPages: Math.ceil(total / safeLimit) },
+            pagination: {
+                page: safePage,
+                limit: safeLimit,
+                total,
+                totalPages: Math.ceil(total / safeLimit),
+            },
             unreadCount,
         };
     }

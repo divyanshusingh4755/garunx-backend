@@ -5,6 +5,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type CityUpdate = Partial<
   Pick<ICity, "name" | "country" | "image" | "description" | "location"> & { stateId?: string; }
@@ -114,6 +115,8 @@ export class CityService {
           if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
         }
 
+        sortCriteria._id = -1;
+
         const [data, total,] = await Promise.all([
           City.find(query, projection).populate("stateId", "name").sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
           City.countDocuments(query),
@@ -177,17 +180,6 @@ export class CityService {
 
     const cities = await City.find(query).select(["_id", "name", "country", "stateId", "image", "description", "isActive", "location", "createdAt", "updatedAt",].join(" ")).sort({ name: 1, createdAt: -1 }).lean();
     if (cities.length === 0) { throw createHttpError("No cities found for export", 404); }
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-
-      let stringValue = String(value);
-
-      // Prevent spreadsheet applications from interpreting exported values as formulas.
-      if (/^[=+\-@]/.test(stringValue)) { stringValue = `'${stringValue}`; }
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) { return `"${stringValue.replace(/"/g, '""')}"`; }
-      return stringValue;
-    };
 
     const headers = ["City ID", "City Name", "Country", "State ID", "Active", "Longitude", "Latitude", "Image", "Description", "Created At", "Updated At",];
 

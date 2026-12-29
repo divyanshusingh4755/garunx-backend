@@ -1,9 +1,11 @@
 import { SocialAuthError } from "../utils/googleAuth.js";
 import type { Request, Response } from "express";
-import AuthService, { RefreshAuthError } from "../services/auth.service.js";
+import AuthService, { RefreshAuthError, type AdminUserExportColumn } from "../services/auth.service.js";
 import { Role } from "../types/rbac.js";
 import { getClientIp } from "../utils/clientIp.js";
 import { ApprovalStatus, AvailabilityStatus, type Caste, type Gotra } from "../types/enums.js";
+import { HttpError } from "../utils/httpError.js";
+import { RbacRole } from "../models/role.model.js";
 
 export const register = async (req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
@@ -351,6 +353,18 @@ export const getAllUsers = async (req: Request, res: Response) => {
   try {
     const { limit, page, role, isComplete, isActive, search, sortBy, sortOrder } = req.query;
 
+    if (
+      role !== undefined &&
+      role !== Role.USER &&
+      role !== Role.COORDINATOR
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Only customer and coordinator accounts can be retrieved through this endpoint",
+      });
+    }
+
     const { users, pagination } = await AuthService.GetAllUsers(
       Number(page) || 1,
       Number(limit) || 40,
@@ -375,6 +389,165 @@ export const getAllUsers = async (req: Request, res: Response) => {
   }
 };
 
+export const getAllAdminUsers = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const {
+      limit,
+      page,
+      isComplete,
+      isActive,
+      search,
+      sortBy,
+      sortOrder,
+    } = req.query;
+
+    const { users, pagination } =
+      await AuthService.GetAllUsers(
+        Number(page) || 1,
+        Number(limit) || 40,
+        Role.ADMIN,
+        isComplete === "true"
+          ? true
+          : isComplete === "false"
+            ? false
+            : undefined,
+        isActive === "true"
+          ? true
+          : isActive === "false"
+            ? false
+            : undefined,
+        search as string,
+        (sortBy as string) || "fullName",
+        sortOrder === "desc" ? "desc" : "asc"
+      );
+
+    const protectedRoles = await RbacRole.find({
+      $or: [
+        { isSystem: true },
+        { key: "SUPER_ADMIN" },
+      ],
+    })
+      .select("_id")
+      .lean();
+
+    const protectedRoleIds = new Set(
+      protectedRoles.map(role =>
+        role._id.toString()
+      )
+    );
+
+    res.setHeader(
+      "Cache-Control",
+      "private, no-store"
+    );
+
+    res.status(200).json({
+      success: true,
+      data: users.map(user => ({
+        _id: user._id,
+        fullName: user.fullName,
+        email: user.email,
+        phoneNumber: user.phoneNumber,
+        role: user.role,
+        rbacRoles: user.rbacRoles,
+        isActive: user.isActive,
+        userReference: user.userReference,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+        isProtectedAdmin: (
+          user.rbacRoles || []
+        ).some(roleId =>
+          protectedRoleIds.has(roleId.toString())
+        ),
+      })),
+      pagination,
+    });
+  } catch (error) {
+    console.error(
+      "Failed to fetch administrators:",
+      error
+    );
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch administrators",
+    });
+  }
+};
+
+export const updateAdminProfile = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const result =
+      await AuthService.updateAdminProfile(
+        req.user!.userId,
+        req.params.id as string,
+        req.body.fullName
+      );
+
+    res.status(200).json(result);
+  } catch (error) {
+    if (error instanceof HttpError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+
+      return;
+    }
+
+    console.error(
+      "Administrator profile update failed:",
+      error
+    );
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to update administrator profile",
+    });
+  }
+};
+
+export const updateAdminStatus = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const result =
+      await AuthService.updateAdminStatus(
+        req.user!.userId,
+        req.params.id as string,
+        req.body.isActive
+      );
+
+    res.status(200).json(result);
+  } catch (error) {
+    if (error instanceof HttpError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+
+      return;
+    }
+
+    console.error(
+      "Administrator status update failed:",
+      error
+    );
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to update administrator status",
+    });
+  }
+};
+
 export const getUserById = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
@@ -387,6 +560,18 @@ export const getUserById = async (req: Request, res: Response) => {
     }
 
     const data = await AuthService.GetUserById(id as string);
+
+    const authorizedRoles =
+      res.locals.authorizedAccountRoles as Role[];
+
+    if (
+      !authorizedRoles?.includes(data.role)
+    ) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
 
     res.status(200).json({
       success: true,
@@ -409,10 +594,14 @@ export const getUserByEmailOrPhone = async (req: Request, res: Response) => {
     const { identifier } = req.params;
     const { role } = req.query;
 
-    if (!role) {
+    if (
+      role !== Role.USER &&
+      role !== Role.COORDINATOR
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Role is required to identify the correct profile.",
+        message:
+          "A valid customer or coordinator role is required",
       });
     }
 
@@ -445,7 +634,11 @@ export const deactivateUser = async (req: Request, res: Response) => {
       });
     }
 
-    await AuthService.deactivateUser(id as string, status);
+    await AuthService.deactivateUser(
+      id as string,
+      status,
+      res.locals.authorizedAccountRoles
+    );
 
     res.status(200).json({
       success: true,
@@ -606,7 +799,14 @@ export const approveOrRejectDocs = async (req: Request, res: Response) => {
   try {
     const { userId, type, status, rejectionReason } = req.body;
 
-    const updatedUser = await AuthService.updateVerificationStatus(userId, type, status, rejectionReason);
+    const updatedUser =
+      await AuthService.updateVerificationStatus(
+        userId,
+        type,
+        status,
+        rejectionReason,
+        res.locals.authorizedAccountRoles
+      );
 
     const verificationName = type === "document" ? "Identity documents" : "Bank details";
 
@@ -857,7 +1057,11 @@ export const createAdmin = async (req: Request, res: Response) => {
 export const exportUsersCsv = async (req: Request, res: Response) => {
   try {
     const { userIds }: { userIds: string[] } = req.body;
-    const result = await AuthService.exportUsersToCsv(userIds);
+    const result =
+      await AuthService.exportUsersToCsv(
+        userIds,
+        res.locals.authorizedAccountRoles
+      );
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
@@ -875,6 +1079,76 @@ export const exportUsersCsv = async (req: Request, res: Response) => {
     return res.status(400).json({
       success: false,
       message: error.message || "Failed to export users",
+    });
+  }
+};
+
+export const exportAdminUsersCsv = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const {
+      userIds,
+      columns,
+    } = req.body as {
+      userIds: string[];
+      columns?: AdminUserExportColumn[];
+    };
+
+    const result =
+      await AuthService.exportAdminUsersToCsv(
+        userIds,
+        columns
+      );
+
+    const date =
+      new Date().toISOString().slice(0, 10);
+
+    res.setHeader(
+      "Content-Type",
+      "text/csv; charset=utf-8"
+    );
+
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="admin-users-${date}.csv"`
+    );
+
+    res.setHeader(
+      "Cache-Control",
+      "private, no-store"
+    );
+
+    res.setHeader(
+      "X-Content-Type-Options",
+      "nosniff"
+    );
+
+    return res
+      .status(200)
+      .send("\uFEFF" + result.csv);
+
+  } catch (error: unknown) {
+
+    if (error instanceof HttpError) {
+      return res
+        .status(error.statusCode)
+        .json({
+          success: false,
+          message: error.message,
+        });
+    }
+
+    console.error(
+      "Admin user export failed:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        "Failed to export administrators",
     });
   }
 };

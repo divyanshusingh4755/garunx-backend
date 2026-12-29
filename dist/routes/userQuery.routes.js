@@ -7,13 +7,15 @@ import { Role } from "../types/rbac.js";
 import { createUserQuery, getMyQueries, getUserQueryById, sendUserQueryMessage, markUserQueryAsRead, getAllUserQueries, getAdminUserQueryById, sendAdminQueryReply, updateUserQueryStatus, updateUserQueryPriority, updateUserQueryCategory, assignUserQuery, deleteUserQuery, exportUserQueriesCsv } from "../controllers/userQuery.controllers.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
+import { requireAdminPermission } from "../middleware/requireAdminPermission.js";
 const router = Router();
 const QUERY_STATUSES = ["PENDING", "ONGOING", "RESOLVED", "REJECTED"];
 const QUERY_CATEGORIES = ["BOOKING", "PAYMENT", "REFUND", "SERVICE", "PACKAGE", "ACCOUNT", "TECHNICAL", "OTHER"];
 const QUERY_PRIORITIES = ["LOW", "NORMAL", "HIGH", "URGENT"];
 const REQUESTER_TYPES = ["USER", "COORDINATOR"];
 const SORT_FIELDS = ["createdAt", "updatedAt", "latestMessageAt", "lastActionAt"];
-const ADMIN_SORT_FIELDS = [...SORT_FIELDS, "priority"];
+const ADMIN_SORT_FIELDS = [...SORT_FIELDS, "priority", "category", "requesterName"];
 const queryIdValidator = param("queryId").isMongoId().withMessage("Invalid query id");
 const messageValidation = [
     body("message").optional({ nullable: true }).isString().withMessage("Message must be a string").trim().isLength({ max: 2000 }).withMessage("Message cannot exceed 2000 characters"),
@@ -38,12 +40,33 @@ export const createUserQueryValidation = [
     validate,
 ];
 export const getMyQueriesValidation = [
-    query("status").optional().isIn(QUERY_STATUSES).withMessage("Invalid query status"),
-    query("category").optional().isIn(QUERY_CATEGORIES).withMessage("Invalid query category"),
-    query("page").optional().isInt({ min: 1 }).withMessage("Page must be greater than 0").toInt(),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
-    query("sortBy").optional().isIn(SORT_FIELDS).withMessage("Invalid sort field"),
-    query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("Sort order must be asc or desc"),
+    optionalSearchValidation("searchTerm", 200),
+    query("status")
+        .optional()
+        .isIn(QUERY_STATUSES)
+        .withMessage("Invalid query status"),
+    query("category")
+        .optional()
+        .isIn(QUERY_CATEGORIES)
+        .withMessage("Invalid query category"),
+    query("page")
+        .optional()
+        .isInt({ min: 1 })
+        .withMessage("Page must be greater than 0")
+        .toInt(),
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("Limit must be between 1 and 100")
+        .toInt(),
+    query("sortBy")
+        .optional()
+        .isIn(SORT_FIELDS)
+        .withMessage("Invalid sort field"),
+    query("sortOrder")
+        .optional()
+        .isIn(["asc", "desc"])
+        .withMessage("Sort order must be asc or desc"),
     validate,
 ];
 export const getUserQueryByIdValidation = [queryIdValidator, validate];
@@ -54,7 +77,7 @@ export const sendUserQueryMessageValidation = [
 ];
 export const markUserQueryAsReadValidation = [queryIdValidator, validate];
 export const getAllUserQueriesValidation = [
-    query("searchTerm").optional().isString().withMessage("Search term must be a string").trim().isLength({ max: 200 }).withMessage("Search term cannot exceed 200 characters"),
+    optionalSearchValidation("searchTerm", 200),
     query("status").optional().isIn(QUERY_STATUSES).withMessage("Invalid query status"),
     query("category").optional().isIn(QUERY_CATEGORIES).withMessage("Invalid query category"),
     query("priority").optional().isIn(QUERY_PRIORITIES).withMessage("Invalid query priority"),
@@ -132,13 +155,13 @@ router.post("/", authenticate, createUserQueryValidation, createUserQuery);
 router.get("/my-queries", authenticate, getMyQueriesValidation, getMyQueries);
 // ADMIN - STATIC ROUTES
 router.get("/admin", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.read"), getAllUserQueriesValidation, getAllUserQueries);
-router.post("/export", authenticate, auditAdmin("admin.userQuery.export_user_queries_csv", "userQuery"), authorizeRoles(Role.ADMIN), requirePermission("user_query.read"), exportUserQueriesValidation, exportUserQueriesCsv);
+router.post("/export", authenticate, auditAdmin("admin.userQuery.export_user_queries_csv", "userQuery"), authorizeRoles(Role.ADMIN), requirePermission("user_query.read"), requirePermission("user_query.export"), exportUserQueriesValidation, exportUserQueriesCsv);
 // ADMIN - PREFIXED DETAIL ROUTE
 // Keep before generic /:queryId
 router.get("/admin/:queryId", authenticate, authorizeRoles(Role.ADMIN), requirePermission("user_query.read"), getUserQueryByIdValidation, getAdminUserQueryById);
 // QUERY - MESSAGE / READ ACTIONS
 router.post("/:queryId/messages", authenticate, sendUserQueryMessageValidation, sendUserQueryMessage);
-router.patch("/:queryId/read", authenticate, markUserQueryAsReadValidation, markUserQueryAsRead);
+router.patch("/:queryId/read", authenticate, authorizeRoles(Role.USER, Role.COORDINATOR, Role.ADMIN), requireAdminPermission("user_query.read"), markUserQueryAsReadValidation, markUserQueryAsRead);
 // ADMIN - QUERY-SPECIFIC ACTIONS
 router.post("/:queryId/admin-reply", authenticate, auditAdmin("admin.userQuery.send_admin_query_reply", "userQuery", "queryId"), authorizeRoles(Role.ADMIN), requirePermission("user_query.reply"), sendAdminQueryReplyValidation, sendAdminQueryReply);
 router.patch("/:queryId/status", authenticate, auditAdmin("admin.userQuery.update_user_query_status", "userQuery", "queryId"), authorizeRoles(Role.ADMIN), requirePermission("user_query.status"), updateUserQueryStatusValidation, updateUserQueryStatus);

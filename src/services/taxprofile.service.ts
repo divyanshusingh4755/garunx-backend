@@ -12,6 +12,7 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { HttpError } from "../utils/httpError.js";
+import { escapeCsv } from "../utils/csv.js";
 
 export interface CreateTaxProfilePayload {
   name: string;
@@ -263,19 +264,6 @@ export class TaxProfileService {
     const uniqueTaxProfileIds = [...new Set(taxProfileIds)];
     const taxProfiles = await TaxProfile.find({ _id: { $in: uniqueTaxProfileIds } }).select(["code", "name", "treatment", "totalRate", "description", "isActive", "createdAt", "updatedAt"].join(" ")).sort({ name: 1, _id: 1 }).lean();
     if (taxProfiles.length === 0) { throw new HttpError(404, "No tax profiles found for export"); }
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-      let stringValue = String(value);
-
-      // Protect CSV files opened in Excel / spreadsheet software from formula injection.
-      if (/^[=+\-@]/.test(stringValue.trimStart())) { stringValue = `'${stringValue}`; }
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
-      }
-
-      return stringValue;
-    };
 
     const headers = ["Code", "Name", "Treatment", "Total Rate (%)", "Description", "Active", "Created At", "Updated At"];
 

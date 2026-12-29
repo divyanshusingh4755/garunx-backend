@@ -4,17 +4,32 @@ import type { ChatMessageType } from "../models/chatmessage.model.js";
 
 interface S3UploadedFile extends Express.Multer.File { key: string; location?: string; }
 
-export const getMessages = async (req: Request, res: Response) => {
+export const getMessages = async (
+  req: Request,
+  res: Response
+) => {
   try {
     const { conversationId } = req.params;
-    const { cursor, limit } = req.query;
+
+    const {
+      cursor,
+      limit,
+      searchTerm,
+    } = req.query;
+
     const requestedBy = req.user?.userId;
 
     if (!requestedBy) {
-      return res.status(401).json({ success: false, message: "Unauthorized" });
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
     }
 
-    if (!conversationId || Array.isArray(conversationId)) {
+    if (
+      !conversationId ||
+      Array.isArray(conversationId)
+    ) {
       return res.status(400).json({
         success: false,
         message: "Valid conversation ID is required",
@@ -24,22 +39,37 @@ export const getMessages = async (req: Request, res: Response) => {
     const result = await ChatMessageService.getMessages({
       conversationId,
       requestedBy,
-      ...(typeof cursor === "string" ? { cursor } : {}),
-      ...(typeof limit === "string" ? { limit: Number(limit) } : {})
-    })
+
+      ...(typeof cursor === "string"
+        ? { cursor }
+        : {}),
+
+      ...(
+        typeof limit === "string" ||
+          typeof limit === "number"
+          ? { limit: Number(limit) }
+          : {}
+      ),
+
+      ...(typeof searchTerm === "string" &&
+        searchTerm.trim()
+        ? { searchTerm: searchTerm.trim() }
+        : {}),
+    });
 
     return res.status(200).json({
       success: true,
       message: "Chat messages fetched successfully",
-      data: result
-    })
+      data: result,
+    });
+
   } catch (error: any) {
     return res.status(400).json({
       success: false,
-      message: error.message || "Failed to get messages"
-    })
+      message: error.message || "Failed to get messages",
+    });
   }
-}
+};
 
 export const sendMessage = async (req: Request, res: Response) => {
   try {

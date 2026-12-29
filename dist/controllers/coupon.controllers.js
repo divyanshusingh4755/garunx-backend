@@ -183,12 +183,24 @@ export const getAvailableCoupons = async (req, res) => {
                 message: "Unauthorized access",
             });
         }
-        const { serviceId, packageId, amount } = req.query;
+        const { serviceId, packageId, amount, searchTerm, } = req.query;
+        const normalizedSearchTerm = typeof searchTerm === "string"
+            ? searchTerm.trim()
+            : "";
         const coupons = await CouponService.getAvailableCoupons({
             userId,
-            ...(typeof serviceId === "string" && { serviceId }),
-            ...(typeof packageId === "string" && { packageId }),
-            ...(amount !== undefined && { orderAmount: Number(amount) }),
+            ...(typeof serviceId === "string" && {
+                serviceId,
+            }),
+            ...(typeof packageId === "string" && {
+                packageId,
+            }),
+            ...(amount !== undefined && {
+                orderAmount: Number(amount),
+            }),
+            ...(normalizedSearchTerm && {
+                searchTerm: normalizedSearchTerm,
+            }),
         });
         return res.status(200).json({
             success: true,

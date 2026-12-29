@@ -59,15 +59,25 @@ export const getMyWalletTransactions = async (req, res) => {
                 message: "Wallet is only available for USER or COORDINATOR"
             });
         }
-        const { page, limit, type, direction, sortOrder } = req.query;
+        const { page, limit, type, direction, sortOrder, searchTerm, } = req.query;
         const parsedPage = parsePositiveInteger(page, 1);
         const parsedLimit = parsePositiveInteger(limit, 20, 100);
         const result = await WalletService.getMyTransactions(userId, role, {
             page: parsedPage,
             limit: parsedLimit,
-            ...(typeof type === "string" && type.trim() ? { type: type.trim() } : {}),
-            ...(typeof direction === "string" && direction.trim() ? { direction: direction.trim() } : {}),
-            sortOrder: sortOrder || "desc"
+            ...(typeof searchTerm === "string" &&
+                searchTerm.trim()
+                ? { searchTerm: searchTerm.trim() }
+                : {}),
+            ...(typeof type === "string" &&
+                type.trim()
+                ? { type: type.trim() }
+                : {}),
+            ...(typeof direction === "string" &&
+                direction.trim()
+                ? { direction: direction.trim() }
+                : {}),
+            sortOrder: sortOrder || "desc",
         });
         return res.status(200).json({
             success: true,

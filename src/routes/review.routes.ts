@@ -7,6 +7,7 @@ import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
+import { optionalSearchValidation } from "../utils/searchValidation.js";
 
 const router = Router();
 
@@ -16,11 +17,35 @@ const MODERATION_STATUSES = ["CLEAN", "FLAGGED"] as const;
 const SORT_FIELDS = ["createdAt", "updatedAt", "rating", "editedAt"] as const;
 
 const commonListValidation = [
-  query("rating").optional().isInt({ min: 1, max: 5 }).withMessage("Rating must be between 1 and 5").toInt(),
-  query("page").optional().isInt({ min: 1 }).withMessage("Page must be greater than 0").toInt(),
-  query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
-  query("sortBy").optional().isIn(SORT_FIELDS).withMessage("Invalid sort field"),
-  query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("Sort order must be asc or desc"),
+  optionalSearchValidation("searchTerm", 200),
+
+  query("rating")
+    .optional()
+    .isInt({ min: 1, max: 5 })
+    .withMessage("Rating must be between 1 and 5")
+    .toInt(),
+
+  query("page")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("Page must be greater than 0")
+    .toInt(),
+
+  query("limit")
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage("Limit must be between 1 and 100")
+    .toInt(),
+
+  query("sortBy")
+    .optional()
+    .isIn(SORT_FIELDS)
+    .withMessage("Invalid sort field"),
+
+  query("sortOrder")
+    .optional()
+    .isIn(["asc", "desc"])
+    .withMessage("Sort order must be asc or desc"),
 ];
 
 export const createReviewValidation = [
@@ -96,7 +121,12 @@ export const getAllReviewsValidation = [
   query("reviewerId").optional().isMongoId().withMessage("Invalid reviewer id"),
   query("revieweeId").optional().isMongoId().withMessage("Invalid reviewee id"),
   query("bookingId").optional().isMongoId().withMessage("Invalid booking id"),
-  ...commonListValidation,
+  optionalSearchValidation("searchTerm", 200),
+  query("rating").optional().isInt({ min: 1, max: 5 }).withMessage("Rating must be between 1 and 5").toInt(),
+  query("page").optional().isInt({ min: 1 }).toInt(),
+  query("limit").optional().isInt({ min: 1, max: 100 }).toInt(),
+  query("sortBy").optional().isIn([...SORT_FIELDS, "reviewerName",]).withMessage("Invalid sort field"),
+  query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("Invalid sort order"),
   validate,
 ];
 
@@ -131,7 +161,20 @@ router.get("/my-reviews", authenticate, authorizeRoles(Role.USER, Role.COORDINAT
 router.get("/get-all-reviews", authenticate, authorizeRoles(Role.ADMIN), requirePermission("review.read_all"), getAllReviewsValidation, getAllReviews);
 // AUTHENTICATED USER - REVIEWS RECEIVED FROM COORDINATORS
 router.get("/my-received-reviews", authenticate, authorizeRoles(Role.USER), getMyReceivedReviewsValidation, getMyReceivedReviews);
-router.post("/export", authenticate, auditAdmin("admin.review.export_reviews_csv", "review"), authorizeRoles(Role.ADMIN), requirePermission("review.read_all"), exportReviewsValidation, exportReviewsCsv);
+
+router.post(
+  "/export",
+  authenticate,
+  auditAdmin(
+    "admin.review.export_reviews_csv",
+    "review"
+  ),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("review.read_all"),
+  requirePermission("review.export"),
+  exportReviewsValidation,
+  exportReviewsCsv
+);
 
 // USER / COORDINATOR - CREATE REVIEW
 router.post("/booking/:bookingId", authenticate, authorizeRoles(Role.USER, Role.COORDINATOR), createReviewValidation, createReview);

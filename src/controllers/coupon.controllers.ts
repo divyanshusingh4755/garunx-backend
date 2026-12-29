@@ -203,7 +203,10 @@ export const getAllCoupons = async (req: Request, res: Response) => {
   }
 };
 
-export const getAvailableCoupons = async (req: Request, res: Response) => {
+export const getAvailableCoupons = async (
+  req: Request,
+  res: Response
+) => {
   try {
     const userId = req.user?.userId;
 
@@ -214,25 +217,52 @@ export const getAvailableCoupons = async (req: Request, res: Response) => {
       });
     }
 
-    const { serviceId, packageId, amount } = req.query;
+    const {
+      serviceId,
+      packageId,
+      amount,
+      searchTerm,
+    } = req.query;
 
-    const coupons = await CouponService.getAvailableCoupons({
-      userId,
-      ...(typeof serviceId === "string" && { serviceId }),
-      ...(typeof packageId === "string" && { packageId }),
-      ...(amount !== undefined && { orderAmount: Number(amount) }),
-    });
+    const normalizedSearchTerm =
+      typeof searchTerm === "string"
+        ? searchTerm.trim()
+        : "";
+
+    const coupons =
+      await CouponService.getAvailableCoupons({
+        userId,
+
+        ...(typeof serviceId === "string" && {
+          serviceId,
+        }),
+
+        ...(typeof packageId === "string" && {
+          packageId,
+        }),
+
+        ...(amount !== undefined && {
+          orderAmount: Number(amount),
+        }),
+
+        ...(normalizedSearchTerm && {
+          searchTerm: normalizedSearchTerm,
+        }),
+      });
 
     return res.status(200).json({
       success: true,
-      message:
-        "Available coupons fetched successfully",
+      message: "Available coupons fetched successfully",
       data: coupons,
     });
+
   } catch (error: unknown) {
     return res.status(400).json({
       success: false,
-      message: getErrorMessage(error, "Failed to fetch available coupons"),
+      message: getErrorMessage(
+        error,
+        "Failed to fetch available coupons"
+      ),
     });
   }
 };

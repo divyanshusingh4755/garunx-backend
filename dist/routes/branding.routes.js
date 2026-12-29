@@ -46,7 +46,7 @@ const exportBrandingValidation = [
 // PUBLIC
 router.get("/get-theme", getTheme);
 // ADMIN - EXPORT
-router.post("/export", authenticate, auditAdmin("admin.branding.export_branding_csv", "branding"), authorizeRoles(Role.ADMIN), requirePermission("branding.read"), exportBrandingValidation, exportBrandingCsv);
+router.post("/export", authenticate, auditAdmin("admin.branding.export_branding_csv", "branding"), authorizeRoles(Role.ADMIN), requirePermission("branding.read"), requirePermission("branding.export"), exportBrandingValidation, exportBrandingCsv);
 // ADMIN - UPDATE
 router.patch("/update-theme", authenticate, auditAdmin("admin.branding.update_theme", "branding"), authorizeRoles(Role.ADMIN), requirePermission("branding.update"), updateThemeValidation, updateTheme);
 export default router;

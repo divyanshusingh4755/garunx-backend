@@ -27,15 +27,38 @@ export const getMyNotifications = async (req, res) => {
                 message: "Unauthorized",
             });
         }
-        const page = req.query.page ? Number(req.query.page) : undefined;
-        const limit = req.query.limit ? Number(req.query.limit) : undefined;
-        const isRead = req.query.isRead !== undefined ? req.query.isRead === "true" : undefined;
-        const type = typeof req.query.type === "string" ? req.query.type : undefined;
+        const page = req.query.page
+            ? Number(req.query.page)
+            : undefined;
+        const limit = req.query.limit
+            ? Number(req.query.limit)
+            : undefined;
+        const isRead = req.query.isRead !== undefined
+            ? ["true", "1"].includes(String(req.query.isRead))
+            : undefined;
+        const type = typeof req.query.type === "string"
+            ? req.query.type
+            : undefined;
+        const searchTerm = typeof req.query.searchTerm === "string"
+            ? req.query.searchTerm.trim()
+            : undefined;
         const result = await NotificationService.getMyNotifications({
             userId,
-            ...(page !== undefined && { page }),
-            ...(limit !== undefined && { limit }),
-            ...(isRead !== undefined && { isRead }), ...(type && { type }),
+            ...(page !== undefined && {
+                page,
+            }),
+            ...(limit !== undefined && {
+                limit,
+            }),
+            ...(isRead !== undefined && {
+                isRead,
+            }),
+            ...(type && {
+                type,
+            }),
+            ...(searchTerm && {
+                searchTerm,
+            }),
         });
         return res.status(200).json({
             success: true,
@@ -46,7 +69,9 @@ export const getMyNotifications = async (req, res) => {
     catch (error) {
         return res.status(getStatusCode(error)).json({
             success: false,
-            message: error instanceof Error ? error.message : "Failed to fetch notifications",
+            message: error instanceof Error
+                ? error.message
+                : "Failed to fetch notifications",
         });
     }
 };

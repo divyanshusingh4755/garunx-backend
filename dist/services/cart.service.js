@@ -15,6 +15,9 @@ import { CashfreeService } from "./cashfree.service.js";
 import { buildCartOwnerQuery } from "../utils/getCartOwner.js";
 import { CouponService } from "./coupon.service.js";
 import { SubServiceComponent } from "../models/subservices.model.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
+import { HttpError } from "../utils/httpError.js";
+import { escapeCsv } from "../utils/csv.js";
 class CartService {
     static applyLineTax(target, tax) {
         if (tax) {
@@ -555,25 +558,114 @@ class CartService {
         return this.formatCartResponse(cart, totals);
     }
     static async getUserCarts(owner, filters = {}) {
+        // Mandatory cart ownership restriction.
         const ownerQuery = buildCartOwnerQuery(owner);
-        const query = { ...ownerQuery };
+        const query = {
+            ...ownerQuery,
+        };
+        // Preserve existing comma-separated status filtering.
         if (filters.status) {
-            const statuses = filters.status.split(",").map((s) => s.trim());
-            query.status = { $in: statuses };
+            if (typeof filters.status !== "string") {
+                throw new HttpError(400, "Status must be a single string");
+            }
+            const statuses = filters.status
+                .split(",")
+                .map((status) => status.trim());
+            query.status = {
+                $in: statuses,
+            };
         }
         else {
-            query.status = { $nin: ["EXPIRED", "DELETED"] };
+            query.status = {
+                $nin: ["EXPIRED", "DELETED"],
+            };
         }
+        // Normalize search term.
+        if (filters.searchTerm !== undefined &&
+            typeof filters.searchTerm !== "string") {
+            throw new HttpError(400, "Search term must be a single string");
+        }
+        const searchTerm = typeof filters.searchTerm === "string"
+            ? filters.searchTerm.trim()
+            : "";
+        if (searchTerm.length > 100) {
+            throw new HttpError(400, "Search term cannot exceed 100 characters");
+        }
+        // Apply search before pagination.
+        if (searchTerm) {
+            const regex = new RegExp(escapeRegex(searchTerm), "i");
+            const enumRegex = new RegExp(escapeRegex(searchTerm.replace(/\s+/g, "_")), "i");
+            const searchConditions = [
+                {
+                    name: regex,
+                },
+                {
+                    tierName: regex,
+                },
+                {
+                    locationName: regex,
+                },
+                {
+                    status: enumRegex,
+                },
+            ];
+            // Exact ObjectId search.
+            if (/^[a-fA-F0-9]{24}$/.test(searchTerm)) {
+                const objectId = new Types.ObjectId(searchTerm);
+                searchConditions.push({
+                    _id: objectId,
+                }, {
+                    serviceId: objectId,
+                }, {
+                    packageId: objectId,
+                });
+            }
+            // Search must never replace ownership
+            // or existing status restrictions.
+            query.$and = [
+                {
+                    $or: searchConditions,
+                },
+            ];
+        }
+        // Preserve existing pagination behaviour.
         const parsedPage = Number(filters.page);
         const parsedLimit = Number(filters.limit);
-        const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
-        const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 10;
+        const page = Number.isInteger(parsedPage) &&
+            parsedPage > 0
+            ? parsedPage
+            : 1;
+        const limit = Number.isInteger(parsedLimit) &&
+            parsedLimit > 0
+            ? Math.min(parsedLimit, 100)
+            : 10;
         const skip = (page - 1) * limit;
+        if (!Number.isSafeInteger(skip)) {
+            throw new HttpError(400, "Invalid pagination");
+        }
         const [carts, total] = await Promise.all([
-            Cart.find(query).sort({ updatedAt: -1 }).skip(skip).limit(limit).select("serviceId packageId name thumbnailImage tierName locationName status totalAmount updatedAt scheduledDate scheduledTime activeBookingId"),
+            Cart.find(query)
+                .sort({
+                updatedAt: -1,
+                _id: -1,
+            })
+                .skip(skip)
+                .limit(limit)
+                .select("serviceId packageId name thumbnailImage tierName locationName status totalAmount updatedAt scheduledDate scheduledTime activeBookingId"),
             Cart.countDocuments(query),
         ]);
-        return { carts, pagination: { total, page, limit, totalPages: Math.ceil(total / limit), hasNextPage: page < Math.ceil(total / limit), hasPreviousPage: page > 1 } };
+        const totalPages = Math.ceil(total / limit);
+        return {
+            carts,
+            pagination: {
+                total,
+                page,
+                limit,
+                totalPages,
+                hasNextPage: page < totalPages,
+                hasPreviousPage: page > 1,
+            },
+        };
     }
     static async getCartById(owner, cartId) {
         if (!mongoose.Types.ObjectId.isValid(cartId)) {
@@ -1838,16 +1930,6 @@ class CartService {
         if (carts.length === 0) {
             throw new Error("No carts found for export");
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
         const formatDate = (value) => {
             if (!value) {
                 return "";

@@ -37,18 +37,38 @@ const getResearchQueryParams = (req) => {
     const bookingId = req.query.bookingId;
     const customerId = req.query.customerId;
     const treeOwnerId = req.query.treeOwnerId;
+    const searchTerm = typeof req.query.searchTerm === "string"
+        ? req.query.searchTerm.trim()
+        : "";
     return {
-        page: req.query.page !== undefined ? Number(req.query.page) : 1,
-        limit: req.query.limit !== undefined ? Number(req.query.limit) : 20,
+        page: req.query.page !== undefined
+            ? Number(req.query.page)
+            : 1,
+        limit: req.query.limit !== undefined
+            ? Number(req.query.limit)
+            : 20,
         ...(typeof status === "string"
-            ? { status: status }
+            ? {
+                status: status,
+            }
             : {}),
         ...(typeof paymentStatus === "string"
-            ? { paymentStatus: paymentStatus }
+            ? {
+                paymentStatus: paymentStatus,
+            }
             : {}),
-        ...(typeof bookingId === "string" ? { bookingId } : {}),
-        ...(typeof customerId === "string" ? { customerId } : {}),
-        ...(typeof treeOwnerId === "string" ? { treeOwnerId } : {}),
+        ...(typeof bookingId === "string"
+            ? { bookingId }
+            : {}),
+        ...(typeof customerId === "string"
+            ? { customerId }
+            : {}),
+        ...(typeof treeOwnerId === "string"
+            ? { treeOwnerId }
+            : {}),
+        ...(searchTerm
+            ? { searchTerm }
+            : {}),
     };
 };
 // USER / COORDINATOR Get own research requests
@@ -59,7 +79,10 @@ export const getMyFamilyResearchRequests = async (req, res, next) => {
         if (!actorId || !actorRole) {
             throw new HttpError(401, "Authentication required");
         }
-        const data = await FamilyResearchQueryService.getMyRequests({ actorId, actorRole }, getResearchQueryParams(req));
+        const data = await FamilyResearchQueryService.getMyRequests({
+            actorId,
+            actorRole,
+        }, getResearchQueryParams(req));
         res.status(200).json({
             success: true,
             message: "Research requests fetched successfully",

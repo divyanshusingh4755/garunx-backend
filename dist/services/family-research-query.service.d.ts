@@ -8,6 +8,7 @@ export interface FamilyResearchQueryParams {
     bookingId?: string;
     customerId?: string;
     treeOwnerId?: string;
+    searchTerm?: string;
 }
 interface ResearchActor {
     actorId: string;
@@ -21,6 +22,8 @@ export declare class FamilyResearchQueryService {
     private static toObjectId;
     private static getPagination;
     private static buildFilters;
+    private static buildAdminSearchFilter;
+    private static buildMySearchFilter;
     private static resolveReadAccess;
     private static listRequests;
     private static findRequest;
