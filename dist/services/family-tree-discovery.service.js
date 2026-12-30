@@ -42,7 +42,9 @@ export class FamilyTreeDiscoveryService {
                 requiresOwnerApproval: false,
             };
         }
-        const grandfatherIds = fathers.map((father) => father.fatherId).filter((id) => Boolean(id));
+        const grandfatherIds = fathers
+            .map((father) => father.fatherId)
+            .filter((id) => Boolean(id));
         const grandfathers = await FamilyMember.find({
             _id: { $in: grandfatherIds },
             isDeleted: false,

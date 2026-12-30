@@ -65,14 +65,8 @@ export const getReferralHistory = async (req, res) => {
         }
         const page = Number(req.query.page);
         const limit = Number(req.query.limit);
-        const searchTerm = typeof req.query.searchTerm === "string"
-            ? req.query.searchTerm.trim()
-            : "";
-        const result = await ReferralRewardService.getReferralHistory(userId, Number.isInteger(page) && page > 0
-            ? page
-            : 1, Number.isInteger(limit) && limit > 0
-            ? Math.min(limit, 100)
-            : 20, searchTerm);
+        const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
+        const result = await ReferralRewardService.getReferralHistory(userId, Number.isInteger(page) && page > 0 ? page : 1, Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20, searchTerm);
         return res.status(200).json({
             success: true,
             ...result,
@@ -89,20 +83,10 @@ export const getReferralRewards = async (req, res) => {
     try {
         const page = Number(req.query.page);
         const limit = Number(req.query.limit);
-        const status = typeof req.query.status === "string"
-            ? req.query.status
-            : undefined;
-        const userId = typeof req.query.userId === "string"
-            ? req.query.userId
-            : undefined;
-        const searchTerm = typeof req.query.searchTerm === "string"
-            ? req.query.searchTerm.trim()
-            : "";
-        const result = await ReferralRewardService.getReferralRewards(userId, Number.isInteger(page) && page > 0
-            ? page
-            : 1, Number.isInteger(limit) && limit > 0
-            ? Math.min(limit, 100)
-            : 20, status, searchTerm);
+        const status = typeof req.query.status === "string" ? req.query.status : undefined;
+        const userId = typeof req.query.userId === "string" ? req.query.userId : undefined;
+        const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
+        const result = await ReferralRewardService.getReferralRewards(userId, Number.isInteger(page) && page > 0 ? page : 1, Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20, status, searchTerm);
         return res.status(200).json({
             success: true,
             ...result,

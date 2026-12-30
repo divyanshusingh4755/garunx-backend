@@ -4,75 +4,76 @@ import { Role } from "../types/rbac.js";
 export type WalletOwnerRole = Role.USER | Role.COORDINATOR;
 
 export interface IWallet extends Document {
-    _id: Types.ObjectId;
-    ownerId: Types.ObjectId;
-    ownerRole: WalletOwnerRole;
-    availableBalance: number;
-    reservedBalance: number;
-    lifetimeCredits: number;
-    lifetimeDebits: number;
-    currency: "INR";
-    isActive: boolean;
-    createdAt: Date;
-    updatedAt: Date;
+  _id: Types.ObjectId;
+  ownerId: Types.ObjectId;
+  ownerRole: WalletOwnerRole;
+  availableBalance: number;
+  reservedBalance: number;
+  lifetimeCredits: number;
+  lifetimeDebits: number;
+  currency: "INR";
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
-interface IWalletModel extends Model<IWallet> { }
+interface IWalletModel extends Model<IWallet> {}
 
-const walletSchema = new Schema<IWallet, IWalletModel>({
+const walletSchema = new Schema<IWallet, IWalletModel>(
+  {
     ownerId: {
-        type: Schema.Types.ObjectId,
-        ref: "User",
-        required: true,
-        index: true,
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
     },
     ownerRole: {
-        type: String,
-        enum: [Role.USER, Role.COORDINATOR],
-        required: true,
-        index: true,
+      type: String,
+      enum: [Role.USER, Role.COORDINATOR],
+      required: true,
+      index: true,
     },
     availableBalance: {
-        type: Number,
-        required: true,
-        default: 0,
-        min: 0
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
     },
     reservedBalance: {
-        type: Number,
-        required: true,
-        default: 0,
-        min: 0
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
     },
     lifetimeCredits: {
-        type: Number,
-        required: true,
-        default: 0,
-        min: 0
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
     },
     lifetimeDebits: {
-        type: Number,
-        required: true,
-        default: 0,
-        min: 0
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
     },
     currency: {
-        type: String,
-        enum: ["INR"],
-        required: true,
-        default: "INR"
+      type: String,
+      enum: ["INR"],
+      required: true,
+      default: "INR",
     },
     isActive: {
-        type: Boolean,
-        required: true,
-        default: true,
-        index: true
-    }
-},
-    {
-        timestamps: true,
-        versionKey: false
+      type: Boolean,
+      required: true,
+      default: true,
+      index: true,
     },
+  },
+  {
+    timestamps: true,
+    versionKey: false,
+  },
 );
 
 // One Waller per USER / COORDINATOR.

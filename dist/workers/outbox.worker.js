@@ -24,7 +24,9 @@ const processOutbox = async () => {
     }
 };
 export const startOutboxWorker = () => {
-    setInterval(() => { void processOutbox(); }, OUTBOX_POLL_INTERVAL_MS);
+    setInterval(() => {
+        void processOutbox();
+    }, OUTBOX_POLL_INTERVAL_MS);
     // Don't wait 3 seconds after application startup.
     void processOutbox();
     console.log("Outbox worker started");

@@ -1,7 +1,7 @@
 import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
-import { createReview, editReview, moderateReview, getAllReviews, getMyBookingReview, getMyReviews, getCoordinatorReviews, exportReviewsCsv, getMyReceivedReviews } from "../controllers/review.controllers.js";
+import { createReview, editReview, moderateReview, getAllReviews, getMyBookingReview, getMyReviews, getCoordinatorReviews, exportReviewsCsv, getMyReceivedReviews, } from "../controllers/review.controllers.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
@@ -9,7 +9,7 @@ import { requirePermission } from "../middleware/rbac.js";
 import { validate } from "../utils/validate.js";
 import { optionalSearchValidation } from "../utils/searchValidation.js";
 const router = Router();
-const REVIEW_DIRECTIONS = ["CUSTOMER_TO_COORDINATOR", "COORDINATOR_TO_CUSTOMER",];
+const REVIEW_DIRECTIONS = ["CUSTOMER_TO_COORDINATOR", "COORDINATOR_TO_CUSTOMER"];
 const REVIEW_VISIBILITIES = ["PUBLISHED", "HIDDEN", "UNPUBLISHED"];
 const MODERATION_STATUSES = ["CLEAN", "FLAGGED"];
 const SORT_FIELDS = ["createdAt", "updatedAt", "rating", "editedAt"];
@@ -20,30 +20,39 @@ const commonListValidation = [
         .isInt({ min: 1, max: 5 })
         .withMessage("Rating must be between 1 and 5")
         .toInt(),
-    query("page")
-        .optional()
-        .isInt({ min: 1 })
-        .withMessage("Page must be greater than 0")
-        .toInt(),
+    query("page").optional().isInt({ min: 1 }).withMessage("Page must be greater than 0").toInt(),
     query("limit")
         .optional()
         .isInt({ min: 1, max: 100 })
         .withMessage("Limit must be between 1 and 100")
         .toInt(),
-    query("sortBy")
-        .optional()
-        .isIn(SORT_FIELDS)
-        .withMessage("Invalid sort field"),
-    query("sortOrder")
-        .optional()
-        .isIn(["asc", "desc"])
-        .withMessage("Sort order must be asc or desc"),
+    query("sortBy").optional().isIn(SORT_FIELDS).withMessage("Invalid sort field"),
+    query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("Sort order must be asc or desc"),
 ];
 export const createReviewValidation = [
     param("bookingId").isMongoId().withMessage("Invalid booking id"),
-    body("rating").exists().withMessage("Rating is required").isInt({ min: 1, max: 5 }).withMessage("Rating must be between 1 and 5").toInt(),
-    body("review").optional({ nullable: true }).isString().withMessage("Review must be a string").trim().isLength({ max: 1000 }).withMessage("Review cannot exceed 1000 characters"),
-    body("imageUrl").optional({ nullable: true }).isString().withMessage("Image URL must be a string").trim().isLength({ max: 2000 }).withMessage("Image URL cannot exceed 2000 characters").isURL({ protocols: ["http", "https"], require_protocol: true }).withMessage("Image URL must be a valid HTTP or HTTPS URL"),
+    body("rating")
+        .exists()
+        .withMessage("Rating is required")
+        .isInt({ min: 1, max: 5 })
+        .withMessage("Rating must be between 1 and 5")
+        .toInt(),
+    body("review")
+        .optional({ nullable: true })
+        .isString()
+        .withMessage("Review must be a string")
+        .trim()
+        .isLength({ max: 1000 })
+        .withMessage("Review cannot exceed 1000 characters"),
+    body("imageUrl")
+        .optional({ nullable: true })
+        .isString()
+        .withMessage("Image URL must be a string")
+        .trim()
+        .isLength({ max: 2000 })
+        .withMessage("Image URL cannot exceed 2000 characters")
+        .isURL({ protocols: ["http", "https"], require_protocol: true })
+        .withMessage("Image URL must be a valid HTTP or HTTPS URL"),
     validate,
 ];
 export const editReviewValidation = [
@@ -52,7 +61,7 @@ export const editReviewValidation = [
         if (!value || typeof value !== "object" || Array.isArray(value)) {
             throw new Error("Request body must be an object");
         }
-        const allowedFields = ["rating", "review", "imageUrl",];
+        const allowedFields = ["rating", "review", "imageUrl"];
         const suppliedFields = Object.keys(value);
         if (suppliedFields.length === 0) {
             throw new Error("At least one field is required");
@@ -63,15 +72,43 @@ export const editReviewValidation = [
         }
         return true;
     }),
-    body("rating").optional().isInt({ min: 1, max: 5 }).withMessage("Rating must be between 1 and 5").toInt(),
-    body("review").optional({ nullable: true }).isString().withMessage("Review must be a string").trim().isLength({ max: 1000 }).withMessage("Review cannot exceed 1000 characters"),
-    body("imageUrl").optional({ nullable: true }).isString().withMessage("Image URL must be a string").trim().isLength({ max: 2000 }).withMessage("Image URL cannot exceed 2000 characters").isURL({ protocols: ["http", "https"], require_protocol: true }).withMessage("Image URL must be a valid HTTP or HTTPS URL"),
+    body("rating")
+        .optional()
+        .isInt({ min: 1, max: 5 })
+        .withMessage("Rating must be between 1 and 5")
+        .toInt(),
+    body("review")
+        .optional({ nullable: true })
+        .isString()
+        .withMessage("Review must be a string")
+        .trim()
+        .isLength({ max: 1000 })
+        .withMessage("Review cannot exceed 1000 characters"),
+    body("imageUrl")
+        .optional({ nullable: true })
+        .isString()
+        .withMessage("Image URL must be a string")
+        .trim()
+        .isLength({ max: 2000 })
+        .withMessage("Image URL cannot exceed 2000 characters")
+        .isURL({ protocols: ["http", "https"], require_protocol: true })
+        .withMessage("Image URL must be a valid HTTP or HTTPS URL"),
     validate,
 ];
 export const moderateReviewValidation = [
     param("reviewId").isMongoId().withMessage("Invalid review id"),
-    body("action").exists().withMessage("Moderation action is required").isIn(["HIDE", "UNPUBLISH", "PUBLISH", "FLAG", "UNFLAG", "DELETE"]).withMessage("Invalid moderation action"),
-    body("reason").optional({ nullable: true }).isString().withMessage("Reason must be a string").trim().isLength({ max: 1000 }).withMessage("Reason cannot exceed 1000 characters"),
+    body("action")
+        .exists()
+        .withMessage("Moderation action is required")
+        .isIn(["HIDE", "UNPUBLISH", "PUBLISH", "FLAG", "UNFLAG", "DELETE"])
+        .withMessage("Invalid moderation action"),
+    body("reason")
+        .optional({ nullable: true })
+        .isString()
+        .withMessage("Reason must be a string")
+        .trim()
+        .isLength({ max: 1000 })
+        .withMessage("Reason cannot exceed 1000 characters"),
     validate,
 ];
 export const getMyBookingReviewValidation = [
@@ -83,10 +120,7 @@ export const getMyReviewsValidation = [
     ...commonListValidation,
     validate,
 ];
-export const getMyReceivedReviewsValidation = [
-    ...commonListValidation,
-    validate,
-];
+export const getMyReceivedReviewsValidation = [...commonListValidation, validate];
 export const getCoordinatorReviewsValidation = [
     param("coordinatorId").isMongoId().withMessage("Invalid coordinator id"),
     ...commonListValidation,
@@ -95,22 +129,33 @@ export const getCoordinatorReviewsValidation = [
 export const getAllReviewsValidation = [
     query("direction").optional().isIn(REVIEW_DIRECTIONS).withMessage("Invalid review direction"),
     query("visibility").optional().isIn(REVIEW_VISIBILITIES).withMessage("Invalid review visibility"),
-    query("moderationStatus").optional().isIn(MODERATION_STATUSES).withMessage("Invalid moderation status"),
+    query("moderationStatus")
+        .optional()
+        .isIn(MODERATION_STATUSES)
+        .withMessage("Invalid moderation status"),
     query("isDeleted").optional().isBoolean().withMessage("isDeleted must be true or false"),
     query("reviewerId").optional().isMongoId().withMessage("Invalid reviewer id"),
     query("revieweeId").optional().isMongoId().withMessage("Invalid reviewee id"),
     query("bookingId").optional().isMongoId().withMessage("Invalid booking id"),
     optionalSearchValidation("searchTerm", 200),
-    query("rating").optional().isInt({ min: 1, max: 5 }).withMessage("Rating must be between 1 and 5").toInt(),
+    query("rating")
+        .optional()
+        .isInt({ min: 1, max: 5 })
+        .withMessage("Rating must be between 1 and 5")
+        .toInt(),
     query("page").optional().isInt({ min: 1 }).toInt(),
     query("limit").optional().isInt({ min: 1, max: 100 }).toInt(),
-    query("sortBy").optional().isIn([...SORT_FIELDS, "reviewerName",]).withMessage("Invalid sort field"),
+    query("sortBy")
+        .optional()
+        .isIn([...SORT_FIELDS, "reviewerName"])
+        .withMessage("Invalid sort field"),
     query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("Invalid sort order"),
     validate,
 ];
 const exportReviewsValidation = [
     body("reviewIds")
-        .isArray({ min: 1, max: 1000 }).withMessage("reviewIds must contain between 1 and 1000 review IDs"),
+        .isArray({ min: 1, max: 1000 })
+        .withMessage("reviewIds must contain between 1 and 1000 review IDs"),
     body("reviewIds.*").isMongoId().withMessage("Each reviewId must be a valid MongoDB ID"),
     body("reviewIds").custom((reviewIds) => {
         if (!Array.isArray(reviewIds)) {

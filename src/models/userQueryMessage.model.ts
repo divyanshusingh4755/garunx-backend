@@ -72,4 +72,7 @@ userQueryMessageSchema.pre("validate", function () {
 
 userQueryMessageSchema.index({ queryId: 1, createdAt: 1 });
 
-export const UserQueryMessage: Model<IUserQueryMessage> = model<IUserQueryMessage>("UserQueryMessage", userQueryMessageSchema);
+export const UserQueryMessage: Model<IUserQueryMessage> = model<IUserQueryMessage>(
+  "UserQueryMessage",
+  userQueryMessageSchema,
+);

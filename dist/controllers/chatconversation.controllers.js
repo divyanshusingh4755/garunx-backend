@@ -16,7 +16,7 @@ export const getByBookingId = async (req, res) => {
         return res.status(200).json({
             success: true,
             message: "Chat conversation fetched successfully",
-            data: conversation
+            data: conversation,
         });
     }
     catch (error) {
@@ -41,12 +41,12 @@ export const getById = async (req, res) => {
         }
         const conversation = await ChatConversationService.getById({
             conversationId,
-            requestedBy
+            requestedBy,
         });
         return res.status(200).json({
             success: true,
             message: "Chat conversation fetched successfully",
-            data: conversation
+            data: conversation,
         });
     }
     catch (error) {
@@ -70,11 +70,15 @@ export const markAsRead = async (req, res) => {
                 message: "Valid conversation ID is required",
             });
         }
-        const conversation = await ChatConversationService.markAsRead({ conversationId, userId, messageId });
+        const conversation = await ChatConversationService.markAsRead({
+            conversationId,
+            userId,
+            messageId,
+        });
         return res.status(200).json({
             success: true,
             message: "Conversation marked as read",
-            data: conversation
+            data: conversation,
         });
     }
     catch (error) {
@@ -94,18 +98,18 @@ export const closeConversation = async (req, res) => {
             });
         }
         const conversation = await ChatConversationService.closeConversation({
-            conversationId
+            conversationId,
         });
         return res.status(200).json({
             success: true,
             message: "Chat conversation closed successfully",
-            data: conversation
+            data: conversation,
         });
     }
     catch (error) {
         return res.status(400).json({
             success: false,
-            message: error.message || "Failed to close chat conversation"
+            message: error.message || "Failed to close chat conversation",
         });
     }
 };

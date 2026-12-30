@@ -1,5 +1,5 @@
 import { SocialAuthError } from "../utils/googleAuth.js";
-import AuthService, { RefreshAuthError } from "../services/auth.service.js";
+import AuthService, { RefreshAuthError, } from "../services/auth.service.js";
 import { Role } from "../types/rbac.js";
 import { getClientIp } from "../utils/clientIp.js";
 import { ApprovalStatus, AvailabilityStatus } from "../types/enums.js";
@@ -42,7 +42,9 @@ export const socialAuth = async (req, res) => {
         const nextStep = result.isNewUser ? "COMPLETE_PROFILE" : "DASHBOARD";
         res.status(200).json({
             success: true,
-            message: result.isNewUser ? "Social account linked. Please complete your profile." : "Login successful",
+            message: result.isNewUser
+                ? "Social account linked. Please complete your profile."
+                : "Login successful",
             ...result,
             nextStep,
         });
@@ -72,7 +74,9 @@ export const verifyOtp = async (req, res) => {
         const isRegistrationFlow = !!userId;
         res.status(200).json({
             success: true,
-            message: isRegistrationFlow ? "OTP verified. Please complete your profile." : "OTP verified. You may now reset your password.",
+            message: isRegistrationFlow
+                ? "OTP verified. Please complete your profile."
+                : "OTP verified. You may now reset your password.",
             data: {
                 userId: user._id,
                 role: user.role,
@@ -187,7 +191,9 @@ export const refreshToken = async (req, res) => {
             return res.status(error.statusCode).json({ success: false, message: error.message });
         }
         // Do not clear credentials or expose database/provider errors on outages.
-        return res.status(503).json({ success: false, message: "Authentication temporarily unavailable. Please retry." });
+        return res
+            .status(503)
+            .json({ success: false, message: "Authentication temporarily unavailable. Please retry." });
     }
 };
 export const logout = async (req, res) => {
@@ -210,7 +216,10 @@ export const logout = async (req, res) => {
         });
     }
     catch (error) {
-        res.status(503).json({ success: false, message: "Session revocation could not be completed. Please retry." });
+        res.status(503).json({
+            success: false,
+            message: "Session revocation could not be completed. Please retry.",
+        });
     }
 };
 export const forgotPassword = async (req, res) => {
@@ -245,7 +254,7 @@ export const resetPassword = async (req, res) => {
         if (!userId) {
             return res.status(400).json({
                 success: false,
-                message: "UserId is missing"
+                message: "UserId is missing",
             });
         }
         if (!newPassword || newPassword.length < 8) {
@@ -284,7 +293,7 @@ export const changePassword = async (req, res) => {
         if (!oldPassword) {
             return res.status(400).json({
                 success: false,
-                message: "Existing Password missing"
+                message: "Existing Password missing",
             });
         }
         if (!newPassword || newPassword.length < 8) {
@@ -316,9 +325,7 @@ export const changePassword = async (req, res) => {
 export const getAllUsers = async (req, res) => {
     try {
         const { limit, page, role, isComplete, isActive, search, sortBy, sortOrder } = req.query;
-        if (role !== undefined &&
-            role !== Role.USER &&
-            role !== Role.COORDINATOR) {
+        if (role !== undefined && role !== Role.USER && role !== Role.COORDINATOR) {
             return res.status(400).json({
                 success: false,
                 message: "Only customer and coordinator accounts can be retrieved through this endpoint",
@@ -340,29 +347,18 @@ export const getAllUsers = async (req, res) => {
 };
 export const getAllAdminUsers = async (req, res) => {
     try {
-        const { limit, page, isComplete, isActive, search, sortBy, sortOrder, } = req.query;
-        const { users, pagination } = await AuthService.GetAllUsers(Number(page) || 1, Number(limit) || 40, Role.ADMIN, isComplete === "true"
-            ? true
-            : isComplete === "false"
-                ? false
-                : undefined, isActive === "true"
-            ? true
-            : isActive === "false"
-                ? false
-                : undefined, search, sortBy || "fullName", sortOrder === "desc" ? "desc" : "asc");
+        const { limit, page, isComplete, isActive, search, sortBy, sortOrder } = req.query;
+        const { users, pagination } = await AuthService.GetAllUsers(Number(page) || 1, Number(limit) || 40, Role.ADMIN, isComplete === "true" ? true : isComplete === "false" ? false : undefined, isActive === "true" ? true : isActive === "false" ? false : undefined, search, sortBy || "fullName", sortOrder === "desc" ? "desc" : "asc");
         const protectedRoles = await RbacRole.find({
-            $or: [
-                { isSystem: true },
-                { key: "SUPER_ADMIN" },
-            ],
+            $or: [{ isSystem: true }, { key: "SUPER_ADMIN" }],
         })
             .select("_id")
             .lean();
-        const protectedRoleIds = new Set(protectedRoles.map(role => role._id.toString()));
+        const protectedRoleIds = new Set(protectedRoles.map((role) => role._id.toString()));
         res.setHeader("Cache-Control", "private, no-store");
         res.status(200).json({
             success: true,
-            data: users.map(user => ({
+            data: users.map((user) => ({
                 _id: user._id,
                 fullName: user.fullName,
                 email: user.email,
@@ -373,7 +369,7 @@ export const getAllAdminUsers = async (req, res) => {
                 userReference: user.userReference,
                 createdAt: user.createdAt,
                 updatedAt: user.updatedAt,
-                isProtectedAdmin: (user.rbacRoles || []).some(roleId => protectedRoleIds.has(roleId.toString())),
+                isProtectedAdmin: (user.rbacRoles || []).some((roleId) => protectedRoleIds.has(roleId.toString())),
             })),
             pagination,
         });
@@ -432,7 +428,7 @@ export const getUserById = async (req, res) => {
         if (!id) {
             return res.status(400).json({
                 success: false,
-                message: "User ID is required."
+                message: "User ID is required.",
             });
         }
         const data = await AuthService.GetUserById(id);
@@ -462,8 +458,7 @@ export const getUserByEmailOrPhone = async (req, res) => {
     try {
         const { identifier } = req.params;
         const { role } = req.query;
-        if (role !== Role.USER &&
-            role !== Role.COORDINATOR) {
+        if (role !== Role.USER && role !== Role.COORDINATOR) {
             return res.status(400).json({
                 success: false,
                 message: "A valid customer or coordinator role is required",
@@ -491,13 +486,15 @@ export const deactivateUser = async (req, res) => {
         if (!id || status === undefined) {
             return res.status(400).json({
                 success: false,
-                message: "User ID and Status is required."
+                message: "User ID and Status is required.",
             });
         }
         await AuthService.deactivateUser(id, status, res.locals.authorizedAccountRoles);
         res.status(200).json({
             success: true,
-            message: status ? "Account activated successfully" : "Account deactivated successfully and all sessions revoked",
+            message: status
+                ? "Account activated successfully"
+                : "Account deactivated successfully and all sessions revoked",
         });
     }
     catch (error) {
@@ -513,7 +510,7 @@ export const deactivateUser = async (req, res) => {
 export const completeProfile = async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     try {
-        const { userId, fullName, dob, gender, referralCode, password, profileImage, email, phoneNumber, caste, gotra } = req.body;
+        const { userId, fullName, dob, gender, referralCode, password, profileImage, email, phoneNumber, caste, gotra, } = req.body;
         if (!userId || !fullName) {
             return res.status(400).json({
                 success: false,
@@ -616,7 +613,15 @@ export const submitVerificationDocuments = async (req, res) => {
             });
         }
         const { aadharCard, panCard, bankPassbook, accountNumber, accountName, bankName, ifscCode } = req.body;
-        const updatedUser = await AuthService.uploadVerificationDocuments(userId, { aadharCard, panCard, bankPassbook, accountNumber, accountName, bankName, ifscCode });
+        const updatedUser = await AuthService.uploadVerificationDocuments(userId, {
+            aadharCard,
+            panCard,
+            bankPassbook,
+            accountNumber,
+            accountName,
+            bankName,
+            ifscCode,
+        });
         const submitted = [];
         if (aadharCard || panCard) {
             submitted.push("Identity documents submitted for verification");
@@ -703,12 +708,18 @@ export const updateCoordinatorApproval = async (req, res) => {
         const coordinator = await AuthService.updateCoordinatorApproval(coordinatorId, status, rejectionReason);
         res.status(200).json({
             success: true,
-            message: status === ApprovalStatus.APPROVED ? "Coordinator approved successfully" : "Coordinator approval updated successfully",
+            message: status === ApprovalStatus.APPROVED
+                ? "Coordinator approved successfully"
+                : "Coordinator approval updated successfully",
             data: coordinator,
         });
     }
     catch (error) {
-        const statusCode = error.message.includes("not found") ? 404 : error.message.includes("verified") ? 409 : 400;
+        const statusCode = error.message.includes("not found")
+            ? 404
+            : error.message.includes("verified")
+                ? 409
+                : 400;
         res.status(statusCode).json({
             success: false,
             message: error.message || "Failed to update coordinator approval",
@@ -733,7 +744,11 @@ export const updateCoordinatorAvailability = async (req, res) => {
         });
     }
     catch (error) {
-        const statusCode = error.message.includes("not found") ? 404 : error.message.includes("approved") ? 403 : 400;
+        const statusCode = error.message.includes("not found")
+            ? 404
+            : error.message.includes("approved")
+                ? 403
+                : 400;
         res.status(statusCode).json({
             success: false,
             message: error.message || "Failed to update availability",
@@ -754,10 +769,13 @@ export const updateCoordinatorSettings = async (req, res) => {
         if (!coordinatorId) {
             return res.status(400).json({
                 success: false,
-                message: "Coordinator ID is required."
+                message: "Coordinator ID is required.",
             });
         }
-        const data = await AuthService.updateCoordinatorSettings(coordinatorId, { maxDailyBookings, autoAssignmentEnabled });
+        const data = await AuthService.updateCoordinatorSettings(coordinatorId, {
+            maxDailyBookings,
+            autoAssignmentEnabled,
+        });
         res.status(200).json({
             success: true,
             message: "Coordinator settings updated successfully",
@@ -765,7 +783,11 @@ export const updateCoordinatorSettings = async (req, res) => {
         });
     }
     catch (error) {
-        const statusCode = error.message.includes("not found") ? 404 : error.message.includes("approved") ? 403 : 400;
+        const statusCode = error.message.includes("not found")
+            ? 404
+            : error.message.includes("approved")
+                ? 403
+                : 400;
         res.status(statusCode).json({
             success: false,
             message: error.message || "Failed to update coordinator settings",
@@ -816,8 +838,11 @@ export const getCoordinatorById = async (req, res) => {
 };
 export const getCoordinators = async (req, res) => {
     try {
-        const { page, limit, approvalStatus, availabilityStatus, locationId, caste, gotra, autoAssignmentEnabled, minimumRating, search, sortBy, sortOrder } = req.query;
-        const filters = { page: Number(page) || 1, limit: Number(limit) || 20 };
+        const { page, limit, approvalStatus, availabilityStatus, locationId, caste, gotra, autoAssignmentEnabled, minimumRating, search, sortBy, sortOrder, } = req.query;
+        const filters = {
+            page: Number(page) || 1,
+            limit: Number(limit) || 20,
+        };
         if (approvalStatus !== undefined) {
             filters.approvalStatus = approvalStatus;
         }
@@ -909,22 +934,18 @@ export const exportUsersCsv = async (req, res) => {
 };
 export const exportAdminUsersCsv = async (req, res) => {
     try {
-        const { userIds, columns, } = req.body;
+        const { userIds, columns } = req.body;
         const result = await AuthService.exportAdminUsersToCsv(userIds, columns);
         const date = new Date().toISOString().slice(0, 10);
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="admin-users-${date}.csv"`);
         res.setHeader("Cache-Control", "private, no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
-        return res
-            .status(200)
-            .send("\uFEFF" + result.csv);
+        return res.status(200).send("\uFEFF" + result.csv);
     }
     catch (error) {
         if (error instanceof HttpError) {
-            return res
-                .status(error.statusCode)
-                .json({
+            return res.status(error.statusCode).json({
                 success: false,
                 message: error.message,
             });
@@ -943,20 +964,24 @@ export const coordinatorUnavailableDates = async (req, res) => {
         if (!coordinatorId) {
             return res.status(401).json({
                 success: false,
-                message: "Unauthorized"
+                message: "Unauthorized",
             });
         }
         const data = await AuthService.updateCoordinatorUnavailableDates(coordinatorId, unavailableDates);
         return res.status(200).json({
             success: true,
-            message: "Unavailable dates updated successfully"
+            message: "Unavailable dates updated successfully",
         });
     }
     catch (error) {
-        const statusCode = error.message.includes("not found") ? 404 : error.message.includes("approved") ? 403 : 400;
+        const statusCode = error.message.includes("not found")
+            ? 404
+            : error.message.includes("approved")
+                ? 403
+                : 400;
         return res.status(statusCode).json({
             success: false,
-            message: error.message || "Failed to update coordinator unavailable dates"
+            message: error.message || "Failed to update coordinator unavailable dates",
         });
     }
 };

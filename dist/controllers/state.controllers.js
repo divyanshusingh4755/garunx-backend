@@ -144,7 +144,7 @@ export const exportStatesCsv = async (req, res) => {
         const { stateIds, exportAll = false } = req.body;
         const result = await StateService.exportStatesToCsv({
             exportAll,
-            ...(stateIds !== undefined && { stateIds, }),
+            ...(stateIds !== undefined && { stateIds }),
         });
         const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
@@ -152,8 +152,7 @@ export const exportStatesCsv = async (req, res) => {
         return res.status(200).send(result.csv);
     }
     catch (error) {
-        return res
-            .status(getStatusCode(error)).json({
+        return res.status(getStatusCode(error)).json({
             success: false,
             message: error.message || "Failed to export states",
         });

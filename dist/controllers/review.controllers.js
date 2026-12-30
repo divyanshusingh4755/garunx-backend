@@ -24,7 +24,7 @@ const parsePositiveInteger = (value, fallback, maximum) => {
 };
 export const getAllReviews = async (req, res) => {
     try {
-        const { searchTerm, direction, visibility, moderationStatus, isDeleted, rating, reviewerId, revieweeId, bookingId, limit, page, sortBy, sortOrder } = req.query;
+        const { searchTerm, direction, visibility, moderationStatus, isDeleted, rating, reviewerId, revieweeId, bookingId, limit, page, sortBy, sortOrder, } = req.query;
         const params = {
             limit: parsePositiveInteger(limit, 40, 100),
             page: parsePositiveInteger(page, 1),
@@ -340,7 +340,7 @@ export const exportReviewsCsv = async (req, res) => {
     catch (error) {
         return res.status(getErrorStatus(error)).json({
             success: false,
-            message: getErrorMessage(error, "Failed to export reviews")
+            message: getErrorMessage(error, "Failed to export reviews"),
         });
     }
 };

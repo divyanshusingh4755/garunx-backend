@@ -1,7 +1,7 @@
 import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
-import { createPolicy, updatePolicy, getAllPolicies, togglePolicyStatus, getPolicyByType, exportPoliciesCsv } from "../controllers/policy.controllers.js";
+import { createPolicy, updatePolicy, getAllPolicies, togglePolicyStatus, getPolicyByType, exportPoliciesCsv, } from "../controllers/policy.controllers.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
@@ -12,8 +12,18 @@ const POLICY_TYPES = ["TERMS", "PRIVACY", "REFUND"];
 const USER_TYPES = ["User", "Coordinator"];
 const createPolicyValidation = [
     body("type").isIn(POLICY_TYPES).withMessage("Invalid policy type"),
-    body("title").isString().withMessage("Title must be a string").trim().notEmpty().withMessage("Title is required"),
-    body("content").isString().withMessage("Content must be a string").trim().notEmpty().withMessage("Content is required"),
+    body("title")
+        .isString()
+        .withMessage("Title must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Title is required"),
+    body("content")
+        .isString()
+        .withMessage("Content must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Content is required"),
     body("userType").isIn(USER_TYPES).withMessage("Invalid user type"),
     validate,
 ];
@@ -23,7 +33,7 @@ const updatePolicyValidation = [
         if (!value || typeof value !== "object" || Array.isArray(value)) {
             throw new Error("Request body must be an object");
         }
-        const allowedFields = ["title", "content",];
+        const allowedFields = ["title", "content"];
         const suppliedFields = Object.keys(value);
         if (suppliedFields.length === 0) {
             throw new Error("At least one field is required for update");
@@ -34,13 +44,30 @@ const updatePolicyValidation = [
         }
         return true;
     }),
-    body("title").optional().isString().withMessage("Title must be a string").trim().notEmpty().withMessage("Title cannot be empty"),
-    body("content").optional().isString().withMessage("Content must be a string").trim().notEmpty().withMessage("Content cannot be empty"),
+    body("title")
+        .optional()
+        .isString()
+        .withMessage("Title must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Title cannot be empty"),
+    body("content")
+        .optional()
+        .isString()
+        .withMessage("Content must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Content cannot be empty"),
     validate,
 ];
 const statusValidation = [
     param("id").isMongoId().withMessage("Invalid policy id"),
-    body("isActive").exists().withMessage("isActive is required").isBoolean().withMessage("isActive must be a boolean").toBoolean(),
+    body("isActive")
+        .exists()
+        .withMessage("isActive is required")
+        .isBoolean()
+        .withMessage("isActive must be a boolean")
+        .toBoolean(),
     validate,
 ];
 const getPoliciesValidation = [
@@ -48,11 +75,17 @@ const getPoliciesValidation = [
     query("userType").optional().isIn(USER_TYPES).withMessage("Invalid user type"),
     query("isActive").optional().isBoolean().withMessage("isActive must be true or false"),
     query("page").optional().isInt({ min: 1 }).withMessage("page must be greater than 0").toInt(),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100").toInt(),
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("limit must be between 1 and 100")
+        .toInt(),
     validate,
 ];
 const exportPoliciesValidation = [
-    body("policyIds").isArray({ min: 1, max: 1000, }).withMessage("policyIds must contain between 1 and 1000 policy IDs"),
+    body("policyIds")
+        .isArray({ min: 1, max: 1000 })
+        .withMessage("policyIds must contain between 1 and 1000 policy IDs"),
     body("policyIds.*").isMongoId().withMessage("Each policyId must be a valid MongoDB ID"),
     body("policyIds").custom((policyIds) => {
         if (!Array.isArray(policyIds)) {
@@ -68,7 +101,11 @@ const exportPoliciesValidation = [
 ];
 const getPolicyByTypeValidation = [
     param("type").isIn(POLICY_TYPES).withMessage("Invalid policy type"),
-    query("userType").exists().withMessage("userType is required").isIn(USER_TYPES).withMessage("Invalid user type"),
+    query("userType")
+        .exists()
+        .withMessage("userType is required")
+        .isIn(USER_TYPES)
+        .withMessage("Invalid user type"),
     validate,
 ];
 // ADMIN - STATIC ROUTES

@@ -1,5 +1,5 @@
 import { isValidPreferenceModeForCategory } from "../constants/notification-policy.js";
-import { NotificationTemplate } from "../models/notification-template.model.js";
+import { NotificationTemplate, } from "../models/notification-template.model.js";
 export class NotificationTemplateService {
     static renderText(text, variables) {
         return text.replace(/{{\s*([^{}]+?)\s*}}/g, (_match, key) => {
@@ -37,11 +37,14 @@ export class NotificationTemplateService {
     }
     static async renderTemplate(params) {
         const { templateCode, variables = {}, includeEmail = false, includePush = false } = params;
-        const template = await NotificationTemplate.findOne({ code: templateCode.trim().toUpperCase(), isActive: true });
+        const template = await NotificationTemplate.findOne({
+            code: templateCode.trim().toUpperCase(),
+            isActive: true,
+        });
         if (!template) {
             throw new Error("Notification template not found or inactive");
         }
-        const textsToValidate = [template.title, template.message,];
+        const textsToValidate = [template.title, template.message];
         if (includeEmail) {
             textsToValidate.push(template.emailSubject, template.emailBody);
         }
@@ -58,10 +61,14 @@ export class NotificationTemplateService {
             preferenceMode: template.preferenceMode,
             title: this.renderText(template.title, variables),
             message: this.renderText(template.message, variables),
-            ...(template.emailSubject && { emailSubject: this.renderText(template.emailSubject, variables) }),
+            ...(template.emailSubject && {
+                emailSubject: this.renderText(template.emailSubject, variables),
+            }),
             ...(template.emailBody && { emailBody: this.renderText(template.emailBody, variables) }),
             ...(template.pushTitle && { pushTitle: this.renderText(template.pushTitle, variables) }),
-            ...(template.pushMessage && { pushMessage: this.renderText(template.pushMessage, variables) }),
+            ...(template.pushMessage && {
+                pushMessage: this.renderText(template.pushMessage, variables),
+            }),
         };
     }
     static async createTemplate(params) {
@@ -91,14 +98,17 @@ export class NotificationTemplateService {
             query.category = category;
         }
         const skip = (safePage - 1) * safeLimit;
-        const [templates, total,] = await Promise.all([
+        const [templates, total] = await Promise.all([
             NotificationTemplate.find(query).sort({ createdAt: -1 }).skip(skip).limit(safeLimit),
             NotificationTemplate.countDocuments(query),
         ]);
         return {
             templates,
             pagination: {
-                page: safePage, limit: safeLimit, total, totalPages: Math.ceil(total / safeLimit),
+                page: safePage,
+                limit: safeLimit,
+                total,
+                totalPages: Math.ceil(total / safeLimit),
             },
         };
     }
@@ -118,7 +128,10 @@ export class NotificationTemplateService {
         const updateData = { ...updates };
         if (code) {
             const normalizedCode = code.trim().toUpperCase();
-            const existing = await NotificationTemplate.findOne({ code: normalizedCode, _id: { $ne: templateId } });
+            const existing = await NotificationTemplate.findOne({
+                code: normalizedCode,
+                _id: { $ne: templateId },
+            });
             if (existing) {
                 throw new Error("Notification template code already exists");
             }

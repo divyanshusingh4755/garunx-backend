@@ -2,7 +2,7 @@ import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { withResearchEmailEvent } from "./family-research-email-outbox.service.js";
 import { Types } from "mongoose";
 import { User } from "../models/user.model.js";
-import { FamilyResearchRequest } from "../models/family-research-request.model.js";
+import { FamilyResearchRequest, } from "../models/family-research-request.model.js";
 import { CashfreeService } from "./cashfree.service.js";
 import { resolveCustomerFamilyTreeAccess } from "./resolve-customer-family-tree-access.service.js";
 import { Role } from "../types/rbac.js";
@@ -15,7 +15,10 @@ export class FamilyResearchPaymentService {
         return /^FR_[a-f0-9]{24}$/.test(orderId);
     }
     static hasVerifiedPayment(request) {
-        return (["PAID", "REFUND_PENDING", "REFUNDED", "REFUND_FAILED"].includes(request.payment.status) && Boolean(request.payment.orderId) && Boolean(request.payment.providerPaymentId) && Boolean(request.payment.paidAt));
+        return (["PAID", "REFUND_PENDING", "REFUNDED", "REFUND_FAILED"].includes(request.payment.status) &&
+            Boolean(request.payment.orderId) &&
+            Boolean(request.payment.providerPaymentId) &&
+            Boolean(request.payment.paidAt));
     }
     // Generate deterministic order ID
     static generateOrderId(requestId) {
@@ -30,7 +33,7 @@ export class FamilyResearchPaymentService {
             return false;
         }
         const actual = Number(received);
-        return (Number.isFinite(actual) && actual > 0 && Math.abs(expected - actual) < 0.000001);
+        return Number.isFinite(actual) && actual > 0 && Math.abs(expected - actual) < 0.000001;
     }
     // Validate customer access
     static async getCustomerRequest(requestId, customerId) {
@@ -40,7 +43,10 @@ export class FamilyResearchPaymentService {
         if (!Types.ObjectId.isValid(customerId)) {
             throw new HttpError(401, "Unauthorized");
         }
-        const request = await FamilyResearchRequest.findOne({ _id: new Types.ObjectId(requestId), customerId: new Types.ObjectId(customerId) });
+        const request = await FamilyResearchRequest.findOne({
+            _id: new Types.ObjectId(requestId),
+            customerId: new Types.ObjectId(customerId),
+        });
         if (!request) {
             throw new HttpError(404, "Research request not found");
         }
@@ -74,12 +80,15 @@ export class FamilyResearchPaymentService {
     // Create or reuse payment order
     static async createPaymentOrder(requestId, customerId) {
         let request = await this.getCustomerRequest(requestId, customerId);
-        if (request.status !== "PENDING_PAYMENT" || !["PENDING", "FAILED"].includes(request.payment.status)) {
+        if (request.status !== "PENDING_PAYMENT" ||
+            !["PENDING", "FAILED"].includes(request.payment.status)) {
             throw new HttpError(409, "Research request is not eligible for payment");
         }
         // Verify that the customer still has access to the original family tree.
         const access = await resolveCustomerFamilyTreeAccess(customerId).catch((error) => {
-            if (error instanceof Error && (error.message === "Verified active account required" || error.message.includes("Not authorized"))) {
+            if (error instanceof Error &&
+                (error.message === "Verified active account required" ||
+                    error.message.includes("Not authorized"))) {
                 throw new HttpError(403, error.message);
             }
             throw error;
@@ -110,10 +119,7 @@ export class FamilyResearchPaymentService {
             customerId: request.customerId,
             status: "PENDING_PAYMENT",
             "payment.status": { $in: ["PENDING", "FAILED"] },
-            $or: [
-                { "payment.orderId": null },
-                { "payment.orderId": orderId },
-            ],
+            $or: [{ "payment.orderId": null }, { "payment.orderId": orderId }],
         }, {
             $set: {
                 "payment.orderId": orderId,
@@ -162,7 +168,9 @@ export class FamilyResearchPaymentService {
             if (confirmation.confirmed) {
                 return this.getPaymentStatus(requestId, customerId);
             }
-            throw new HttpError(409, "Payment order has expired or been closed. " + "Please contact support to cancel this unpaid " + "request before creating a new research request.");
+            throw new HttpError(409, "Payment order has expired or been closed. " +
+                "Please contact support to cancel this unpaid " +
+                "request before creating a new research request.");
         }
         if (order.order_status !== "ACTIVE") {
             throw new HttpError(409, "Payment order is not currently available. " + "Please retry after payment reconciliation.");
@@ -203,7 +211,7 @@ export class FamilyResearchPaymentService {
         if (!this.isResearchOrder(orderId)) {
             throw new HttpError(400, "Invalid research payment order ID");
         }
-        const request = await FamilyResearchRequest.findOne({ "payment.orderId": orderId, });
+        const request = await FamilyResearchRequest.findOne({ "payment.orderId": orderId });
         if (!request) {
             throw new HttpError(404, "Research payment order not found");
         }
@@ -232,7 +240,10 @@ export class FamilyResearchPaymentService {
                 cashfreeOrderStatus: order.order_status,
             };
         }
-        if (payment.order_id !== orderId || payment.payment_status !== "SUCCESS" || !payment.cf_payment_id || payment.is_captured === false) {
+        if (payment.order_id !== orderId ||
+            payment.payment_status !== "SUCCESS" ||
+            !payment.cf_payment_id ||
+            payment.is_captured === false) {
             throw new HttpError(409, "Invalid successful payment details");
         }
         if (!this.amountsMatch(request.amount, payment.payment_amount)) {
@@ -253,7 +264,7 @@ export class FamilyResearchPaymentService {
         };
         // CASE 1:
         // Normal successful payment.
-        const normalPayment = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_PAYMENT_CONFIRMED, session => FamilyResearchRequest.updateOne({
+        const normalPayment = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_PAYMENT_CONFIRMED, (session) => FamilyResearchRequest.updateOne({
             _id: request._id,
             status: "PENDING_PAYMENT",
             "payment.orderId": orderId,
@@ -271,7 +282,7 @@ export class FamilyResearchPaymentService {
         }, {
             runValidators: true,
             session,
-        }).exec(), result => result.modifiedCount === 1 ? request._id.toString() : null);
+        }).exec(), (result) => (result.modifiedCount === 1 ? request._id.toString() : null));
         if (normalPayment.modifiedCount === 1) {
             await FamilyResearchNotificationService.syncNotifications(request._id.toString());
             return {
@@ -285,13 +296,17 @@ export class FamilyResearchPaymentService {
         if (!latest) {
             throw new HttpError(404, "Research request not found");
         }
-        if (latest.status === "CANCELLED" && ["PENDING", "FAILED"].includes(latest.payment.status) &&
-            latest.payment.orderId === orderId && !latest.payment.providerPaymentId &&
-            !latest.refund && !latest.resultMemberId &&
-            latest.cancelledBy && latest.cancelledAt) {
+        if (latest.status === "CANCELLED" &&
+            ["PENDING", "FAILED"].includes(latest.payment.status) &&
+            latest.payment.orderId === orderId &&
+            !latest.payment.providerPaymentId &&
+            !latest.refund &&
+            !latest.resultMemberId &&
+            latest.cancelledBy &&
+            latest.cancelledAt) {
             const refundId = `FR_REF_${latest._id.toString()}`;
             const reason = latest.cancellationReason || "Payment received after research cancellation";
-            const latePayment = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_REFUND_PENDING, session => FamilyResearchRequest.updateOne({
+            const latePayment = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_REFUND_PENDING, (session) => FamilyResearchRequest.updateOne({
                 _id: latest._id,
                 status: "CANCELLED",
                 "payment.orderId": orderId,
@@ -321,7 +336,7 @@ export class FamilyResearchPaymentService {
             }, {
                 runValidators: true,
                 session,
-            }).exec(), result => result.modifiedCount === 1 ? latest._id.toString() : null);
+            }).exec(), (result) => (result.modifiedCount === 1 ? latest._id.toString() : null));
             if (latePayment.modifiedCount === 1) {
                 await FamilyResearchNotificationService.syncNotifications(latest._id.toString());
                 return {
@@ -333,7 +348,8 @@ export class FamilyResearchPaymentService {
         // CASE 3:
         // Another webhook or polling request has already processed the same payment.
         const finalRequest = await FamilyResearchRequest.findById(request._id);
-        if (finalRequest && this.hasVerifiedPayment(finalRequest) &&
+        if (finalRequest &&
+            this.hasVerifiedPayment(finalRequest) &&
             finalRequest.payment.orderId === orderId &&
             finalRequest.payment.providerPaymentId === providerPaymentId) {
             await FamilyResearchNotificationService.syncNotifications(finalRequest._id.toString());
@@ -349,7 +365,10 @@ export class FamilyResearchPaymentService {
     static async getPaymentStatus(requestId, customerId) {
         let request = await this.getCustomerRequest(requestId, customerId);
         let cashfreeOrderStatus = null;
-        const requiresReconciliation = request.payment.orderId && !request.payment.providerPaymentId && ["PENDING", "FAILED"].includes(request.payment.status) && ["PENDING_PAYMENT", "CANCELLED"].includes(request.status);
+        const requiresReconciliation = request.payment.orderId &&
+            !request.payment.providerPaymentId &&
+            ["PENDING", "FAILED"].includes(request.payment.status) &&
+            ["PENDING_PAYMENT", "CANCELLED"].includes(request.status);
         if (requiresReconciliation && request.payment.orderId) {
             const result = await this.syncPayment(request.payment.orderId);
             cashfreeOrderStatus = result.cashfreeOrderStatus;

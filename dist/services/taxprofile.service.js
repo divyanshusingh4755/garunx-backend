@@ -31,9 +31,11 @@ export class TaxProfileService {
             RedisCacheService.deleteByPattern(CacheKeys.packageFullPattern()),
         ]);
     }
-    static validateObjectId(id, fieldName = "taxProfileId") { if (!Types.ObjectId.isValid(id)) {
-        throw new Error(`Invalid ${fieldName}`);
-    } }
+    static validateObjectId(id, fieldName = "taxProfileId") {
+        if (!Types.ObjectId.isValid(id)) {
+            throw new Error(`Invalid ${fieldName}`);
+        }
+    }
     static toObjectId(value, fieldName) {
         const stringValue = value.toString();
         this.validateObjectId(stringValue, fieldName);
@@ -83,9 +85,17 @@ export class TaxProfileService {
     }
     static async getTaxProfiles(filters = {}) {
         const page = Number.isInteger(filters.page) && (filters.page ?? 0) > 0 ? filters.page : 1;
-        const limit = Number.isInteger(filters.limit) && (filters.limit ?? 0) > 0 ? Math.min(filters.limit, 100) : 20;
+        const limit = Number.isInteger(filters.limit) && (filters.limit ?? 0) > 0
+            ? Math.min(filters.limit, 100)
+            : 20;
         const normalizedSearch = filters.search?.trim();
-        const cacheKey = CacheKeys.taxProfileList({ search: normalizedSearch, treatment: filters.treatment, isActive: filters.isActive, page, limit });
+        const cacheKey = CacheKeys.taxProfileList({
+            search: normalizedSearch,
+            treatment: filters.treatment,
+            isActive: filters.isActive,
+            page,
+            limit,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.TAX_PROFILE_LIST,
@@ -105,7 +115,8 @@ export class TaxProfileService {
                 const [taxProfiles, total] = await Promise.all([
                     TaxProfile.find(query)
                         .populate("createdBy", "fullName email role")
-                        .populate("updatedBy", "fullName email role").sort({ isActive: -1, createdAt: -1 })
+                        .populate("updatedBy", "fullName email role")
+                        .sort({ isActive: -1, createdAt: -1 })
                         .skip(skip)
                         .limit(limit)
                         .lean(),
@@ -113,7 +124,15 @@ export class TaxProfileService {
                 ]);
                 const totalPages = Math.ceil(total / limit);
                 return {
-                    data: taxProfiles, pagination: { total, page, limit, totalPages, hasNextPage: page < totalPages, hasPreviousPage: page > 1 },
+                    data: taxProfiles,
+                    pagination: {
+                        total,
+                        page,
+                        limit,
+                        totalPages,
+                        hasNextPage: page < totalPages,
+                        hasPreviousPage: page > 1,
+                    },
                 };
             },
         });
@@ -232,13 +251,46 @@ export class TaxProfileService {
     }
     static async exportTaxProfilesToCsv(taxProfileIds) {
         const uniqueTaxProfileIds = [...new Set(taxProfileIds)];
-        const taxProfiles = await TaxProfile.find({ _id: { $in: uniqueTaxProfileIds } }).select(["code", "name", "treatment", "totalRate", "description", "isActive", "createdAt", "updatedAt"].join(" ")).sort({ name: 1, _id: 1 }).lean();
+        const taxProfiles = await TaxProfile.find({ _id: { $in: uniqueTaxProfileIds } })
+            .select([
+            "code",
+            "name",
+            "treatment",
+            "totalRate",
+            "description",
+            "isActive",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
+            .sort({ name: 1, _id: 1 })
+            .lean();
         if (taxProfiles.length === 0) {
             throw new HttpError(404, "No tax profiles found for export");
         }
-        const headers = ["Code", "Name", "Treatment", "Total Rate (%)", "Description", "Active", "Created At", "Updated At"];
-        const rows = taxProfiles.map((taxProfile) => [taxProfile.code, taxProfile.name, taxProfile.treatment, taxProfile.totalRate, taxProfile.description ?? "", taxProfile.isActive ? "Yes" : "No", taxProfile.createdAt ? new Date(taxProfile.createdAt).toISOString() : "", taxProfile.updatedAt ? new Date(taxProfile.updatedAt).toISOString() : ""]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const headers = [
+            "Code",
+            "Name",
+            "Treatment",
+            "Total Rate (%)",
+            "Description",
+            "Active",
+            "Created At",
+            "Updated At",
+        ];
+        const rows = taxProfiles.map((taxProfile) => [
+            taxProfile.code,
+            taxProfile.name,
+            taxProfile.treatment,
+            taxProfile.totalRate,
+            taxProfile.description ?? "",
+            taxProfile.isActive ? "Yes" : "No",
+            taxProfile.createdAt ? new Date(taxProfile.createdAt).toISOString() : "",
+            taxProfile.updatedAt ? new Date(taxProfile.updatedAt).toISOString() : "",
+        ]);
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: taxProfiles.length };
     }
 }

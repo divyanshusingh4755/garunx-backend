@@ -42,15 +42,15 @@ export interface TaxProfileFilters {
 type TaxProfileQuery = Record<string, unknown>;
 
 export class TaxProfileService {
-  private static async invalidateTaxProfileCache(
-    taxProfileId?: string,
-  ): Promise<void> {
+  private static async invalidateTaxProfileCache(taxProfileId?: string): Promise<void> {
     const operations: Promise<unknown>[] = [
       RedisCacheService.deleteByPattern(CacheKeys.taxProfileListPattern()),
       RedisCacheService.delete(CacheKeys.activeTaxProfileList()),
     ];
 
-    if (taxProfileId) { operations.push(RedisCacheService.delete(CacheKeys.taxProfileDetail(taxProfileId))); }
+    if (taxProfileId) {
+      operations.push(RedisCacheService.delete(CacheKeys.taxProfileDetail(taxProfileId)));
+    }
 
     await Promise.all(operations);
   }
@@ -68,7 +68,11 @@ export class TaxProfileService {
     ]);
   }
 
-  private static validateObjectId(id: string, fieldName = "taxProfileId"): void { if (!Types.ObjectId.isValid(id)) { throw new Error(`Invalid ${fieldName}`); } }
+  private static validateObjectId(id: string, fieldName = "taxProfileId"): void {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new Error(`Invalid ${fieldName}`);
+    }
+  }
 
   private static toObjectId(value: string | Types.ObjectId, fieldName: string): Types.ObjectId {
     const stringValue = value.toString();
@@ -82,8 +86,12 @@ export class TaxProfileService {
   }
 
   private static validateTreatmentRate(treatment: TaxTreatment, totalRate: number): void {
-    if (treatment === "TAXABLE" && totalRate <= 0) { throw new Error("Taxable tax profile must have a rate greater than zero"); }
-    if (treatment !== "TAXABLE" && totalRate !== 0) { throw new Error("Non-taxable tax profiles must have a rate equal to zero"); }
+    if (treatment === "TAXABLE" && totalRate <= 0) {
+      throw new Error("Taxable tax profile must have a rate greater than zero");
+    }
+    if (treatment !== "TAXABLE" && totalRate !== 0) {
+      throw new Error("Non-taxable tax profiles must have a rate equal to zero");
+    }
   }
 
   static async createTaxProfile(payload: CreateTaxProfilePayload): Promise<ITaxProfile> {
@@ -91,11 +99,24 @@ export class TaxProfileService {
     const name = payload.name.trim();
     this.validateTreatmentRate(payload.treatment, payload.totalRate);
     const existingProfile = await TaxProfile.findOne({ code }).select("_id").lean();
-    if (existingProfile) { throw new Error(`Tax profile with code ${code} already exists`); }
+    if (existingProfile) {
+      throw new Error(`Tax profile with code ${code} already exists`);
+    }
 
     const description = this.normalizeOptionalString(payload.description);
-    const createPayload: { name: string; code: string; treatment: TaxTreatment; totalRate: number; isActive: true; description?: string; createdBy?: Types.ObjectId; updatedBy?: Types.ObjectId; } = { name, code, treatment: payload.treatment, totalRate: payload.totalRate, isActive: true };
-    if (description) { createPayload.description = description; }
+    const createPayload: {
+      name: string;
+      code: string;
+      treatment: TaxTreatment;
+      totalRate: number;
+      isActive: true;
+      description?: string;
+      createdBy?: Types.ObjectId;
+      updatedBy?: Types.ObjectId;
+    } = { name, code, treatment: payload.treatment, totalRate: payload.totalRate, isActive: true };
+    if (description) {
+      createPayload.description = description;
+    }
     if (payload.createdBy) {
       const createdBy = this.toObjectId(payload.createdBy, "createdBy");
       createPayload.createdBy = createdBy;
@@ -117,9 +138,18 @@ export class TaxProfileService {
 
   static async getTaxProfiles(filters: TaxProfileFilters = {}) {
     const page = Number.isInteger(filters.page) && (filters.page ?? 0) > 0 ? filters.page! : 1;
-    const limit = Number.isInteger(filters.limit) && (filters.limit ?? 0) > 0 ? Math.min(filters.limit!, 100) : 20;
+    const limit =
+      Number.isInteger(filters.limit) && (filters.limit ?? 0) > 0
+        ? Math.min(filters.limit!, 100)
+        : 20;
     const normalizedSearch = filters.search?.trim();
-    const cacheKey = CacheKeys.taxProfileList({ search: normalizedSearch, treatment: filters.treatment, isActive: filters.isActive, page, limit });
+    const cacheKey = CacheKeys.taxProfileList({
+      search: normalizedSearch,
+      treatment: filters.treatment,
+      isActive: filters.isActive,
+      page,
+      limit,
+    });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
@@ -128,8 +158,12 @@ export class TaxProfileService {
         const skip = (page - 1) * limit;
         const query: TaxProfileQuery = {};
 
-        if (filters.treatment) { query.treatment = filters.treatment; }
-        if (typeof filters.isActive === "boolean") { query.isActive = filters.isActive; }
+        if (filters.treatment) {
+          query.treatment = filters.treatment;
+        }
+        if (typeof filters.isActive === "boolean") {
+          query.isActive = filters.isActive;
+        }
         if (normalizedSearch) {
           const regex = { $regex: escapeRegex(normalizedSearch), $options: "i" };
           query.$or = [{ name: regex }, { code: regex }];
@@ -138,7 +172,8 @@ export class TaxProfileService {
         const [taxProfiles, total] = await Promise.all([
           TaxProfile.find(query)
             .populate("createdBy", "fullName email role")
-            .populate("updatedBy", "fullName email role").sort({ isActive: -1, createdAt: -1 })
+            .populate("updatedBy", "fullName email role")
+            .sort({ isActive: -1, createdAt: -1 })
             .skip(skip)
             .limit(limit)
             .lean(),
@@ -147,7 +182,15 @@ export class TaxProfileService {
 
         const totalPages = Math.ceil(total / limit);
         return {
-          data: taxProfiles, pagination: { total, page, limit, totalPages, hasNextPage: page < totalPages, hasPreviousPage: page > 1 },
+          data: taxProfiles,
+          pagination: {
+            total,
+            page,
+            limit,
+            totalPages,
+            hasNextPage: page < totalPages,
+            hasPreviousPage: page > 1,
+          },
         };
       },
     });
@@ -179,7 +222,9 @@ export class TaxProfileService {
           .populate("updatedBy", "fullName email role")
           .lean();
 
-        if (!taxProfile) { throw new Error("Tax profile not found"); }
+        if (!taxProfile) {
+          throw new Error("Tax profile not found");
+        }
         return taxProfile;
       },
     });
@@ -188,22 +233,35 @@ export class TaxProfileService {
   static async updateTaxProfile(taxProfileId: string, payload: UpdateTaxProfilePayload) {
     this.validateObjectId(taxProfileId);
     const taxProfile = await TaxProfile.findById(taxProfileId);
-    if (!taxProfile) { throw new Error("Tax profile not found"); }
+    if (!taxProfile) {
+      throw new Error("Tax profile not found");
+    }
 
     const nextTreatment = payload.treatment ?? taxProfile.treatment;
     const nextTotalRate = payload.totalRate ?? taxProfile.totalRate;
     this.validateTreatmentRate(nextTreatment, nextTotalRate);
 
-    if (payload.name !== undefined) { taxProfile.name = payload.name.trim(); }
-    if (payload.treatment !== undefined) { taxProfile.treatment = payload.treatment; }
-    if (payload.totalRate !== undefined) { taxProfile.totalRate = payload.totalRate; }
+    if (payload.name !== undefined) {
+      taxProfile.name = payload.name.trim();
+    }
+    if (payload.treatment !== undefined) {
+      taxProfile.treatment = payload.treatment;
+    }
+    if (payload.totalRate !== undefined) {
+      taxProfile.totalRate = payload.totalRate;
+    }
     if (Object.prototype.hasOwnProperty.call(payload, "description")) {
       const description = this.normalizeOptionalString(payload.description);
-      if (description) { taxProfile.description = description; }
-      else { taxProfile.set("description", undefined); }
+      if (description) {
+        taxProfile.description = description;
+      } else {
+        taxProfile.set("description", undefined);
+      }
     }
 
-    if (payload.updatedBy) { taxProfile.updatedBy = this.toObjectId(payload.updatedBy, "updatedBy"); }
+    if (payload.updatedBy) {
+      taxProfile.updatedBy = this.toObjectId(payload.updatedBy, "updatedBy");
+    }
 
     const updatedTaxProfile = await taxProfile.save();
     await Promise.all([
@@ -214,7 +272,11 @@ export class TaxProfileService {
     return updatedTaxProfile;
   }
 
-  static async updateTaxProfileStatus(taxProfileId: string, isActive: boolean, updatedBy?: string | Types.ObjectId) {
+  static async updateTaxProfileStatus(
+    taxProfileId: string,
+    isActive: boolean,
+    updatedBy?: string | Types.ObjectId,
+  ) {
     this.validateObjectId(taxProfileId);
 
     const objectId = new Types.ObjectId(taxProfileId);
@@ -224,34 +286,46 @@ export class TaxProfileService {
     try {
       await session.withTransaction(async () => {
         const taxProfile = await TaxProfile.findById(objectId).session(session);
-        if (!taxProfile) { throw new Error("Tax profile not found"); }
-        if (taxProfile.isActive === isActive) { updatedTaxProfile = taxProfile; return; }
+        if (!taxProfile) {
+          throw new Error("Tax profile not found");
+        }
+        if (taxProfile.isActive === isActive) {
+          updatedTaxProfile = taxProfile;
+          return;
+        }
 
         // Pricing writers also modify pricingRevision. Deactivation writes this same TaxProfile document, so concurrent pricing/deactivation cannot both commit with a stale view.
         if (!isActive) {
           const [servicePricingCount, packagePricingCount] = await Promise.all([
-            ServicePricing.countDocuments({ taxProfileId: objectId, isActive: true }).session(session),
+            ServicePricing.countDocuments({ taxProfileId: objectId, isActive: true }).session(
+              session,
+            ),
             PackageTierPricing.countDocuments({ taxProfileId: objectId }).session(session),
           ]);
 
           if (servicePricingCount > 0 || packagePricingCount > 0) {
-            const error = new Error("Cannot deactivate this tax profile because it is used by active service or package pricing. Reassign those pricing records first.") as Error & { statusCode?: number; };
+            const error = new Error(
+              "Cannot deactivate this tax profile because it is used by active service or package pricing. Reassign those pricing records first.",
+            ) as Error & { statusCode?: number };
             error.statusCode = 409;
             throw error;
           }
         }
 
         taxProfile.isActive = isActive;
-        if (updatedBy) { taxProfile.updatedBy = this.toObjectId(updatedBy, "updatedBy"); }
+        if (updatedBy) {
+          taxProfile.updatedBy = this.toObjectId(updatedBy, "updatedBy");
+        }
 
         updatedTaxProfile = await taxProfile.save({ session });
-      },
-      );
+      });
     } finally {
       await session.endSession();
     }
 
-    if (!updatedTaxProfile) { throw new Error("Unable to update tax profile status"); }
+    if (!updatedTaxProfile) {
+      throw new Error("Unable to update tax profile status");
+    }
 
     await Promise.all([
       this.invalidateTaxProfileCache(taxProfileId),
@@ -260,16 +334,55 @@ export class TaxProfileService {
     return updatedTaxProfile;
   }
 
-  static async exportTaxProfilesToCsv(taxProfileIds: string[]): Promise<{ csv: string; total: number; }> {
+  static async exportTaxProfilesToCsv(
+    taxProfileIds: string[],
+  ): Promise<{ csv: string; total: number }> {
     const uniqueTaxProfileIds = [...new Set(taxProfileIds)];
-    const taxProfiles = await TaxProfile.find({ _id: { $in: uniqueTaxProfileIds } }).select(["code", "name", "treatment", "totalRate", "description", "isActive", "createdAt", "updatedAt"].join(" ")).sort({ name: 1, _id: 1 }).lean();
-    if (taxProfiles.length === 0) { throw new HttpError(404, "No tax profiles found for export"); }
+    const taxProfiles = await TaxProfile.find({ _id: { $in: uniqueTaxProfileIds } })
+      .select(
+        [
+          "code",
+          "name",
+          "treatment",
+          "totalRate",
+          "description",
+          "isActive",
+          "createdAt",
+          "updatedAt",
+        ].join(" "),
+      )
+      .sort({ name: 1, _id: 1 })
+      .lean();
+    if (taxProfiles.length === 0) {
+      throw new HttpError(404, "No tax profiles found for export");
+    }
 
-    const headers = ["Code", "Name", "Treatment", "Total Rate (%)", "Description", "Active", "Created At", "Updated At"];
+    const headers = [
+      "Code",
+      "Name",
+      "Treatment",
+      "Total Rate (%)",
+      "Description",
+      "Active",
+      "Created At",
+      "Updated At",
+    ];
 
-    const rows = taxProfiles.map((taxProfile) => [taxProfile.code, taxProfile.name, taxProfile.treatment, taxProfile.totalRate, taxProfile.description ?? "", taxProfile.isActive ? "Yes" : "No", taxProfile.createdAt ? new Date(taxProfile.createdAt).toISOString() : "", taxProfile.updatedAt ? new Date(taxProfile.updatedAt).toISOString() : ""]);
+    const rows = taxProfiles.map((taxProfile) => [
+      taxProfile.code,
+      taxProfile.name,
+      taxProfile.treatment,
+      taxProfile.totalRate,
+      taxProfile.description ?? "",
+      taxProfile.isActive ? "Yes" : "No",
+      taxProfile.createdAt ? new Date(taxProfile.createdAt).toISOString() : "",
+      taxProfile.updatedAt ? new Date(taxProfile.updatedAt).toISOString() : "",
+    ]);
 
-    const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((row) => row.map(escapeCsv).join(",")),
+    ].join("\n");
 
     return { csv, total: taxProfiles.length };
   }

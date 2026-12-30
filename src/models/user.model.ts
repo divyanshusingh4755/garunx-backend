@@ -1,7 +1,14 @@
 import { Schema, Types, model, type Document } from "mongoose";
 import { Role } from "../types/rbac.js";
 import { Counter } from "./counter.model.js";
-import { ApprovalStatus, AvailabilityStatus, Caste, Gender, Gotra, VerificationStatus } from "../types/enums.js";
+import {
+  ApprovalStatus,
+  AvailabilityStatus,
+  Caste,
+  Gender,
+  Gotra,
+  VerificationStatus,
+} from "../types/enums.js";
 
 export interface IRatingSummary {
   averageRating: number;
@@ -283,12 +290,12 @@ const coordinatorProfileSchema = new Schema<ICoordinatorProfile>(
         validator: (dates: Date[]): boolean => {
           const normalizedDates = dates.map((date) => {
             const d = new Date(date);
-            return new Date(Date.UTC(d.getFullYear(), d.getUTCMonth(), d.getUTCDate())).getTime()
+            return new Date(Date.UTC(d.getFullYear(), d.getUTCMonth(), d.getUTCDate())).getTime();
           });
           return new Set(normalizedDates).size === normalizedDates.length;
         },
-        message: "Duplicate unavailable dates are not allowed"
-      }
+        message: "Duplicate unavailable dates are not allowed",
+      },
     },
 
     approvalRejectionReason: {
@@ -319,9 +326,7 @@ const coordinatorProfileSchema = new Schema<ICoordinatorProfile>(
       default: [],
       validate: {
         validator: (locations: IServiceableLocation[]): boolean => {
-          const ids = locations.map((location) =>
-            location.locationId.toString(),
-          );
+          const ids = locations.map((location) => location.locationId.toString());
 
           return new Set(ids).size === ids.length;
         },
@@ -539,16 +544,22 @@ userSchema.pre("validate", function (): void {
     throw new Error("Either phoneNumber or email is required");
   }
 
-  if (this.isSelected("resetPasswordToken") && this.isSelected("resetPasswordExpires") && this.resetPasswordToken && !this.resetPasswordExpires) {
-    throw new Error(
-      "resetPasswordExpires is required when resetPasswordToken is set",
-    );
+  if (
+    this.isSelected("resetPasswordToken") &&
+    this.isSelected("resetPasswordExpires") &&
+    this.resetPasswordToken &&
+    !this.resetPasswordExpires
+  ) {
+    throw new Error("resetPasswordExpires is required when resetPasswordToken is set");
   }
 
-  if (this.isSelected("resetPasswordToken") && this.isSelected("resetPasswordExpires") && !this.resetPasswordToken && this.resetPasswordExpires) {
-    throw new Error(
-      "resetPasswordToken is required when resetPasswordExpires is set",
-    );
+  if (
+    this.isSelected("resetPasswordToken") &&
+    this.isSelected("resetPasswordExpires") &&
+    !this.resetPasswordToken &&
+    this.resetPasswordExpires
+  ) {
+    throw new Error("resetPasswordToken is required when resetPasswordExpires is set");
   }
 
   if (this.role !== Role.COORDINATOR && this.coordinatorProfile) {
@@ -557,31 +568,60 @@ userSchema.pre("validate", function (): void {
 });
 
 userSchema.pre("save", async function (): Promise<void> {
-  if (!this.isNew || this.userReference) { return; }
+  if (!this.isNew || this.userReference) {
+    return;
+  }
 
   const counter = await Counter.findOneAndUpdate(
     { id: "userId" },
     { $inc: { seq: 1 } },
-    { new: true, upsert: true, setDefaultsOnInsert: true, }
+    { new: true, upsert: true, setDefaultsOnInsert: true },
   ).lean();
 
-  if (!counter) { throw new Error("Unable to generate user reference"); }
+  if (!counter) {
+    throw new Error("Unable to generate user reference");
+  }
 
   const seqString = counter.seq.toString().padStart(4, "0");
   this.userReference = `GX-${seqString}`;
 });
 
-userSchema.index({ googleSubject: 1, role: 1 }, { unique: true, partialFilterExpression: { googleSubject: { $type: "string" } } });
-userSchema.index({ email: 1, role: 1 }, { unique: true, partialFilterExpression: { email: { $type: "string" } } });
-userSchema.index({ phoneNumber: 1, role: 1 }, { unique: true, partialFilterExpression: { phoneNumber: { $type: "string" } } });
+userSchema.index(
+  { googleSubject: 1, role: 1 },
+  { unique: true, partialFilterExpression: { googleSubject: { $type: "string" } } },
+);
+userSchema.index(
+  { email: 1, role: 1 },
+  { unique: true, partialFilterExpression: { email: { $type: "string" } } },
+);
+userSchema.index(
+  { phoneNumber: 1, role: 1 },
+  { unique: true, partialFilterExpression: { phoneNumber: { $type: "string" } } },
+);
 userSchema.index({ referralCode: 1 }, { unique: true, sparse: true });
-userSchema.index({ createdAt: 1 }, { expireAfterSeconds: 86400, partialFilterExpression: { isOtpVerified: false } });
+userSchema.index(
+  { createdAt: 1 },
+  { expireAfterSeconds: 86400, partialFilterExpression: { isOtpVerified: false } },
+);
 userSchema.index({ fullName: 1 });
 userSchema.index({ role: 1, createdAt: -1 });
-userSchema.index({ role: 1, isActive: 1, isDocumentVerified: 1, isBankDocumentVerified: 1, "coordinatorProfile.approvalStatus": 1, "coordinatorProfile.availabilityStatus": 1 });
+userSchema.index({
+  role: 1,
+  isActive: 1,
+  isDocumentVerified: 1,
+  isBankDocumentVerified: 1,
+  "coordinatorProfile.approvalStatus": 1,
+  "coordinatorProfile.availabilityStatus": 1,
+});
 userSchema.index({ role: 1, "coordinatorProfile.averageRating": -1 });
 userSchema.index({ role: 1, "coordinatorProfile.serviceableLocations.locationId": 1 });
-userSchema.index({ fullName: "text", email: "text", phoneNumber: "text", userReference: "text" }, { weights: { fullName: 10, email: 5, phoneNumber: 2, userReference: 1 }, name: "UserSearchIndex" });
+userSchema.index(
+  { fullName: "text", email: "text", phoneNumber: "text", userReference: "text" },
+  {
+    weights: { fullName: 10, email: 5, phoneNumber: 2, userReference: 1 },
+    name: "UserSearchIndex",
+  },
+);
 userSchema.index({ role: 1, "coordinatorProfile.unavailableDates": 1 });
 
 export const User = model<IUser>("User", userSchema);

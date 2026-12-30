@@ -103,7 +103,7 @@ export class ReferralRewardService {
         if (matchingUsers.length > 0) {
             conditions.push({
                 referredUserId: {
-                    $in: matchingUsers.map(user => user._id),
+                    $in: matchingUsers.map((user) => user._id),
                 },
             });
         }
@@ -138,7 +138,7 @@ export class ReferralRewardService {
                 .lean(),
         ]);
         if (matchingUsers.length > 0) {
-            const matchingUserIds = matchingUsers.map(user => user._id);
+            const matchingUserIds = matchingUsers.map((user) => user._id);
             conditions.push({
                 referrerUserId: {
                     $in: matchingUserIds,
@@ -152,15 +152,17 @@ export class ReferralRewardService {
         if (matchingBookings.length > 0) {
             conditions.push({
                 bookingId: {
-                    $in: matchingBookings.map(booking => booking._id),
+                    $in: matchingBookings.map((booking) => booking._id),
                 },
             });
         }
         return conditions;
     }
-    static ensureValidObjectId(value, fieldName) { if (!Types.ObjectId.isValid(value)) {
-        throw new Error(`Invalid ${fieldName}`);
-    } }
+    static ensureValidObjectId(value, fieldName) {
+        if (!Types.ObjectId.isValid(value)) {
+            throw new Error(`Invalid ${fieldName}`);
+        }
+    }
     static async processReferralReward(userId, bookingId) {
         this.ensureValidObjectId(userId, "userId");
         this.ensureValidObjectId(bookingId, "bookingId");
@@ -179,19 +181,36 @@ export class ReferralRewardService {
                 if (user.referredBy.toString() === user._id.toString()) {
                     return;
                 }
-                const qualifyingBooking = await Booking.findOne({ _id: bookingId, userId: user._id, "payment.status": "PAID" }).select("_id").session(session).lean();
+                const qualifyingBooking = await Booking.findOne({
+                    _id: bookingId,
+                    userId: user._id,
+                    "payment.status": "PAID",
+                })
+                    .select("_id")
+                    .session(session)
+                    .lean();
                 if (!qualifyingBooking) {
                     throw new Error("Paid booking not found for user");
                 }
-                const existingReward = await ReferralReward.findOne({ referredUserId: user._id }).select("_id").session(session).lean();
+                const existingReward = await ReferralReward.findOne({ referredUserId: user._id })
+                    .select("_id")
+                    .session(session)
+                    .lean();
                 if (existingReward) {
                     return;
                 }
-                const paidBookings = await Booking.countDocuments({ userId: user._id, "payment.status": "PAID" }).session(session);
+                const paidBookings = await Booking.countDocuments({
+                    userId: user._id,
+                    "payment.status": "PAID",
+                }).session(session);
                 if (paidBookings !== 1) {
                     return;
                 }
-                const referrer = await User.findOne({ _id: user.referredBy, role: Role.USER, isActive: true }).session(session);
+                const referrer = await User.findOne({
+                    _id: user.referredBy,
+                    role: Role.USER,
+                    isActive: true,
+                }).session(session);
                 if (!referrer) {
                     return;
                 }
@@ -246,8 +265,11 @@ export class ReferralRewardService {
                     throw new Error("Failed to create referral reward");
                 await OutboxService.createEvent({
                     eventId: `REFERRAL.REWARD_AWARDED:${reward._id.toString()}`,
-                    eventType: DOMAIN_EVENTS.REFERRAL_REWARD_AWARDED, aggregateType: "REFERRAL_REWARD", aggregateId: reward._id.toString(),
-                    payload: { rewardId: reward._id.toString() }, session,
+                    eventType: DOMAIN_EVENTS.REFERRAL_REWARD_AWARDED,
+                    aggregateType: "REFERRAL_REWARD",
+                    aggregateId: reward._id.toString(),
+                    payload: { rewardId: reward._id.toString() },
+                    session,
                 });
                 // Only mark cache invalidation after the reward is actually created.
                 affectedReferrerUserId = referrer._id.toString();
@@ -284,7 +306,10 @@ export class ReferralRewardService {
                     ]),
                 ]);
                 return {
-                    referralCode: user.referralCode, totalReferrals, successfulReferrals, totalRewardsEarned: totalRewards[0]?.total ?? 0,
+                    referralCode: user.referralCode,
+                    totalReferrals,
+                    successfulReferrals,
+                    totalRewardsEarned: totalRewards[0]?.total ?? 0,
                 };
             },
         });
@@ -297,10 +322,18 @@ export class ReferralRewardService {
             loader: async () => {
                 const stats = await ReferralReward.aggregate([
                     { $match: { referrerUserId: new Types.ObjectId(userId) } },
-                    { $group: { _id: "$status", count: { $sum: 1 }, totalReward: { $sum: "$referrerRewardAmount" } } },
+                    {
+                        $group: {
+                            _id: "$status",
+                            count: { $sum: 1 },
+                            totalReward: { $sum: "$referrerRewardAmount" },
+                        },
+                    },
                 ]);
                 const result = {
-                    pending: { count: 0, reward: 0 }, awarded: { count: 0, reward: 0 }, failed: { count: 0, reward: 0 },
+                    pending: { count: 0, reward: 0 },
+                    awarded: { count: 0, reward: 0 },
+                    failed: { count: 0, reward: 0 },
                 };
                 for (const item of stats) {
                     const value = { count: item.count, reward: item.totalReward };
@@ -320,12 +353,8 @@ export class ReferralRewardService {
     }
     static async getReferralHistory(userId, page = 1, limit = 20, searchTerm = "") {
         this.ensureValidObjectId(userId, "userId");
-        const safePage = Number.isInteger(page) && page > 0
-            ? page
-            : 1;
-        const safeLimit = Number.isInteger(limit) && limit > 0
-            ? Math.min(limit, 100)
-            : 20;
+        const safePage = Number.isInteger(page) && page > 0 ? page : 1;
+        const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
         const normalizedSearchTerm = this.normalizeSearchTerm(searchTerm);
         const cacheKey = CacheKeys.referralHistory(userId, {
             page: safePage,
@@ -344,8 +373,7 @@ export class ReferralRewardService {
                 };
                 // Apply search before pagination.
                 if (normalizedSearchTerm) {
-                    query.$or =
-                        await this.buildCustomerSearchConditions(userObjectId, normalizedSearchTerm);
+                    query.$or = await this.buildCustomerSearchConditions(userObjectId, normalizedSearchTerm);
                 }
                 const [data, total] = await Promise.all([
                     ReferralReward.find(query)
@@ -383,12 +411,8 @@ export class ReferralRewardService {
         if (userId) {
             this.ensureValidObjectId(userId, "userId");
         }
-        const safePage = Number.isInteger(page) && page > 0
-            ? page
-            : 1;
-        const safeLimit = Number.isInteger(limit) && limit > 0
-            ? Math.min(limit, 100)
-            : 20;
+        const safePage = Number.isInteger(page) && page > 0 ? page : 1;
+        const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
         const normalizedSearchTerm = this.normalizeSearchTerm(searchTerm);
         const cacheKey = CacheKeys.referralRewardList({
             userId,
@@ -413,8 +437,7 @@ export class ReferralRewardService {
                 }
                 // Apply search as an additional condition.
                 if (normalizedSearchTerm) {
-                    query.$or =
-                        await this.buildAdminSearchConditions(normalizedSearchTerm);
+                    query.$or = await this.buildAdminSearchConditions(normalizedSearchTerm);
                 }
                 const [data, total] = await Promise.all([
                     ReferralReward.find(query)
@@ -460,7 +483,8 @@ export class ReferralRewardService {
             .populate({ path: "bookingId", select: "bookingReference status" })
             .populate({ path: "referrerCouponId", select: "couponCode" })
             .populate({ path: "referredCouponId", select: "couponCode" })
-            .sort({ createdAt: -1 }).lean();
+            .sort({ createdAt: -1 })
+            .lean();
         if (rewards.length === 0) {
             throw new Error("No referral rewards found for export");
         }
@@ -470,7 +494,25 @@ export class ReferralRewardService {
             }
             return null;
         };
-        const headers = ["Reward ID", "Referrer Reference", "Referrer Name", "Referrer Email", "Referrer Phone", "Referred User Reference", "Referred User Name", "Referred User Email", "Referred User Phone", "Booking Reference", "Booking Status", "Referrer Reward Amount", "Referred Reward Amount", "Referrer Coupon Code", "Referred Coupon Code", "Reward Status", "Created At"];
+        const headers = [
+            "Reward ID",
+            "Referrer Reference",
+            "Referrer Name",
+            "Referrer Email",
+            "Referrer Phone",
+            "Referred User Reference",
+            "Referred User Name",
+            "Referred User Email",
+            "Referred User Phone",
+            "Booking Reference",
+            "Booking Status",
+            "Referrer Reward Amount",
+            "Referred Reward Amount",
+            "Referrer Coupon Code",
+            "Referred Coupon Code",
+            "Reward Status",
+            "Created At",
+        ];
         const rows = rewards.map((reward) => {
             const referrer = getPopulatedValue(reward.referrerUserId);
             const referredUser = getPopulatedValue(reward.referredUserId);
@@ -497,7 +539,10 @@ export class ReferralRewardService {
                 reward.createdAt ? new Date(reward.createdAt).toISOString() : "",
             ];
         });
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: rewards.length };
     }
 }

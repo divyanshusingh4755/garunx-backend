@@ -12,8 +12,11 @@ import { escapeCsv } from "../utils/csv.js";
 export class CategoryService {
   private static async invalidateCategoryCache(categoryId?: string): Promise<void> {
     const operations: Promise<unknown>[] = [
-      RedisCacheService.deleteByPattern(CacheKeys.categoryListPattern())];
-    if (categoryId) { operations.push(RedisCacheService.delete(CacheKeys.categoryDetail(categoryId))); }
+      RedisCacheService.deleteByPattern(CacheKeys.categoryListPattern()),
+    ];
+    if (categoryId) {
+      operations.push(RedisCacheService.delete(CacheKeys.categoryDetail(categoryId)));
+    }
     await Promise.all(operations);
   }
 
@@ -33,7 +36,9 @@ export class CategoryService {
   }
 
   static async createCategory(categoryData: Partial<ICategory>) {
-    if (!categoryData.value) { throw new Error("Category value is required"); }
+    if (!categoryData.value) {
+      throw new Error("Category value is required");
+    }
 
     const existingCategory = await Category.findOne({ value: categoryData.value });
     if (existingCategory) {
@@ -47,7 +52,9 @@ export class CategoryService {
   }
 
   static async updateCategory(id: string, updateData: Partial<ICategory>) {
-    if (!Types.ObjectId.isValid(id)) { throw new Error("Invalid category ID"); }
+    if (!Types.ObjectId.isValid(id)) {
+      throw new Error("Invalid category ID");
+    }
 
     if (updateData.value) {
       const existing = await Category.findOne({ value: updateData.value, _id: { $ne: id } });
@@ -62,18 +69,19 @@ export class CategoryService {
       { new: true, runValidators: true },
     );
 
-    if (!category) { throw new Error("Category not found"); }
+    if (!category) {
+      throw new Error("Category not found");
+    }
 
-    await Promise.all([
-      this.invalidateCategoryCache(id),
-      this.invalidateCategoryDependents(),
-    ]);
+    await Promise.all([this.invalidateCategoryCache(id), this.invalidateCategoryDependents()]);
 
     return category;
   }
 
   static async getCategoryById(id: string) {
-    if (!Types.ObjectId.isValid(id)) { throw new Error("Invalid category ID"); }
+    if (!Types.ObjectId.isValid(id)) {
+      throw new Error("Invalid category ID");
+    }
 
     return RedisCacheService.getOrSet({
       key: CacheKeys.categoryDetail(id),
@@ -81,17 +89,23 @@ export class CategoryService {
 
       loader: async () => {
         const category = await Category.findById(id).lean();
-        if (!category) { throw new Error("Category not found"); }
+        if (!category) {
+          throw new Error("Category not found");
+        }
         return category;
       },
     });
   }
 
   static async deleteCategory(id: string) {
-    if (!Types.ObjectId.isValid(id)) { throw new Error("Invalid category ID"); }
+    if (!Types.ObjectId.isValid(id)) {
+      throw new Error("Invalid category ID");
+    }
 
     const category = await Category.findById(id);
-    if (!category) { throw new Error("Category not found"); }
+    if (!category) {
+      throw new Error("Category not found");
+    }
 
     const [hasComponents, hasServices, hasPackages] = await Promise.all([
       Component.exists({ categoryId: id }),
@@ -99,13 +113,12 @@ export class CategoryService {
       Package.exists({ categoryId: id }),
     ]);
 
-    if (hasComponents || hasServices || hasPackages) { throw new Error("Cannot delete category because it is currently in use"); }
+    if (hasComponents || hasServices || hasPackages) {
+      throw new Error("Cannot delete category because it is currently in use");
+    }
 
     await Category.findByIdAndDelete(id);
-    await Promise.all([
-      this.invalidateCategoryCache(id),
-      this.invalidateCategoryDependents(),
-    ]);
+    await Promise.all([this.invalidateCategoryCache(id), this.invalidateCategoryDependents()]);
   }
 
   static async getDeactivationImpact(categoryId: string) {
@@ -115,19 +128,31 @@ export class CategoryService {
       Package.find({ categoryId, isActive: true }, { _id: 1, name: 1 }).lean(),
     ]);
 
-    return { componentsCount: components.length, servicesCount: services.length, packagesCount: packages.length, components, services, packages };
+    return {
+      componentsCount: components.length,
+      servicesCount: services.length,
+      packagesCount: packages.length,
+      components,
+      services,
+      packages,
+    };
   }
 
   static async toggleCategoryStatus(categoryId: string, confirmed = false) {
-    if (!Types.ObjectId.isValid(categoryId)) { throw new Error("Invalid category ID"); }
+    if (!Types.ObjectId.isValid(categoryId)) {
+      throw new Error("Invalid category ID");
+    }
 
     const category = await Category.findById(categoryId);
-    if (!category) { throw new Error("Category not found"); }
+    if (!category) {
+      throw new Error("Category not found");
+    }
 
     const newStatus = !category.isActive;
     if (!newStatus && !confirmed) {
       const impact = await this.getDeactivationImpact(categoryId);
-      const hasImpact = impact.componentsCount > 0 || impact.servicesCount > 0 || impact.packagesCount > 0;
+      const hasImpact =
+        impact.componentsCount > 0 || impact.servicesCount > 0 || impact.packagesCount > 0;
       if (hasImpact) {
         return { requiresConfirmation: true as const, impact };
       }
@@ -137,7 +162,11 @@ export class CategoryService {
 
     try {
       await session.withTransaction(async () => {
-        await Category.findByIdAndUpdate(categoryId, { isActive: newStatus }, { session, runValidators: true });
+        await Category.findByIdAndUpdate(
+          categoryId,
+          { isActive: newStatus },
+          { session, runValidators: true },
+        );
         if (!newStatus) {
           await Promise.all([
             Component.updateMany({ categoryId }, { isActive: false }, { session }),
@@ -148,7 +177,9 @@ export class CategoryService {
       });
 
       const updatedCategory = await Category.findById(categoryId).lean();
-      if (!updatedCategory) { throw new Error("Category not found"); }
+      if (!updatedCategory) {
+        throw new Error("Category not found");
+      }
 
       await Promise.all([
         this.invalidateCategoryCache(categoryId),
@@ -174,11 +205,29 @@ export class CategoryService {
     const safePage = Number.isInteger(page) && page > 0 ? page : 1;
     const trimmedSearchTerm = searchTerm?.trim();
     const isTextSearch = Boolean(trimmedSearchTerm && trimmedSearchTerm.length > 4);
-    const allowedSortFields = new Set(["label", "value", "type", "displayOrder", "isActive", "createdAt", "updatedAt", "relevance"]);
+    const allowedSortFields = new Set([
+      "label",
+      "value",
+      "type",
+      "displayOrder",
+      "isActive",
+      "createdAt",
+      "updatedAt",
+      "relevance",
+    ]);
     const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "displayOrder";
-    const effectiveSortBy = safeSortBy === "relevance" && !isTextSearch ? "displayOrder" : safeSortBy;
+    const effectiveSortBy =
+      safeSortBy === "relevance" && !isTextSearch ? "displayOrder" : safeSortBy;
 
-    const cacheKey = CacheKeys.categoryList({ searchTerm: trimmedSearchTerm, typeFilter, limit: safeLimit, page: safePage, isActive, sortBy: effectiveSortBy, sortOrder });
+    const cacheKey = CacheKeys.categoryList({
+      searchTerm: trimmedSearchTerm,
+      typeFilter,
+      limit: safeLimit,
+      page: safePage,
+      isActive,
+      sortBy: effectiveSortBy,
+      sortOrder,
+    });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
@@ -187,12 +236,17 @@ export class CategoryService {
         const skip = safeLimit * (safePage - 1);
         const query: Record<string, any> = {};
 
-        if (typeof isActive === "boolean") { query.isActive = isActive; }
-        if (typeFilter) { query.type = typeFilter; }
+        if (typeof isActive === "boolean") {
+          query.isActive = isActive;
+        }
+        if (typeFilter) {
+          query.type = typeFilter;
+        }
 
         if (trimmedSearchTerm) {
-          if (isTextSearch) { query.$text = { $search: trimmedSearchTerm }; }
-          else {
+          if (isTextSearch) {
+            query.$text = { $search: trimmedSearchTerm };
+          } else {
             query.$or = [
               { label: { $regex: `^${escapeRegex(trimmedSearchTerm)}`, $options: "i" } },
               { value: { $regex: `^${escapeRegex(trimmedSearchTerm)}`, $options: "i" } },
@@ -208,7 +262,9 @@ export class CategoryService {
           sortCriteria = { score: { $meta: "textScore" } };
         } else {
           sortCriteria[effectiveSortBy] = sortOrder === "desc" ? -1 : 1;
-          if (effectiveSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
+          if (effectiveSortBy !== "createdAt") {
+            sortCriteria.createdAt = -1;
+          }
           sortCriteria._id = -1;
         }
 
@@ -229,16 +285,43 @@ export class CategoryService {
   static async exportCategoriesToCsv(categoryIds: string[]) {
     const uniqueCategoryIds = [...new Set(categoryIds)];
     const categories = await Category.find({ _id: { $in: uniqueCategoryIds } })
-      .select(["_id", "label", "value", "type", "description", "image", "displayOrder", "isActive"].join(" ")).lean();
+      .select(
+        ["_id", "label", "value", "type", "description", "image", "displayOrder", "isActive"].join(
+          " ",
+        ),
+      )
+      .lean();
 
-    if (categories.length === 0) { throw new Error("No categories found for export"); }
+    if (categories.length === 0) {
+      throw new Error("No categories found for export");
+    }
 
-    const headers = ["Category ID", "Label", "Value", "Type", "Description", "Image", "Display Order", "Active"];
+    const headers = [
+      "Category ID",
+      "Label",
+      "Value",
+      "Type",
+      "Description",
+      "Image",
+      "Display Order",
+      "Active",
+    ];
 
-    const rows = categories.map((category) => [category._id.toString(), category.label, category.value, category.type, category.description ?? "", category.image ?? "", category.displayOrder, category.isActive],
-    );
+    const rows = categories.map((category) => [
+      category._id.toString(),
+      category.label,
+      category.value,
+      category.type,
+      category.description ?? "",
+      category.image ?? "",
+      category.displayOrder,
+      category.isActive,
+    ]);
 
-    const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((row) => row.map(escapeCsv).join(",")),
+    ].join("\n");
 
     return { csv, total: categories.length };
   }

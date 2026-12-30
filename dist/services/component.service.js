@@ -8,18 +8,30 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { escapeCsv } from "../utils/csv.js";
-const createHttpError = (message, statusCode) => { const error = new Error(message); error.statusCode = statusCode; return error; };
+const createHttpError = (message, statusCode) => {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    return error;
+};
 export class ComponentService {
     static async invalidateComponentCache(componentId) {
-        const operations = [RedisCacheService.deleteByPattern(CacheKeys.componentListPattern())];
+        const operations = [
+            RedisCacheService.deleteByPattern(CacheKeys.componentListPattern()),
+        ];
         if (componentId) {
             operations.push(RedisCacheService.delete(CacheKeys.componentDetail(componentId)));
         }
         await Promise.all(operations);
     }
     static async invalidateAffectedServiceCaches(componentId) {
-        const affectedMappings = await ServiceComponent.find({ componentId: new Types.ObjectId(componentId) }).select("serviceId").lean();
-        const serviceIds = [...new Set(affectedMappings.map((mapping) => mapping.serviceId.toString()))];
+        const affectedMappings = await ServiceComponent.find({
+            componentId: new Types.ObjectId(componentId),
+        })
+            .select("serviceId")
+            .lean();
+        const serviceIds = [
+            ...new Set(affectedMappings.map((mapping) => mapping.serviceId.toString())),
+        ];
         const operations = [
             // Component changes may affect any cached ServiceComponent response.
             RedisCacheService.deleteByPattern(CacheKeys.serviceComponentPattern()),
@@ -149,7 +161,7 @@ export class ComponentService {
         });
     }
     static async findComponents(params) {
-        const { searchTerm, categoryId, limit = 20, page = 1, isRemovable, isActive, isBundled, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { searchTerm, categoryId, limit = 20, page = 1, isRemovable, isActive, isBundled, sortBy = "createdAt", sortOrder = "desc", } = params;
         const safeLimit = Math.min(Math.max(limit, 1), 100);
         const safePage = Math.max(page, 1);
         if (categoryId && !Types.ObjectId.isValid(categoryId)) {
@@ -157,9 +169,30 @@ export class ComponentService {
         }
         const term = searchTerm?.trim();
         const isTextSearch = Boolean(term && term.length > 4);
-        const allowedSortFields = new Set(["name", "createdAt", "updatedAt", "isActive", "isRemovable", "isBundled"]);
-        const safeSortBy = isTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.componentList({ searchTerm: term, categoryId, limit: safeLimit, page: safePage, isRemovable, isActive, isBundled, sortBy: safeSortBy, sortOrder });
+        const allowedSortFields = new Set([
+            "name",
+            "createdAt",
+            "updatedAt",
+            "isActive",
+            "isRemovable",
+            "isBundled",
+        ]);
+        const safeSortBy = isTextSearch && sortBy === "relevance"
+            ? "relevance"
+            : allowedSortFields.has(sortBy)
+                ? sortBy
+                : "createdAt";
+        const cacheKey = CacheKeys.componentList({
+            searchTerm: term,
+            categoryId,
+            limit: safeLimit,
+            page: safePage,
+            isRemovable,
+            isActive,
+            isBundled,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.COMPONENT_LIST,
@@ -203,7 +236,10 @@ export class ComponentService {
                     Component.countDocuments(query),
                 ]);
                 return {
-                    data: components, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data: components,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -214,13 +250,57 @@ export class ComponentService {
         if (uniqueComponentIds.some((id) => !Types.ObjectId.isValid(id))) {
             throw createHttpError("One or more component IDs are invalid", 400);
         }
-        const components = await Component.find({ _id: { $in: uniqueComponentIds.map((id) => new Types.ObjectId(id)) } }).select(["name", "categoryId", "description", "imageUrl", "isRemovable", "isBundled", "isActive", "createdAt", "updatedAt"].join(" ")).populate("categoryId", "label value").lean();
+        const components = await Component.find({
+            _id: { $in: uniqueComponentIds.map((id) => new Types.ObjectId(id)) },
+        })
+            .select([
+            "name",
+            "categoryId",
+            "description",
+            "imageUrl",
+            "isRemovable",
+            "isBundled",
+            "isActive",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
+            .populate("categoryId", "label value")
+            .lean();
         if (components.length === 0) {
             throw createHttpError("No components found for export", 404);
         }
-        const headers = ["Component ID", "Name", "Category ID", "Category Label", "Category Value", "Description", "Image URL", "Removable", "Bundled", "Active", "Created At", "Updated At"];
-        const rows = components.map((component) => [component._id, component.name, component.categoryId?._id ?? "", component.categoryId?.label ?? "", component.categoryId?.value ?? "", component.description, component.imageUrl, component.isRemovable, component.isBundled, component.isActive, component.createdAt ? new Date(component.createdAt).toISOString() : "", component.updatedAt ? new Date(component.updatedAt).toISOString() : ""]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const headers = [
+            "Component ID",
+            "Name",
+            "Category ID",
+            "Category Label",
+            "Category Value",
+            "Description",
+            "Image URL",
+            "Removable",
+            "Bundled",
+            "Active",
+            "Created At",
+            "Updated At",
+        ];
+        const rows = components.map((component) => [
+            component._id,
+            component.name,
+            component.categoryId?._id ?? "",
+            component.categoryId?.label ?? "",
+            component.categoryId?.value ?? "",
+            component.description,
+            component.imageUrl,
+            component.isRemovable,
+            component.isBundled,
+            component.isActive,
+            component.createdAt ? new Date(component.createdAt).toISOString() : "",
+            component.updatedAt ? new Date(component.updatedAt).toISOString() : "",
+        ]);
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: components.length };
     }
 }

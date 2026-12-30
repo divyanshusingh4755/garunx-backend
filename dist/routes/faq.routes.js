@@ -2,25 +2,49 @@ import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
-import { getAllFaqs, getFaqById, createFaq, updateFaq, toggleFaqStatus, deleteFaq, getPublicFaqs, exportFaqsCsv } from "../controllers/faq.controllers.js";
+import { getAllFaqs, getFaqById, createFaq, updateFaq, toggleFaqStatus, deleteFaq, getPublicFaqs, exportFaqsCsv, } from "../controllers/faq.controllers.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { Role } from "../types/rbac.js";
 import { validate } from "../utils/validate.js";
 import { optionalSearchValidation } from "../utils/searchValidation.js";
 const FAQ_TYPES = ["User", "Coordinator", "User_Query", "Coordinator_Query"];
-const SORT_FIELDS = ["displayOrder", "createdAt", "updatedAt", "name", "faqType", "isActive", "relevance"];
-const faqIdValidation = [
-    param("id").isMongoId().withMessage("Invalid FAQ ID"),
-    validate,
+const SORT_FIELDS = [
+    "displayOrder",
+    "createdAt",
+    "updatedAt",
+    "name",
+    "faqType",
+    "isActive",
+    "relevance",
 ];
+const faqIdValidation = [param("id").isMongoId().withMessage("Invalid FAQ ID"), validate];
 const createFaqValidation = [
-    body("name").isString().withMessage("Name must be a string").trim().notEmpty().withMessage("Name is required"),
-    body("question").isString().withMessage("Question must be a string").trim().notEmpty().withMessage("Question is required"),
-    body("answer").isString().withMessage("Answer must be a string").trim().notEmpty().withMessage("Answer is required"),
+    body("name")
+        .isString()
+        .withMessage("Name must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Name is required"),
+    body("question")
+        .isString()
+        .withMessage("Question must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Question is required"),
+    body("answer")
+        .isString()
+        .withMessage("Answer must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Answer is required"),
     body("isActive").optional().isBoolean().withMessage("isActive must be a boolean").toBoolean(),
     body("faqType").optional().isIn(FAQ_TYPES).withMessage("Invalid FAQ type"),
-    body("displayOrder").optional().isInt({ min: 0 }).withMessage("Display order must be a non-negative integer").toInt(),
+    body("displayOrder")
+        .optional()
+        .isInt({ min: 0 })
+        .withMessage("Display order must be a non-negative integer")
+        .toInt(),
     validate,
 ];
 const updateFaqValidation = [
@@ -40,72 +64,67 @@ const updateFaqValidation = [
         }
         return true;
     }),
-    body("name").optional().isString().withMessage("Name must be a string").trim().notEmpty().withMessage("Name cannot be empty"),
-    body("question").optional().isString().withMessage("Question must be a string").trim().notEmpty().withMessage("Question cannot be empty"),
-    body("answer").optional().isString().withMessage("Answer must be a string").trim().notEmpty().withMessage("Answer cannot be empty"),
+    body("name")
+        .optional()
+        .isString()
+        .withMessage("Name must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Name cannot be empty"),
+    body("question")
+        .optional()
+        .isString()
+        .withMessage("Question must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Question cannot be empty"),
+    body("answer")
+        .optional()
+        .isString()
+        .withMessage("Answer must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Answer cannot be empty"),
     body("faqType").optional().isIn(FAQ_TYPES).withMessage("Invalid FAQ type"),
-    body("displayOrder").optional().isInt({ min: 0 }).withMessage("Display order must be a non-negative integer").toInt(),
+    body("displayOrder")
+        .optional()
+        .isInt({ min: 0 })
+        .withMessage("Display order must be a non-negative integer")
+        .toInt(),
     validate,
 ];
 const listFaqValidation = [
     optionalSearchValidation("searchTerm", 200),
-    query("faqType")
-        .optional()
-        .isIn(FAQ_TYPES)
-        .withMessage("Invalid FAQ type"),
-    query("isActive")
-        .optional()
-        .isBoolean()
-        .withMessage("isActive must be true or false"),
-    query("page")
-        .optional()
-        .isInt({ min: 1 })
-        .withMessage("page must be a positive integer")
-        .toInt(),
+    query("faqType").optional().isIn(FAQ_TYPES).withMessage("Invalid FAQ type"),
+    query("isActive").optional().isBoolean().withMessage("isActive must be true or false"),
+    query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer").toInt(),
     query("limit")
         .optional()
         .isInt({ min: 1, max: 100 })
         .withMessage("limit must be between 1 and 100")
         .toInt(),
-    query("sortBy")
-        .optional()
-        .isIn(SORT_FIELDS)
-        .withMessage("Invalid sort field"),
-    query("sortOrder")
-        .optional()
-        .isIn(["asc", "desc"])
-        .withMessage("sortOrder must be asc or desc"),
+    query("sortBy").optional().isIn(SORT_FIELDS).withMessage("Invalid sort field"),
+    query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
     validate,
 ];
 const publicFaqValidation = [
     optionalSearchValidation("searchTerm", 200),
-    query("faqType")
-        .optional()
-        .isIn(FAQ_TYPES)
-        .withMessage("Invalid FAQ type"),
-    query("page")
-        .optional()
-        .isInt({ min: 1 })
-        .withMessage("page must be a positive integer")
-        .toInt(),
+    query("faqType").optional().isIn(FAQ_TYPES).withMessage("Invalid FAQ type"),
+    query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer").toInt(),
     query("limit")
         .optional()
         .isInt({ min: 1, max: 100 })
         .withMessage("limit must be between 1 and 100")
         .toInt(),
-    query("sortBy")
-        .optional()
-        .isIn(SORT_FIELDS)
-        .withMessage("Invalid sort field"),
-    query("sortOrder")
-        .optional()
-        .isIn(["asc", "desc"])
-        .withMessage("sortOrder must be asc or desc"),
+    query("sortBy").optional().isIn(SORT_FIELDS).withMessage("Invalid sort field"),
+    query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
     validate,
 ];
 const exportFaqsValidation = [
     body("format").optional().isIn(["queryReasons"]).withMessage("Invalid export format"),
-    body("faqIds").isArray({ min: 1, max: 1000, }).withMessage("faqIds must contain between 1 and 1000 FAQ IDs"),
+    body("faqIds")
+        .isArray({ min: 1, max: 1000 })
+        .withMessage("faqIds must contain between 1 and 1000 FAQ IDs"),
     body("faqIds.*").isMongoId().withMessage("Each faqId must be a valid MongoDB ID"),
     body("faqIds").custom((faqIds) => {
         if (!Array.isArray(faqIds)) {

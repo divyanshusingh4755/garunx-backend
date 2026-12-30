@@ -3,10 +3,13 @@ import { ReferralRewardService } from "../services/referralreward.service.js";
 
 type RewardStatus = "PENDING" | "AWARDED" | "FAILED";
 
-const getErrorMessage = (error: unknown, fallback: string): string => error instanceof Error ? error.message : fallback;
+const getErrorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error ? error.message : fallback;
 
 const getErrorStatus = (error: unknown): number => {
-  if (error instanceof Error && error.message === "User not found") { return 404; }
+  if (error instanceof Error && error.message === "User not found") {
+    return 404;
+  }
   return 400;
 };
 
@@ -65,10 +68,7 @@ export const getReferralStats = async (req: Request, res: Response) => {
   }
 };
 
-export const getReferralHistory = async (
-  req: Request,
-  res: Response
-) => {
+export const getReferralHistory = async (req: Request, res: Response) => {
   try {
     const userId = getAuthenticatedUserId(req);
 
@@ -82,94 +82,62 @@ export const getReferralHistory = async (
     const page = Number(req.query.page);
     const limit = Number(req.query.limit);
 
-    const searchTerm =
-      typeof req.query.searchTerm === "string"
-        ? req.query.searchTerm.trim()
-        : "";
+    const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
 
-    const result =
-      await ReferralRewardService.getReferralHistory(
-        userId,
+    const result = await ReferralRewardService.getReferralHistory(
+      userId,
 
-        Number.isInteger(page) && page > 0
-          ? page
-          : 1,
+      Number.isInteger(page) && page > 0 ? page : 1,
 
-        Number.isInteger(limit) && limit > 0
-          ? Math.min(limit, 100)
-          : 20,
+      Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20,
 
-        searchTerm,
-      );
+      searchTerm,
+    );
 
     return res.status(200).json({
       success: true,
       ...result,
     });
-
   } catch (error: unknown) {
     return res.status(400).json({
       success: false,
-      message: getErrorMessage(
-        error,
-        "Failed to fetch referral history"
-      ),
+      message: getErrorMessage(error, "Failed to fetch referral history"),
     });
   }
 };
 
-export const getReferralRewards = async (
-  req: Request,
-  res: Response
-) => {
+export const getReferralRewards = async (req: Request, res: Response) => {
   try {
     const page = Number(req.query.page);
     const limit = Number(req.query.limit);
 
     const status =
-      typeof req.query.status === "string"
-        ? (req.query.status as RewardStatus)
-        : undefined;
+      typeof req.query.status === "string" ? (req.query.status as RewardStatus) : undefined;
 
-    const userId =
-      typeof req.query.userId === "string"
-        ? req.query.userId
-        : undefined;
+    const userId = typeof req.query.userId === "string" ? req.query.userId : undefined;
 
-    const searchTerm =
-      typeof req.query.searchTerm === "string"
-        ? req.query.searchTerm.trim()
-        : "";
+    const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
 
-    const result =
-      await ReferralRewardService.getReferralRewards(
-        userId,
+    const result = await ReferralRewardService.getReferralRewards(
+      userId,
 
-        Number.isInteger(page) && page > 0
-          ? page
-          : 1,
+      Number.isInteger(page) && page > 0 ? page : 1,
 
-        Number.isInteger(limit) && limit > 0
-          ? Math.min(limit, 100)
-          : 20,
+      Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20,
 
-        status,
+      status,
 
-        searchTerm,
-      );
+      searchTerm,
+    );
 
     return res.status(200).json({
       success: true,
       ...result,
     });
-
   } catch (error: unknown) {
     return res.status(400).json({
       success: false,
-      message: getErrorMessage(
-        error,
-        "Failed to fetch referral rewards"
-      ),
+      message: getErrorMessage(error, "Failed to fetch referral rewards"),
     });
   }
 };
@@ -181,7 +149,10 @@ export const exportReferralRewardsCsv = async (req: Request, res: Response) => {
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="referral-rewards-${timestamp}.csv"`);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="referral-rewards-${timestamp}.csv"`,
+    );
 
     return res.status(200).send(result.csv);
   } catch (error: unknown) {

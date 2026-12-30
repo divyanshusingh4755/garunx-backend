@@ -13,9 +13,20 @@ export function auditAdmin(action, resourceType, target) {
         const requestId = randomUUID();
         res.once("finish", () => {
             const status = res.statusCode;
-            const outcome = status >= 200 && status < 300 ? "SUCCESS" : status === 401 || status === 403 ? "DENIED" : "FAILURE";
-            void AuditLogService.record({ actorId, actorRole: "ADMIN", action, resourceType, ...(resourceId ? { resourceId } : {}), requestId, outcome })
-                .catch(() => console.error("Administrator audit write failed", requestId, action));
+            const outcome = status >= 200 && status < 300
+                ? "SUCCESS"
+                : status === 401 || status === 403
+                    ? "DENIED"
+                    : "FAILURE";
+            void AuditLogService.record({
+                actorId,
+                actorRole: "ADMIN",
+                action,
+                resourceType,
+                ...(resourceId ? { resourceId } : {}),
+                requestId,
+                outcome,
+            }).catch(() => console.error("Administrator audit write failed", requestId, action));
         });
         next();
     };

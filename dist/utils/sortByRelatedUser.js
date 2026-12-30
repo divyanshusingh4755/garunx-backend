@@ -18,10 +18,7 @@ export async function sortByRelatedUser({ model, filter, userField, sortOrder, s
                 _sortName: {
                     $ifNull: [
                         {
-                            $arrayElemAt: [
-                                "$_sortUser.fullName",
-                                0,
-                            ],
+                            $arrayElemAt: ["$_sortUser.fullName", 0],
                         },
                         "",
                     ],

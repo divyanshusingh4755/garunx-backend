@@ -100,10 +100,15 @@ packageTierPricingSchema.pre("validate", function () {
   if (!Number.isFinite(this.basePrice) || !Number.isFinite(this.finalPrice)) {
     throw new Error("Package pricing values must be finite numbers");
   }
-},
-);
+});
 
-packageTierPricingSchema.index({ packageId: 1, tierId: 1, locationId: 1, serviceId: 1 }, { unique: true });
+packageTierPricingSchema.index(
+  { packageId: 1, tierId: 1, locationId: 1, serviceId: 1 },
+  { unique: true },
+);
 packageTierPricingSchema.index({ packageId: 1, tierId: 1 });
 
-export const PackageTierPricing = model<IPackageTierPricing>("PackageTierPricing", packageTierPricingSchema);
+export const PackageTierPricing = model<IPackageTierPricing>(
+  "PackageTierPricing",
+  packageTierPricingSchema,
+);

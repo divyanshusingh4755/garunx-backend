@@ -43,7 +43,9 @@ export class ServicePricingService {
             throw createHttpError("Tier does not belong to service", 400);
         }
         // Pricing should only be configured for ACTIVE service locations.
-        const serviceLocationIds = new Set(service.locations.filter((location) => location.isActive).map((location) => location.locationId.toString()));
+        const serviceLocationIds = new Set(service.locations
+            .filter((location) => location.isActive)
+            .map((location) => location.locationId.toString()));
         const allComponentIds = new Set();
         const allTaxProfileIds = new Set();
         const locationIdsSeen = new Set();
@@ -65,23 +67,37 @@ export class ServicePricingService {
                 }
                 componentIdsSeen.add(componentId);
                 allComponentIds.add(componentId);
-                if (typeof componentPricing.price !== "number" || !Number.isFinite(componentPricing.price) || componentPricing.price < 0) {
+                if (typeof componentPricing.price !== "number" ||
+                    !Number.isFinite(componentPricing.price) ||
+                    componentPricing.price < 0) {
                     throw createHttpError(`Invalid price for component ${componentId}`, 400);
                 }
                 if (componentPricing.taxProfileId) {
                     allTaxProfileIds.add(componentPricing.taxProfileId);
                 }
-                if (componentPricing.taxPriceMode !== undefined && componentPricing.taxPriceMode !== "EXCLUSIVE" && componentPricing.taxPriceMode !== "INCLUSIVE") {
+                if (componentPricing.taxPriceMode !== undefined &&
+                    componentPricing.taxPriceMode !== "EXCLUSIVE" &&
+                    componentPricing.taxPriceMode !== "INCLUSIVE") {
                     throw createHttpError(`Invalid taxPriceMode for component ${componentId}`, 400);
                 }
             }
         }
         // 3. Verify ServiceComponent + base Component status
         const componentObjectIds = [...allComponentIds].map((id) => new Types.ObjectId(id));
-        const validComponents = await ServiceComponent.find({ serviceId: serviceObjectId, tierId: tierObjectId, componentId: { $in: componentObjectIds } })
+        const validComponents = await ServiceComponent.find({
+            serviceId: serviceObjectId,
+            tierId: tierObjectId,
+            componentId: { $in: componentObjectIds },
+        })
             .populate({ path: "componentId", match: { isActive: true }, select: "_id isActive" })
-            .select("componentId").lean();
-        const validComponentSet = new Set(validComponents.filter((record) => record.componentId).map((record) => { const component = record.componentId; return component._id.toString(); }));
+            .select("componentId")
+            .lean();
+        const validComponentSet = new Set(validComponents
+            .filter((record) => record.componentId)
+            .map((record) => {
+            const component = record.componentId;
+            return component._id.toString();
+        }));
         const invalidComponentIds = [...allComponentIds].filter((componentId) => !validComponentSet.has(componentId));
         if (invalidComponentIds.length > 0) {
             throw createHttpError(`Components are invalid, inactive, or do not belong to this service tier: ${invalidComponentIds.join(", ")}`, 400);
@@ -93,13 +109,30 @@ export class ServicePricingService {
             for (const componentPricing of locationPricing.components) {
                 const componentObjectId = new Types.ObjectId(componentPricing.componentId);
                 const taxProfileId = componentPricing.taxProfileId ?? null;
-                const taxPriceMode = taxProfileId ? (componentPricing.taxPriceMode ?? "EXCLUSIVE") : "EXCLUSIVE";
+                const taxPriceMode = taxProfileId
+                    ? (componentPricing.taxPriceMode ?? "EXCLUSIVE")
+                    : "EXCLUSIVE";
                 bulkOperations.push({
                     updateOne: {
-                        filter: { serviceId: serviceObjectId, tierId: tierObjectId, locationId: locationObjectId, componentId: componentObjectId },
+                        filter: {
+                            serviceId: serviceObjectId,
+                            tierId: tierObjectId,
+                            locationId: locationObjectId,
+                            componentId: componentObjectId,
+                        },
                         update: {
-                            $set: { price: componentPricing.price, taxProfileId: taxProfileId ? new Types.ObjectId(taxProfileId) : null, taxPriceMode, isActive: true },
-                            $setOnInsert: { serviceId: serviceObjectId, tierId: tierObjectId, locationId: locationObjectId, componentId: componentObjectId },
+                            $set: {
+                                price: componentPricing.price,
+                                taxProfileId: taxProfileId ? new Types.ObjectId(taxProfileId) : null,
+                                taxPriceMode,
+                                isActive: true,
+                            },
+                            $setOnInsert: {
+                                serviceId: serviceObjectId,
+                                tierId: tierObjectId,
+                                locationId: locationObjectId,
+                                componentId: componentObjectId,
+                            },
                         },
                         upsert: true,
                     },
@@ -128,7 +161,11 @@ export class ServicePricingService {
         // Run derived-state calculation only after the pricing transaction committed.
         await ServiceCascadingEngine.run(serviceId);
         await this.invalidatePricingCache(serviceId);
-        return { success: true, message: "Pricing updated successfully", updatedCount: bulkOperations.length };
+        return {
+            success: true,
+            message: "Pricing updated successfully",
+            updatedCount: bulkOperations.length,
+        };
     }
     static async resolvePricing(serviceId, tierId, locationId) {
         const cacheKey = CacheKeys.serviceResolvedPricing(serviceId, tierId, locationId);
@@ -157,22 +194,41 @@ export class ServicePricingService {
                 if (!location.isActive) {
                     throw createHttpError("Location is inactive for this service", 400);
                 }
-                const components = await ServiceComponent.find({ serviceId: new Types.ObjectId(serviceId), tierId: new Types.ObjectId(tierId) })
-                    .populate({ path: "componentId", match: { isActive: true }, select: "name description imageUrl isActive" })
-                    .select("componentId isRequired items").lean();
+                const components = await ServiceComponent.find({
+                    serviceId: new Types.ObjectId(serviceId),
+                    tierId: new Types.ObjectId(tierId),
+                })
+                    .populate({
+                    path: "componentId",
+                    match: { isActive: true },
+                    select: "name description imageUrl isActive",
+                })
+                    .select("componentId isRequired items")
+                    .lean();
                 const pricing = await ServicePricing.find({
                     serviceId: new Types.ObjectId(serviceId),
                     tierId: new Types.ObjectId(tierId),
                     locationId: new Types.ObjectId(locationId),
                     isActive: true,
-                }).select("componentId price taxProfileId taxPriceMode")
-                    .populate({ path: "taxProfileId", match: { isActive: true }, select: "name code treatment totalRate isActive" })
+                })
+                    .select("componentId price taxProfileId taxPriceMode")
+                    .populate({
+                    path: "taxProfileId",
+                    match: { isActive: true },
+                    select: "name code treatment totalRate isActive",
+                })
                     .lean();
-                const itemIds = [...new Set(components.flatMap((component) => (component.items ?? []).map((item) => item.itemId.toString())))];
-                const activeItemDocuments = itemIds.length > 0 ? await ComponentItem.find({
-                    _id: { $in: itemIds.map((id) => new Types.ObjectId(id)) },
-                    isActive: true,
-                }).select("_id name").lean() : [];
+                const itemIds = [
+                    ...new Set(components.flatMap((component) => (component.items ?? []).map((item) => item.itemId.toString()))),
+                ];
+                const activeItemDocuments = itemIds.length > 0
+                    ? await ComponentItem.find({
+                        _id: { $in: itemIds.map((id) => new Types.ObjectId(id)) },
+                        isActive: true,
+                    })
+                        .select("_id name")
+                        .lean()
+                    : [];
                 const activeItemMap = new Map(activeItemDocuments.map((item) => [item._id.toString(), item]));
                 const pricingMap = new Map(pricing.map((pricingRecord) => [pricingRecord.componentId.toString(), pricingRecord]));
                 const resolvedComponents = components.flatMap((component) => {
@@ -201,7 +257,8 @@ export class ServicePricingService {
                                     totalRate: taxProfile?.totalRate ?? 0,
                                     priceMode: taxProfile ? pricingRecord.taxPriceMode : "EXCLUSIVE",
                                     isTaxConfigured: Boolean(taxProfile),
-                                } : null,
+                                }
+                                : null,
                             items: (component.items ?? []).flatMap((item) => {
                                 const activeItem = activeItemMap.get(item.itemId.toString());
                                 if (!activeItem) {
@@ -215,7 +272,8 @@ export class ServicePricingService {
                 const requiredComponents = resolvedComponents.filter((component) => component.isRequired);
                 const optionalComponents = resolvedComponents.filter((component) => !component.isRequired);
                 const startingPrice = requiredComponents.reduce((sum, component) => sum + (component.price ?? 0), 0);
-                const isAvailable = requiredComponents.length > 0 && requiredComponents.every((component) => component.isPriceConfigured);
+                const isAvailable = requiredComponents.length > 0 &&
+                    requiredComponents.every((component) => component.isPriceConfigured);
                 return {
                     service: {
                         id: service._id,
@@ -237,7 +295,7 @@ export class ServicePricingService {
                         isAvailable,
                     },
                 };
-            }
+            },
         });
     }
 }

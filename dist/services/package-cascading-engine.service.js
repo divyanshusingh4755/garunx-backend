@@ -12,7 +12,11 @@ export class PackageCascadingEngine {
         }
         const session = await mongoose.startSession();
         try {
-            let result = { isComplete: false, issues: [], startingPrice: 0 };
+            let result = {
+                isComplete: false,
+                issues: [],
+                startingPrice: 0,
+            };
             await session.withTransaction(async () => {
                 const packageDocument = await Package.findById(packageId).session(session);
                 if (!packageDocument) {
@@ -29,7 +33,10 @@ export class PackageCascadingEngine {
                     issues.push("No tiers configured");
                 }
                 // Mappings
-                const mappings = await PackageTierMap.find({ packageId: packageDocument._id }).session(session).select("tierId services.serviceId services.isRequired services.isRelated").lean();
+                const mappings = await PackageTierMap.find({ packageId: packageDocument._id })
+                    .session(session)
+                    .select("tierId services.serviceId services.isRequired services.isRelated")
+                    .lean();
                 if (mappings.length === 0) {
                     issues.push("No services mapped");
                 }
@@ -58,9 +65,16 @@ export class PackageCascadingEngine {
                     }
                 }
                 // Validate required services.
-                const requiredServiceIds = [...new Set([...requiredServicesByTier.values(),].flatMap((serviceIds) => [...serviceIds])),];
+                const requiredServiceIds = [
+                    ...new Set([...requiredServicesByTier.values()].flatMap((serviceIds) => [...serviceIds])),
+                ];
                 if (requiredServiceIds.length > 0) {
-                    const services = await Service.find({ _id: { $in: requiredServiceIds.map((id) => new Types.ObjectId(id)) } }).session(session).select("_id isActive isComplete").lean();
+                    const services = await Service.find({
+                        _id: { $in: requiredServiceIds.map((id) => new Types.ObjectId(id)) },
+                    })
+                        .session(session)
+                        .select("_id isActive isComplete")
+                        .lean();
                     if (services.length !== requiredServiceIds.length) {
                         issues.push("One or more required services do not exist");
                     }
@@ -70,7 +84,10 @@ export class PackageCascadingEngine {
                     }
                 }
                 // Pricing
-                const pricing = await PackageTierPricing.find({ packageId: packageDocument._id }).session(session).select("tierId locationId serviceId finalPrice").lean();
+                const pricing = await PackageTierPricing.find({ packageId: packageDocument._id })
+                    .session(session)
+                    .select("tierId locationId serviceId finalPrice")
+                    .lean();
                 if (pricing.length === 0) {
                     issues.push("No pricing configured");
                 }
@@ -93,7 +110,9 @@ export class PackageCascadingEngine {
                     }
                 }
                 const isComplete = issues.length === 0;
-                const startingPrice = isComplete ? await this.computeStartingPrice(packageDocument, session) : 0;
+                const startingPrice = isComplete
+                    ? await this.computeStartingPrice(packageDocument, session)
+                    : 0;
                 result = { isComplete, issues: [...new Set(issues)], startingPrice };
             });
             return result;
@@ -115,7 +134,9 @@ export class PackageCascadingEngine {
         // Standalone execution.
         const session = await mongoose.startSession();
         try {
-            await session.withTransaction(async () => { await this.runInSession(packageId, session); });
+            await session.withTransaction(async () => {
+                await this.runInSession(packageId, session);
+            });
         }
         finally {
             await session.endSession();
@@ -185,7 +206,7 @@ export class PackageCascadingEngine {
     static async cleanupMappingOrphans(packageDocument, session) {
         await PackageTierMap.deleteMany({
             packageId: packageDocument._id,
-            $or: [{ tierId: { $exists: false } }, { tierId: null },],
+            $or: [{ tierId: { $exists: false } }, { tierId: null }],
         }, { session });
     }
     static async cleanupPricing(packageDocument, session) {
@@ -204,7 +225,10 @@ export class PackageCascadingEngine {
             ],
         }, { session });
         // Load package-tier mappings.
-        const mappings = await PackageTierMap.find({ packageId: packageDocument._id }).session(session).select("tierId services.serviceId").lean();
+        const mappings = await PackageTierMap.find({ packageId: packageDocument._id })
+            .session(session)
+            .select("tierId services.serviceId")
+            .lean();
         // Which services are currently mapped to each tier?
         const serviceMapByTier = new Map();
         for (const mapping of mappings) {
@@ -218,7 +242,10 @@ export class PackageCascadingEngine {
                 serviceSet.add(service.serviceId.toString());
             }
         }
-        const pricing = await PackageTierPricing.find({ packageId: packageDocument._id }).session(session).select("_id tierId locationId serviceId").lean();
+        const pricing = await PackageTierPricing.find({ packageId: packageDocument._id })
+            .session(session)
+            .select("_id tierId locationId serviceId")
+            .lean();
         const deleteIds = [];
         for (const pricingRow of pricing) {
             const tierId = pricingRow.tierId.toString();
@@ -226,7 +253,9 @@ export class PackageCascadingEngine {
             const serviceId = pricingRow.serviceId.toString();
             const serviceSet = serviceMapByTier.get(tierId);
             // Pricing is valid only if: - tier still belongs to package - location still belongs to package - service still belongs to mapping   for this tier
-            if (!validTierIds.has(tierId) || !validLocationIds.has(locationId) || !serviceSet?.has(serviceId)) {
+            if (!validTierIds.has(tierId) ||
+                !validLocationIds.has(locationId) ||
+                !serviceSet?.has(serviceId)) {
                 deleteIds.push(pricingRow._id);
             }
         }
@@ -236,7 +265,9 @@ export class PackageCascadingEngine {
     }
     // Calculate package starting price. Only REQUIRED services contribute. Only ACTIVE package locations contribute. Related/optional services do not form the base starting price.
     static async computeStartingPrice(packageDocument, session) {
-        const activeLocationIds = new Set(packageDocument.locations.filter((location) => location.isActive).map((location) => location.locationId.toString()));
+        const activeLocationIds = new Set(packageDocument.locations
+            .filter((location) => location.isActive)
+            .map((location) => location.locationId.toString()));
         if (activeLocationIds.size === 0) {
             return 0;
         }
@@ -244,9 +275,15 @@ export class PackageCascadingEngine {
         if (validTierIds.size === 0) {
             return 0;
         }
-        const [mappings, pricingRows,] = await Promise.all([
-            PackageTierMap.find({ packageId: packageDocument._id }).session(session).select("tierId services.serviceId services.isRequired").lean(),
-            PackageTierPricing.find({ packageId: packageDocument._id }).session(session).select("tierId locationId serviceId finalPrice").lean(),
+        const [mappings, pricingRows] = await Promise.all([
+            PackageTierMap.find({ packageId: packageDocument._id })
+                .session(session)
+                .select("tierId services.serviceId services.isRequired")
+                .lean(),
+            PackageTierPricing.find({ packageId: packageDocument._id })
+                .session(session)
+                .select("tierId locationId serviceId finalPrice")
+                .lean(),
         ]);
         // Required service IDs for every tier.
         const requiredServicesByTier = new Map();
@@ -319,18 +356,27 @@ export class PackageCascadingEngine {
         }
         // 3. Verify embedded ACTIVE package locations    are still globally active Locations. Example: Package has Delhi location active ↓ Admin later globally deactivates Delhi Location ↓ Package must now become incomplete.
         const activeLocationIds = activeLocations.map((location) => location.locationId);
-        const globalActiveLocationCount = await Location.countDocuments({ _id: { $in: activeLocationIds }, isActive: true }).session(session);
+        const globalActiveLocationCount = await Location.countDocuments({
+            _id: { $in: activeLocationIds },
+            isActive: true,
+        }).session(session);
         if (globalActiveLocationCount !== activeLocationIds.length) {
             return false;
         }
         // 4. Verify all package tiers are still    globally active Tiers.
         const tierIds = packageDocument.tiers.map((tier) => tier.tierId);
-        const globalActiveTierCount = await Tier.countDocuments({ _id: { $in: tierIds }, isActive: true }).session(session);
+        const globalActiveTierCount = await Tier.countDocuments({
+            _id: { $in: tierIds },
+            isActive: true,
+        }).session(session);
         if (globalActiveTierCount !== tierIds.length) {
             return false;
         }
         // 5. Load package-tier mappings.
-        const mappings = await PackageTierMap.find({ packageId: packageDocument._id }).session(session).select("tierId services.serviceId services.isRequired services.isRelated").lean();
+        const mappings = await PackageTierMap.find({ packageId: packageDocument._id })
+            .session(session)
+            .select("tierId services.serviceId services.isRequired services.isRelated")
+            .lean();
         // Required services grouped by tier.
         const requiredServicesByTier = new Map();
         for (const mapping of mappings) {
@@ -356,7 +402,9 @@ export class PackageCascadingEngine {
             }
         }
         // 7. Gather all required Services.
-        const requiredServiceIds = [...new Set([...requiredServicesByTier.values(),].flatMap((serviceIds) => [...serviceIds])),];
+        const requiredServiceIds = [
+            ...new Set([...requiredServicesByTier.values()].flatMap((serviceIds) => [...serviceIds])),
+        ];
         if (requiredServiceIds.length === 0) {
             return false;
         }
@@ -370,7 +418,10 @@ export class PackageCascadingEngine {
             return false;
         }
         // 9. Load PackageTierPricing.
-        const pricing = await PackageTierPricing.find({ packageId: packageDocument._id }).session(session).select("tierId locationId serviceId").lean();
+        const pricing = await PackageTierPricing.find({ packageId: packageDocument._id })
+            .session(session)
+            .select("tierId locationId serviceId")
+            .lean();
         const priceSet = new Set(pricing.map((pricingRow) => `${pricingRow.tierId.toString()}_${pricingRow.locationId.toString()}_${pricingRow.serviceId.toString()}`));
         // 10. Every REQUIRED service must have     package pricing for:     every tier     ×     every active package location
         for (const tier of packageDocument.tiers) {

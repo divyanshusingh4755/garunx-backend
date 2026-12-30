@@ -2,7 +2,7 @@ import { AuditLogService } from "./audit-log.service.js";
 import { Wallet } from "../models/wallet.model.js";
 import { WalletTransaction } from "../models/wallet-transaction.model.js";
 import mongoose, { Types } from "mongoose";
-import { WithdrawalRequest } from "../models/withdrawal-request.model.js";
+import { WithdrawalRequest, } from "../models/withdrawal-request.model.js";
 import { Role } from "../types/rbac.js";
 import { User } from "../models/user.model.js";
 import { WalletService } from "./wallet.service.js";
@@ -48,7 +48,9 @@ export class WithdrawalService {
         try {
             await session.withTransaction(async () => {
                 // Verify USER / COORDINATOR
-                const user = await User.findOne({ _id: ownerObjectId, role: ownerRole, isActive: true }).select(["_id", "role", "isBankDocumentVerified", "bankDocumentVerification"].join(" ")).session(session);
+                const user = await User.findOne({ _id: ownerObjectId, role: ownerRole, isActive: true })
+                    .select(["_id", "role", "isBankDocumentVerified", "bankDocumentVerification"].join(" "))
+                    .session(session);
                 if (!user) {
                     throw new Error(`${ownerRole} not found or inactive`);
                 }
@@ -65,12 +67,21 @@ export class WithdrawalService {
                     throw new Error("Verified bank account details are incomplete");
                 }
                 // Ensure wallet exists before reserving
-                const wallet = await WalletService.getOrCreateWallet({ ownerId: ownerObjectId, ownerRole, session });
+                const wallet = await WalletService.getOrCreateWallet({
+                    ownerId: ownerObjectId,
+                    ownerRole,
+                    session,
+                });
                 if (!wallet.isActive) {
                     throw new Error("Wallet is inactive");
                 }
                 // Reserve immediately. availableBalance -= amount, reservedBalance += amount
-                await WalletService.reservedForWithdrawal({ ownerId: ownerObjectId, ownerRole, amount, session });
+                await WalletService.reservedForWithdrawal({
+                    ownerId: ownerObjectId,
+                    ownerRole,
+                    amount,
+                    session,
+                });
                 // Snapshot destination
                 // Important: Future changes to User bank account do not change this withdrawal request.
                 const [createdWithdrawal] = await WithdrawalRequest.create([
@@ -85,16 +96,23 @@ export class WithdrawalService {
                             accountHolderName,
                             accountNumber,
                             bankName,
-                            ifscCode
+                            ifscCode,
                         },
-                        requestedAt: new Date()
-                    }
+                        requestedAt: new Date(),
+                    },
                 ], { session });
                 if (!createdWithdrawal) {
                     throw new Error("Failed to created withdrawal request");
                 }
                 withdrawal = createdWithdrawal;
-                await AuditLogService.record({ actorId: ownerObjectId.toString(), actorRole: ownerRole, action: "finance.withdrawal.requested", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
+                await AuditLogService.record({
+                    actorId: ownerObjectId.toString(),
+                    actorRole: ownerRole,
+                    action: "finance.withdrawal.requested",
+                    resourceType: "withdrawal",
+                    resourceId: withdrawal._id.toString(),
+                    outcome: "SUCCESS",
+                }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.REQUESTED:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_REQUESTED,
@@ -105,9 +123,9 @@ export class WithdrawalService {
                         walletId: wallet._id.toString(),
                         ownerId: ownerObjectId.toString(),
                         ownerRole,
-                        amount
+                        amount,
                     },
-                    session
+                    session,
                 });
             });
         }
@@ -131,12 +149,17 @@ export class WithdrawalService {
                     _id: withdrawalId,
                     ownerId,
                     ownerRole: params.ownerRole,
-                    status: "PENDING"
+                    status: "PENDING",
                 }).session(session);
                 if (!withdrawal) {
                     throw new Error("Pending withdrawal request not found");
                 }
-                await WalletService.releaseWithdrawalReservation({ ownerId, ownerRole: params.ownerRole, amount: withdrawal.amount, session });
+                await WalletService.releaseWithdrawalReservation({
+                    ownerId,
+                    ownerRole: params.ownerRole,
+                    amount: withdrawal.amount,
+                    session,
+                });
                 const now = new Date();
                 withdrawal.status = "CANCELLED";
                 withdrawal.cancelledAt = now;
@@ -145,7 +168,14 @@ export class WithdrawalService {
                     withdrawal.cancellationReason = reason;
                 }
                 await withdrawal.save({ session });
-                await AuditLogService.record({ actorId: ownerId.toString(), actorRole: params.ownerRole, action: "finance.withdrawal.cancelled", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
+                await AuditLogService.record({
+                    actorId: ownerId.toString(),
+                    actorRole: params.ownerRole,
+                    action: "finance.withdrawal.cancelled",
+                    resourceType: "withdrawal",
+                    resourceId: withdrawal._id.toString(),
+                    outcome: "SUCCESS",
+                }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.CANCELLED:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_CANCELLED,
@@ -157,7 +187,7 @@ export class WithdrawalService {
                         ownerRole: params.ownerRole,
                         amount: withdrawal.amount,
                     },
-                    session
+                    session,
                 });
                 result = withdrawal;
             });
@@ -176,7 +206,10 @@ export class WithdrawalService {
         try {
             await session.withTransaction(async () => {
                 await this.assertAdmin(adminId, session);
-                const withdrawal = await WithdrawalRequest.findOne({ _id: withdrawalId, status: "PENDING" }).session(session);
+                const withdrawal = await WithdrawalRequest.findOne({
+                    _id: withdrawalId,
+                    status: "PENDING",
+                }).session(session);
                 if (!withdrawal) {
                     throw new Error("Pending withdrawal request not found");
                 }
@@ -185,7 +218,14 @@ export class WithdrawalService {
                 withdrawal.approvedAt = now;
                 withdrawal.approvedBy = adminId;
                 await withdrawal.save({ session });
-                await AuditLogService.record({ actorId: adminId.toString(), actorRole: "ADMIN", action: "finance.withdrawal.approved", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
+                await AuditLogService.record({
+                    actorId: adminId.toString(),
+                    actorRole: "ADMIN",
+                    action: "finance.withdrawal.approved",
+                    resourceType: "withdrawal",
+                    resourceId: withdrawal._id.toString(),
+                    outcome: "SUCCESS",
+                }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.APPROVED:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_APPROVED,
@@ -196,7 +236,7 @@ export class WithdrawalService {
                         ownerId: withdrawal.ownerId.toString(),
                         ownerRole: withdrawal.ownerRole,
                         amount: withdrawal.amount,
-                        approvedBy: adminId.toString()
+                        approvedBy: adminId.toString(),
                     },
                     session,
                 });
@@ -218,7 +258,10 @@ export class WithdrawalService {
         try {
             await session.withTransaction(async () => {
                 await this.assertAdmin(adminId, session);
-                const withdrawal = await WithdrawalRequest.findOne({ _id: withdrawalId, status: "APPROVED" }).session(session);
+                const withdrawal = await WithdrawalRequest.findOne({
+                    _id: withdrawalId,
+                    status: "APPROVED",
+                }).session(session);
                 if (!withdrawal) {
                     throw new Error("Approved withdrawal request not found");
                 }
@@ -229,15 +272,24 @@ export class WithdrawalService {
                     withdrawal.adminNotes = params.adminNotes.trim();
                 }
                 await withdrawal.save({ session });
-                await AuditLogService.record({ actorId: adminId.toString(), actorRole: "ADMIN", action: "finance.withdrawal.processing", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
+                await AuditLogService.record({
+                    actorId: adminId.toString(),
+                    actorRole: "ADMIN",
+                    action: "finance.withdrawal.processing",
+                    resourceType: "withdrawal",
+                    resourceId: withdrawal._id.toString(),
+                    outcome: "SUCCESS",
+                }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.PROCESSING:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_PROCESSING,
                     aggregateType: "WITHDRAWAL",
                     aggregateId: withdrawal._id.toString(),
                     payload: {
-                        withdrawalRequestId: withdrawal._id.toString(), ownerId: withdrawal.ownerId.toString(),
-                        ownerRole: withdrawal.ownerRole, amount: withdrawal.amount,
+                        withdrawalRequestId: withdrawal._id.toString(),
+                        ownerId: withdrawal.ownerId.toString(),
+                        ownerRole: withdrawal.ownerRole,
+                        amount: withdrawal.amount,
                     },
                     session,
                 });
@@ -265,7 +317,7 @@ export class WithdrawalService {
                 await this.assertAdmin(adminId, session);
                 const withdrawal = await WithdrawalRequest.findOne({
                     _id: withdrawalId,
-                    status: { $in: ["PENDING", "APPROVED"] }
+                    status: { $in: ["PENDING", "APPROVED"] },
                 }).session(session);
                 if (!withdrawal) {
                     throw new Error("withdrawal cannot be rejected in its current status");
@@ -274,7 +326,7 @@ export class WithdrawalService {
                     ownerId: withdrawal.ownerId,
                     ownerRole: withdrawal.ownerRole,
                     amount: withdrawal.amount,
-                    session
+                    session,
                 });
                 const now = new Date();
                 withdrawal.status = "REJECTED";
@@ -285,7 +337,14 @@ export class WithdrawalService {
                     withdrawal.adminNotes = params.adminNotes.trim();
                 }
                 await withdrawal.save({ session });
-                await AuditLogService.record({ actorId: adminId.toString(), actorRole: "ADMIN", action: "finance.withdrawal.rejected", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
+                await AuditLogService.record({
+                    actorId: adminId.toString(),
+                    actorRole: "ADMIN",
+                    action: "finance.withdrawal.rejected",
+                    resourceType: "withdrawal",
+                    resourceId: withdrawal._id.toString(),
+                    outcome: "SUCCESS",
+                }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.REJECTED:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_REJECTED,
@@ -298,7 +357,7 @@ export class WithdrawalService {
                         amount: withdrawal.amount,
                         reason,
                     },
-                    session
+                    session,
                 });
                 result = withdrawal;
             });
@@ -317,7 +376,14 @@ export class WithdrawalService {
         if (!paymentReference) {
             throw new Error("Payment reference is required");
         }
-        const allowedMethods = ["NEFT", "IMPS", "RTGS", "UPI", "BANK_TRANSFER", "OTHER"];
+        const allowedMethods = [
+            "NEFT",
+            "IMPS",
+            "RTGS",
+            "UPI",
+            "BANK_TRANSFER",
+            "OTHER",
+        ];
         if (!allowedMethods.includes(params.paymentMethod)) {
             throw new Error("Invalid withdrawal payment method");
         }
@@ -326,12 +392,19 @@ export class WithdrawalService {
         try {
             await session.withTransaction(async () => {
                 await this.assertAdmin(adminId, session);
-                const withdrawal = await WithdrawalRequest.findOne({ _id: withdrawalId, status: "PROCESSING" }).session(session);
+                const withdrawal = await WithdrawalRequest.findOne({
+                    _id: withdrawalId,
+                    status: "PROCESSING",
+                }).session(session);
                 if (!withdrawal) {
                     // Idempotent retry: If it is already PAID, return existing request.
-                    const alreadyPaid = await WithdrawalRequest.findOne({ _id: withdrawalId, status: "PAID" }).session(session);
+                    const alreadyPaid = await WithdrawalRequest.findOne({
+                        _id: withdrawalId,
+                        status: "PAID",
+                    }).session(session);
                     if (alreadyPaid) {
-                        if (alreadyPaid.paymentReference !== paymentReference || alreadyPaid.paymentMethod !== params.paymentMethod)
+                        if (alreadyPaid.paymentReference !== paymentReference ||
+                            alreadyPaid.paymentMethod !== params.paymentMethod)
                             throw new Error("Withdrawal already paid with different payment details");
                         result = alreadyPaid;
                         return;
@@ -348,7 +421,7 @@ export class WithdrawalService {
                     reference: paymentReference,
                     description: "Withdrawal paid by admin",
                     createdBy: adminId,
-                    session
+                    session,
                 });
                 const now = new Date();
                 withdrawal.status = "PAID";
@@ -360,7 +433,14 @@ export class WithdrawalService {
                     withdrawal.adminNotes = params.adminNotes.trim();
                 }
                 await withdrawal.save({ session });
-                await AuditLogService.record({ actorId: adminId.toString(), actorRole: "ADMIN", action: "finance.withdrawal.paid", resourceType: "withdrawal", resourceId: withdrawal._id.toString(), outcome: "SUCCESS" }, session);
+                await AuditLogService.record({
+                    actorId: adminId.toString(),
+                    actorRole: "ADMIN",
+                    action: "finance.withdrawal.paid",
+                    resourceType: "withdrawal",
+                    resourceId: withdrawal._id.toString(),
+                    outcome: "SUCCESS",
+                }, session);
                 await OutboxService.createEvent({
                     eventId: `WITHDRAWAL.PAID:${withdrawal._id.toString()}`,
                     eventType: DOMAIN_EVENTS.WITHDRAWAL_PAID,
@@ -375,9 +455,9 @@ export class WithdrawalService {
                         paymentMethod: params.paymentMethod,
                         paymentReference,
                         paidBy: adminId.toString(),
-                        paidAt: now
+                        paidAt: now,
                     },
-                    session
+                    session,
                 });
                 result = withdrawal;
             });
@@ -438,8 +518,7 @@ export class WithdrawalService {
             // Exact withdrawal amount.
             if (/^\d+(?:\.\d{1,2})?$/.test(normalizedSearchTerm)) {
                 const amount = Number(normalizedSearchTerm);
-                if (Number.isFinite(amount) &&
-                    amount > 0) {
+                if (Number.isFinite(amount) && amount > 0) {
                     searchConditions.push({
                         amount,
                     });
@@ -464,7 +543,7 @@ export class WithdrawalService {
             WithdrawalRequest.countDocuments(filter),
         ]);
         // Preserve existing owner response sanitization.
-        const safeWithdrawals = withdrawals.map(withdrawal => this.sanitizeWithdrawalForOwner(withdrawal));
+        const safeWithdrawals = withdrawals.map((withdrawal) => this.sanitizeWithdrawalForOwner(withdrawal));
         return {
             data: safeWithdrawals,
             pagination: {
@@ -480,7 +559,13 @@ export class WithdrawalService {
         this.validateOwnerRole(params.ownerRole);
         const withdrawalId = this.objectId(params.withdrawalRequestId, "withdrawal request ID");
         const ownerId = this.objectId(params.ownerId, "owner ID");
-        const withdrawal = await WithdrawalRequest.findOne({ _id: withdrawalId, ownerId, ownerRole: params.ownerRole }).select("-adminNotes").lean();
+        const withdrawal = await WithdrawalRequest.findOne({
+            _id: withdrawalId,
+            ownerId,
+            ownerRole: params.ownerRole,
+        })
+            .select("-adminNotes")
+            .lean();
         if (!withdrawal) {
             throw new Error("Withdrawal request not found");
         }
@@ -599,17 +684,30 @@ export class WithdrawalService {
         if (!withdrawal) {
             throw new Error("Withdrawal request not found");
         }
-        const filter = { walletId: withdrawal.walletId, ownerId: withdrawal.ownerId?._id ?? withdrawal.ownerId, ownerRole: withdrawal.ownerRole };
+        const filter = {
+            walletId: withdrawal.walletId,
+            ownerId: withdrawal.ownerId?._id ?? withdrawal.ownerId,
+            ownerRole: withdrawal.ownerRole,
+        };
         const [wallet, recentTransactions, settlementTransactions] = await Promise.all([
-            Wallet.findOne({ _id: filter.walletId, ownerId: filter.ownerId, ownerRole: filter.ownerRole }).lean(),
+            Wallet.findOne({
+                _id: filter.walletId,
+                ownerId: filter.ownerId,
+                ownerRole: filter.ownerRole,
+            }).lean(),
             WalletTransaction.find(filter).sort({ createdAt: -1, _id: -1 }).limit(50).lean(),
-            WalletTransaction.find({ ...filter, withdrawalRequestId: withdrawalId }).sort({ createdAt: 1 }).lean(),
+            WalletTransaction.find({ ...filter, withdrawalRequestId: withdrawalId })
+                .sort({ createdAt: 1 })
+                .lean(),
         ]);
         return { ...withdrawal, wallet, recentTransactions, settlementTransactions };
     }
     // Confirm acting adminstrator. Route RBAC should also enforce ADMIN. This is defense in depth because financial mutations deserve service-level validation too.
     static async assertAdmin(adminId, session) {
-        const admin = await User.findOne({ _id: adminId, role: Role.ADMIN, isActive: true }).select("_id").session(session).lean();
+        const admin = await User.findOne({ _id: adminId, role: Role.ADMIN, isActive: true })
+            .select("_id")
+            .session(session)
+            .lean();
         if (!admin) {
             throw new Error("Active admin account not found");
         }
@@ -621,10 +719,12 @@ export class WithdrawalService {
             return withdrawal;
         }
         const accountNumber = String(destination.accountNumber ?? "");
-        const maskedAccountNumber = accountNumber.length > 4 ? `${"*".repeat(Math.max(0, accountNumber.length - 4))}${accountNumber.slice(-4)}` : accountNumber;
+        const maskedAccountNumber = accountNumber.length > 4
+            ? `${"*".repeat(Math.max(0, accountNumber.length - 4))}${accountNumber.slice(-4)}`
+            : accountNumber;
         return {
             ...withdrawal,
-            destinationSnapshot: { ...destination, accountNumber: maskedAccountNumber }
+            destinationSnapshot: { ...destination, accountNumber: maskedAccountNumber },
         };
     }
 }

@@ -7,15 +7,19 @@ import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { escapeCsv } from "../utils/csv.js";
 export class BannerService {
     static async invalidateBannerCache(bannerId) {
-        const operations = [RedisCacheService.deleteByPattern(CacheKeys.bannerListPattern())];
+        const operations = [
+            RedisCacheService.deleteByPattern(CacheKeys.bannerListPattern()),
+        ];
         if (bannerId) {
             operations.push(RedisCacheService.delete(CacheKeys.bannerDetail(bannerId)));
         }
         await Promise.all(operations);
     }
-    static ensureValidId(id) { if (!Types.ObjectId.isValid(id)) {
-        throw new Error("Invalid banner ID");
-    } }
+    static ensureValidId(id) {
+        if (!Types.ObjectId.isValid(id)) {
+            throw new Error("Invalid banner ID");
+        }
+    }
     static async createBanner(bannerData) {
         if (!bannerData.name?.trim()) {
             throw new Error("Banner name is required");
@@ -57,7 +61,10 @@ export class BannerService {
             const redirectType = incomingRedirect?.type ?? banner.redirect?.type ?? "NONE";
             banner.redirect = {
                 type: redirectType,
-                ...(["SERVICE", "PACKAGE", "CATEGORY", "PRODUCT"].includes(redirectType) && incomingRedirect?.refId ? { refId: incomingRedirect.refId } : {}),
+                ...(["SERVICE", "PACKAGE", "CATEGORY", "PRODUCT"].includes(redirectType) &&
+                    incomingRedirect?.refId
+                    ? { refId: incomingRedirect.refId }
+                    : {}),
                 ...(redirectType === "URL" && incomingRedirect?.url ? { url: incomingRedirect.url } : {}),
             };
         }
@@ -108,12 +115,31 @@ export class BannerService {
         const normalizedSearch = searchTerm?.trim();
         const isTextSearch = Boolean(normalizedSearch && normalizedSearch.length > 4);
         // Whitelist sorting.
-        const allowedSortFields = new Set(["displayOrder", "createdAt", "updatedAt", "name", "placement", "format", "isActive", "relevance"]);
+        const allowedSortFields = new Set([
+            "displayOrder",
+            "createdAt",
+            "updatedAt",
+            "name",
+            "placement",
+            "format",
+            "isActive",
+            "relevance",
+        ]);
         const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "displayOrder";
         // "relevance" only makes sense when using Mongo text search.
         const effectiveSortBy = safeSortBy === "relevance" && !isTextSearch ? "displayOrder" : safeSortBy;
         // Generate Redis key using normalized values that MongoDB will actually use.
-        const cacheKey = CacheKeys.bannerList({ searchTerm: normalizedSearch, placement, format, redirectType, limit: safeLimit, page: safePage, isActive, sortBy: effectiveSortBy, sortOrder });
+        const cacheKey = CacheKeys.bannerList({
+            searchTerm: normalizedSearch,
+            placement,
+            format,
+            redirectType,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            sortBy: effectiveSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.BANNER_LIST,
@@ -168,7 +194,11 @@ export class BannerService {
                         Banner.countDocuments(query),
                     ]);
                     return {
-                        data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit),
+                        data,
+                        total,
+                        page: safePage,
+                        limit: safeLimit,
+                        totalPages: Math.ceil(total / safeLimit),
                     };
                 }
                 catch (error) {
@@ -191,13 +221,30 @@ export class BannerService {
                 throw new Error("Invalid banner ID");
             }
         }
-        const banners = await Banner.find({ _id: { $in: uniqueBannerIds } }).select(["version", "name", "description", "buttonText", "placement", "format", "isActive", "image", "displayOrder", "redirect", "createdAt", "updatedAt"].join(" ")).lean();
+        const banners = await Banner.find({ _id: { $in: uniqueBannerIds } })
+            .select([
+            "version",
+            "name",
+            "description",
+            "buttonText",
+            "placement",
+            "format",
+            "isActive",
+            "image",
+            "displayOrder",
+            "redirect",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
+            .lean();
         if (banners.length === 0) {
             throw new Error("No banners found for export");
         }
         const bannerMap = new Map(banners.map((banner) => [banner._id.toString(), banner]));
         // Preserve the same order in which IDs were received from frontend.
-        const orderedBanners = uniqueBannerIds.map((bannerId) => bannerMap.get(bannerId)).filter((banner) => Boolean(banner));
+        const orderedBanners = uniqueBannerIds
+            .map((bannerId) => bannerMap.get(bannerId))
+            .filter((banner) => Boolean(banner));
         const formatDate = (value) => {
             if (!value) {
                 return "";
@@ -208,9 +255,44 @@ export class BannerService {
             }
             return date.toISOString();
         };
-        const headers = ["Banner ID", "Version", "Name", "Description", "Button Text", "Placement", "Format", "Active", "Image", "Display Order", "Redirect Type", "Redirect Reference ID", "Redirect URL", "Created At", "Updated At"];
-        const rows = orderedBanners.map((banner) => [banner._id.toString(), banner.version, banner.name, banner.description, banner.buttonText ?? "", banner.placement, banner.format, banner.isActive, banner.image, banner.displayOrder, banner.redirect?.type ?? "NONE", banner.redirect?.refId?.toString() ?? "", banner.redirect?.url ?? "", formatDate(banner.createdAt), formatDate(banner.updatedAt)]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const headers = [
+            "Banner ID",
+            "Version",
+            "Name",
+            "Description",
+            "Button Text",
+            "Placement",
+            "Format",
+            "Active",
+            "Image",
+            "Display Order",
+            "Redirect Type",
+            "Redirect Reference ID",
+            "Redirect URL",
+            "Created At",
+            "Updated At",
+        ];
+        const rows = orderedBanners.map((banner) => [
+            banner._id.toString(),
+            banner.version,
+            banner.name,
+            banner.description,
+            banner.buttonText ?? "",
+            banner.placement,
+            banner.format,
+            banner.isActive,
+            banner.image,
+            banner.displayOrder,
+            banner.redirect?.type ?? "NONE",
+            banner.redirect?.refId?.toString() ?? "",
+            banner.redirect?.url ?? "",
+            formatDate(banner.createdAt),
+            formatDate(banner.updatedAt),
+        ]);
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: orderedBanners.length };
     }
 }

@@ -7,23 +7,24 @@ import { Booking } from "../models/booking.model.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
 import { escapeCsv } from "../utils/csv.js";
 const ownerFields = "fullName userReference role";
-const pagination = (req) => ({ page: Number(req.query.page || 1), limit: Number(req.query.limit || 17) });
-const failure = (res, error) => { console.error("Admin wallet read failed", error); return res.status(500).json({ success: false, message: "Unable to load wallet records" }); };
-const readSearchTerm = (req) => typeof req.query.searchTerm === "string"
-    ? req.query.searchTerm.trim()
-    : "";
+const pagination = (req) => ({
+    page: Number(req.query.page || 1),
+    limit: Number(req.query.limit || 17),
+});
+const failure = (res, error) => {
+    console.error("Admin wallet read failed", error);
+    return res.status(500).json({ success: false, message: "Unable to load wallet records" });
+};
+const readSearchTerm = (req) => typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
 const makeSearchRegex = (term) => new RegExp(escapeRegex(term), "i");
 const isExactObjectId = (term) => /^[a-fA-F0-9]{24}$/.test(term);
 const findMatchingOwnerIds = async (regex) => {
     const owners = await User.find({
-        $or: [
-            { fullName: regex },
-            { userReference: regex },
-        ],
+        $or: [{ fullName: regex }, { userReference: regex }],
     })
         .select("_id")
         .lean();
-    return owners.map(owner => owner._id);
+    return owners.map((owner) => owner._id);
 };
 const findMatchingBookingIds = async (regex) => {
     const bookings = await Booking.find({
@@ -31,7 +32,7 @@ const findMatchingBookingIds = async (regex) => {
     })
         .select("_id")
         .lean();
-    return bookings.map(booking => booking._id);
+    return bookings.map((booking) => booking._id);
 };
 const buildTransactionSearch = async (term, includeOwnerSearch = false) => {
     const regex = makeSearchRegex(term);
@@ -60,12 +61,7 @@ const buildTransactionSearch = async (term, includeOwnerSearch = false) => {
     }
     if (isExactObjectId(term)) {
         const objectId = new Types.ObjectId(term);
-        const idFields = [
-            "_id",
-            "bookingId",
-            "withdrawalRequestId",
-            "familyResearchRequestId",
-        ];
+        const idFields = ["_id", "bookingId", "withdrawalRequestId", "familyResearchRequestId"];
         if (includeOwnerSearch) {
             idFields.push("walletId", "ownerId");
         }
@@ -79,15 +75,13 @@ const buildTransactionSearch = async (term, includeOwnerSearch = false) => {
 };
 export async function listAdminWallets(req, res) {
     try {
-        const { page, limit, } = pagination(req);
+        const { page, limit } = pagination(req);
         const filter = {};
         if (req.query.ownerRole) {
-            filter.ownerRole =
-                req.query.ownerRole;
+            filter.ownerRole = req.query.ownerRole;
         }
         if (req.query.isActive !== undefined) {
-            filter.isActive =
-                req.query.isActive === "true";
+            filter.isActive = req.query.isActive === "true";
         }
         const term = readSearchTerm(req);
         if (term) {
@@ -136,27 +130,22 @@ export async function listAdminWallets(req, res) {
 export async function exportAdminWalletsCsv(req, res) {
     try {
         const { walletIds } = req.body;
-        if (!Array.isArray(walletIds) ||
-            walletIds.length === 0 ||
-            walletIds.length > 1000) {
+        if (!Array.isArray(walletIds) || walletIds.length === 0 || walletIds.length > 1000) {
             return res.status(400).json({
                 success: false,
                 message: "Between 1 and 1000 wallet IDs are required",
             });
         }
-        if (walletIds.some(id => typeof id !== "string" ||
-            !/^[a-fA-F0-9]{24}$/.test(id))) {
+        if (walletIds.some((id) => typeof id !== "string" || !/^[a-fA-F0-9]{24}$/.test(id))) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid wallet ID",
             });
         }
-        const uniqueWalletIds = [
-            ...new Set(walletIds.map(id => id.toLowerCase())),
-        ];
+        const uniqueWalletIds = [...new Set(walletIds.map((id) => id.toLowerCase()))];
         const wallets = await Wallet.find({
             _id: {
-                $in: uniqueWalletIds.map(id => new Types.ObjectId(id)),
+                $in: uniqueWalletIds.map((id) => new Types.ObjectId(id)),
             },
         })
             .select([
@@ -176,22 +165,15 @@ export async function exportAdminWalletsCsv(req, res) {
         })
             .maxTimeMS(15000)
             .lean();
-        if (wallets.length !==
-            uniqueWalletIds.length) {
+        if (wallets.length !== uniqueWalletIds.length) {
             return res.status(404).json({
                 success: false,
                 message: "One or more wallets are unavailable for export",
             });
         }
-        const walletMap = new Map(wallets.map(wallet => [
-            wallet._id.toString(),
-            wallet,
-        ]));
+        const walletMap = new Map(wallets.map((wallet) => [wallet._id.toString(), wallet]));
         const numericValue = (value) => {
-            return typeof value === "number" &&
-                Number.isFinite(value)
-                ? value
-                : null;
+            return typeof value === "number" && Number.isFinite(value) ? value : null;
         };
         const headers = [
             "walletId",
@@ -204,7 +186,7 @@ export async function exportAdminWalletsCsv(req, res) {
             "currency",
             "status",
         ];
-        const rows = uniqueWalletIds.map(id => {
+        const rows = uniqueWalletIds.map((id) => {
             const wallet = walletMap.get(id);
             return [
                 wallet._id.toString(),
@@ -215,26 +197,19 @@ export async function exportAdminWalletsCsv(req, res) {
                 numericValue(wallet.lifetimeCredits),
                 numericValue(wallet.lifetimeDebits),
                 wallet.currency,
-                wallet.isActive
-                    ? "Active"
-                    : "Inactive",
+                wallet.isActive ? "Active" : "Inactive",
             ]
                 .map(escapeCsv)
                 .join(",");
         });
-        const csv = [
-            headers.map(escapeCsv).join(","),
-            ...rows,
-        ].join("\r\n");
+        const csv = [headers.map(escapeCsv).join(","), ...rows].join("\r\n");
         const date = new Date().toISOString().slice(0, 10);
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="wallets-${date}.csv"`);
         res.setHeader("Cache-Control", "private, no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("X-Export-Count", String(rows.length));
-        return res
-            .status(200)
-            .send("\uFEFF" + csv);
+        return res.status(200).send("\uFEFF" + csv);
     }
     catch (error) {
         console.error("Admin wallet export failed", error);
@@ -257,16 +232,14 @@ export async function getAdminWallet(req, res) {
 }
 export async function getAdminWalletHistory(req, res) {
     try {
-        const wallet = await Wallet.findById(req.params.walletId)
-            .select("_id")
-            .lean();
+        const wallet = await Wallet.findById(req.params.walletId).select("_id").lean();
         if (!wallet) {
             return res.status(404).json({
                 success: false,
                 message: "Wallet not found",
             });
         }
-        const { page, limit, } = pagination(req);
+        const { page, limit } = pagination(req);
         const skip = (page - 1) * limit;
         // Mandatory wallet scope.
         const filter = {
@@ -291,15 +264,13 @@ export async function getAdminWalletHistory(req, res) {
                 filter.$or = clauses;
             }
             else {
-                filter.$or =
-                    await buildTransactionSearch(term, false);
+                filter.$or = await buildTransactionSearch(term, false);
             }
         }
         const [data, total] = withdrawals
             ? await Promise.all([
                 WithdrawalRequest.find(filter)
-                    .select("_id amount status requestedAt " +
-                    "paidAt paymentReference createdAt")
+                    .select("_id amount status requestedAt " + "paidAt paymentReference createdAt")
                     .sort({
                     createdAt: -1,
                     _id: -1,
@@ -341,21 +312,16 @@ export async function getAdminWalletHistory(req, res) {
 const ledgerFields = "_id walletId ownerId ownerRole type direction amount balanceBefore balanceAfter bookingId withdrawalRequestId familyResearchRequestId reference description createdBy createdAt";
 export async function listAdminTransactions(req, res) {
     try {
-        const { page, limit, } = pagination(req);
+        const { page, limit } = pagination(req);
         const filter = {};
-        for (const key of [
-            "ownerRole",
-            "type",
-            "direction",
-        ]) {
+        for (const key of ["ownerRole", "type", "direction"]) {
             if (typeof req.query[key] === "string") {
                 filter[key] = req.query[key];
             }
         }
         const term = readSearchTerm(req);
         if (term) {
-            filter.$or =
-                await buildTransactionSearch(term, true);
+            filter.$or = await buildTransactionSearch(term, true);
         }
         const [data, total] = await Promise.all([
             WalletTransaction.find(filter)
@@ -393,8 +359,7 @@ export async function exportAdminTransactionsCsv(req, res) {
                 message: "Between 1 and 1000 transaction IDs are required",
             });
         }
-        if (transactionIds.some(id => typeof id !== "string" ||
-            !/^[a-fA-F0-9]{24}$/.test(id))) {
+        if (transactionIds.some((id) => typeof id !== "string" || !/^[a-fA-F0-9]{24}$/.test(id))) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid transaction ID",
@@ -405,7 +370,7 @@ export async function exportAdminTransactionsCsv(req, res) {
         ];
         const transactions = await WalletTransaction.find({
             _id: {
-                $in: uniqueTransactionIds.map(id => new Types.ObjectId(id)),
+                $in: uniqueTransactionIds.map((id) => new Types.ObjectId(id)),
             },
         })
             .select([
@@ -426,22 +391,15 @@ export async function exportAdminTransactionsCsv(req, res) {
         })
             .maxTimeMS(15000)
             .lean();
-        if (transactions.length !==
-            uniqueTransactionIds.length) {
+        if (transactions.length !== uniqueTransactionIds.length) {
             return res.status(404).json({
                 success: false,
                 message: "One or more transactions are unavailable for export",
             });
         }
-        const transactionMap = new Map(transactions.map(transaction => [
-            transaction._id.toString(),
-            transaction,
-        ]));
+        const transactionMap = new Map(transactions.map((transaction) => [transaction._id.toString(), transaction]));
         const numericValue = (value) => {
-            return typeof value === "number" &&
-                Number.isFinite(value)
-                ? value
-                : null;
+            return typeof value === "number" && Number.isFinite(value) ? value : null;
         };
         const headers = [
             "id",
@@ -455,7 +413,7 @@ export async function exportAdminTransactionsCsv(req, res) {
             "reference",
             "createdAt",
         ];
-        const rows = uniqueTransactionIds.map(id => {
+        const rows = uniqueTransactionIds.map((id) => {
             const transaction = transactionMap.get(id);
             return [
                 transaction._id.toString(),
@@ -472,19 +430,14 @@ export async function exportAdminTransactionsCsv(req, res) {
                 .map(escapeCsv)
                 .join(",");
         });
-        const csv = [
-            headers.map(escapeCsv).join(","),
-            ...rows,
-        ].join("\r\n");
+        const csv = [headers.map(escapeCsv).join(","), ...rows].join("\r\n");
         const date = new Date().toISOString().slice(0, 10);
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="wallet-transactions-${date}.csv"`);
         res.setHeader("Cache-Control", "private, no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("X-Export-Count", String(rows.length));
-        return res
-            .status(200)
-            .send("\uFEFF" + csv);
+        return res.status(200).send("\uFEFF" + csv);
     }
     catch (error) {
         console.error("Admin wallet transaction export failed", error);
@@ -496,7 +449,10 @@ export async function exportAdminTransactionsCsv(req, res) {
 }
 export async function getAdminTransaction(req, res) {
     try {
-        const data = await WalletTransaction.findById(req.params.transactionId).select(ledgerFields).populate("ownerId", ownerFields).lean();
+        const data = await WalletTransaction.findById(req.params.transactionId)
+            .select(ledgerFields)
+            .populate("ownerId", ownerFields)
+            .lean();
         if (!data)
             return res.status(404).json({ success: false, message: "Transaction not found" });
         return res.json({ success: true, data });

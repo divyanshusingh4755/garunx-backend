@@ -3,15 +3,29 @@ import { ServiceService } from "../services/service.service.js";
 import { ServiceDiagnosticsEngine } from "../services/diagnostic-engine.service.js";
 
 const getStatusCode = (error: any): number => {
-  if (typeof error?.statusCode === "number") { return error.statusCode; }
-  if (error?.name === "ValidationError") { return 400; }
-  if (error?.code === 11000) { return 409; }
+  if (typeof error?.statusCode === "number") {
+    return error.statusCode;
+  }
+  if (error?.name === "ValidationError") {
+    return 400;
+  }
+  if (error?.code === 11000) {
+    return 409;
+  }
   return 500;
 };
 
 export const createService = async (req: Request, res: Response) => {
   try {
-    const { name, shortDescription, fullDescription, categoryId, thumbnailImage, bannerImage, commissionPercentage } = req.body;
+    const {
+      name,
+      shortDescription,
+      fullDescription,
+      categoryId,
+      thumbnailImage,
+      bannerImage,
+      commissionPercentage,
+    } = req.body;
 
     const service = await ServiceService.createService({
       name,
@@ -55,7 +69,11 @@ export const toggleServiceStatus = async (req: Request, res: Response) => {
   try {
     const { isActive, confirmed = false } = req.body;
 
-    const result = await ServiceService.toggleServiceStatus(req.params.serviceId as string, isActive, confirmed);
+    const result = await ServiceService.toggleServiceStatus(
+      req.params.serviceId as string,
+      isActive,
+      confirmed,
+    );
 
     if (result.requiresConfirmation) {
       return res.status(200).json({
@@ -99,8 +117,20 @@ export const getServicesByLocation = async (req: Request, res: Response) => {
   try {
     const { cityIds, categoryIds, searchTerm, limit, page, sortBy, sortOrder } = req.query;
 
-    const cityIdArray = typeof cityIds === "string" ? cityIds.split(",").map((id) => id.trim()).filter(Boolean) : undefined;
-    const categoryIdArray = typeof categoryIds === "string" ? categoryIds.split(",").map((id) => id.trim()).filter(Boolean) : undefined;
+    const cityIdArray =
+      typeof cityIds === "string"
+        ? cityIds
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean)
+        : undefined;
+    const categoryIdArray =
+      typeof categoryIds === "string"
+        ? categoryIds
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean)
+        : undefined;
 
     const result = await ServiceService.getServicesByLocation({
       ...(typeof searchTerm === "string" && { searchTerm: searchTerm.trim() }),
@@ -113,8 +143,8 @@ export const getServicesByLocation = async (req: Request, res: Response) => {
 
       sortBy: typeof sortBy === "string" ? sortBy : "name",
       sortOrder: sortOrder === "asc" || sortOrder === "desc" ? sortOrder : "asc",
-      ...(cityIdArray !== undefined && { cityIds: cityIdArray, }),
-      ...(categoryIdArray !== undefined && { categoryIds: categoryIdArray, }),
+      ...(cityIdArray !== undefined && { cityIds: cityIdArray }),
+      ...(categoryIdArray !== undefined && { categoryIds: categoryIdArray }),
     });
 
     return res.status(200).json({
@@ -165,20 +195,31 @@ export const getAllServices = async (req: Request, res: Response) => {
 
 export const getAllServicesAdmin = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, categoryId, locationId, limit, page, isActive, isComplete, sortBy, sortOrder } = req.query;
+    const {
+      searchTerm,
+      categoryId,
+      locationId,
+      limit,
+      page,
+      isActive,
+      isComplete,
+      sortBy,
+      sortOrder,
+    } = req.query;
     const activeStatus = isActive === "true" ? true : isActive === "false" ? false : undefined;
-    const completeStatus = isComplete === "true" ? true : isComplete === "false" ? false : undefined;
+    const completeStatus =
+      isComplete === "true" ? true : isComplete === "false" ? false : undefined;
 
     const result = await ServiceService.findServices({
       limit: limit ? Number(limit) : 20,
       page: page ? Number(page) : 1,
       sortBy: typeof sortBy === "string" ? sortBy : "name",
       sortOrder: sortOrder === "asc" || sortOrder === "desc" ? sortOrder : "asc",
-      ...(typeof searchTerm === "string" && { searchTerm, }),
-      ...(typeof categoryId === "string" && { categoryId, }),
-      ...(typeof locationId === "string" && { locationId, }),
-      ...(activeStatus !== undefined && { isActive: activeStatus, }),
-      ...(completeStatus !== undefined && { isComplete: completeStatus, }),
+      ...(typeof searchTerm === "string" && { searchTerm }),
+      ...(typeof categoryId === "string" && { categoryId }),
+      ...(typeof locationId === "string" && { locationId }),
+      ...(activeStatus !== undefined && { isActive: activeStatus }),
+      ...(completeStatus !== undefined && { isComplete: completeStatus }),
     });
 
     return res.status(200).json({
@@ -191,16 +232,17 @@ export const getAllServicesAdmin = async (req: Request, res: Response) => {
   } catch (error: any) {
     return res.status(getStatusCode(error)).json({
       success: false,
-      message:
-        error.message ||
-        "Failed to fetch services",
+      message: error.message || "Failed to fetch services",
     });
   }
 };
 
 export const updateServiceLocations = async (req: Request, res: Response) => {
   try {
-    const result = await ServiceService.updateServiceLocations(req.params.id as string, req.body.locations);
+    const result = await ServiceService.updateServiceLocations(
+      req.params.id as string,
+      req.body.locations,
+    );
 
     return res.status(200).json(result);
   } catch (error: any) {
@@ -213,7 +255,10 @@ export const updateServiceLocations = async (req: Request, res: Response) => {
 
 export const removeServiceLocation = async (req: Request, res: Response) => {
   try {
-    const result = await ServiceService.removeServiceLocation(req.params.id as string, req.params.locationId as string);
+    const result = await ServiceService.removeServiceLocation(
+      req.params.id as string,
+      req.params.locationId as string,
+    );
 
     return res.status(200).json(result);
   } catch (error: any) {
@@ -239,7 +284,10 @@ export const updateServiceTiers = async (req: Request, res: Response) => {
 
 export const removeServiceTier = async (req: Request, res: Response) => {
   try {
-    const result = await ServiceService.removeServiceTier(req.params.id as string, req.params.tierId as string);
+    const result = await ServiceService.removeServiceTier(
+      req.params.id as string,
+      req.params.tierId as string,
+    );
 
     return res.status(200).json(result);
   } catch (error: any) {
@@ -250,7 +298,7 @@ export const removeServiceTier = async (req: Request, res: Response) => {
   }
 };
 
-export const getFullServiceAdmin = async (req: Request, res: Response,) => {
+export const getFullServiceAdmin = async (req: Request, res: Response) => {
   try {
     const data = await ServiceService.getFullServiceAdmin(req.params.serviceId as string);
 
@@ -284,7 +332,10 @@ export const getFullService = async (req: Request, res: Response) => {
 
 export const getFullServiceByCities = async (req: Request, res: Response) => {
   try {
-    const data = await ServiceService.getFullServiceByCities(req.params.serviceId as string, req.body.cityIds);
+    const data = await ServiceService.getFullServiceByCities(
+      req.params.serviceId as string,
+      req.body.cityIds,
+    );
 
     return res.status(200).json({
       success: true,
@@ -334,7 +385,7 @@ export const exportServicesCsv = async (req: Request, res: Response) => {
       });
     }
 
-    return res.status(getStatusCode(error),).json({
+    return res.status(getStatusCode(error)).json({
       success: false,
       message: error.message || "Failed to export services",
     });

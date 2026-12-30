@@ -13,9 +13,7 @@ const familyResearchConfigSchema = new Schema({
         required: true,
         min: 1,
         validate: {
-            validator: (value) => Number.isFinite(value) &&
-                Math.abs(value * 100 -
-                    Math.round(value * 100)) < 0.000001,
+            validator: (value) => Number.isFinite(value) && Math.abs(value * 100 - Math.round(value * 100)) < 0.000001,
             message: "Price must have at most two decimal places",
         },
     },

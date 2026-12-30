@@ -2,9 +2,15 @@ import type { Request, Response } from "express";
 import { SubServiceComponentService } from "../services/subservices.service.js";
 
 const getStatusCode = (error: any): number => {
-  if (typeof error?.statusCode === "number") { return error.statusCode; }
-  if (error?.name === "ValidationError") { return 400; }
-  if (error?.code === 11000) { return 409; }
+  if (typeof error?.statusCode === "number") {
+    return error.statusCode;
+  }
+  if (error?.name === "ValidationError") {
+    return 400;
+  }
+  if (error?.code === 11000) {
+    return 409;
+  }
   return 500;
 };
 
@@ -35,7 +41,10 @@ export const createSubServiceComponent = async (req: Request, res: Response) => 
 
 export const updateSubServiceComponent = async (req: Request, res: Response) => {
   try {
-    const result = await SubServiceComponentService.updateSubServiceComponent(req.params.id as string, req.body);
+    const result = await SubServiceComponentService.updateSubServiceComponent(
+      req.params.id as string,
+      req.body,
+    );
 
     return res.status(200).json({
       success: true,
@@ -112,7 +121,9 @@ export const getAllSubServiceComponentsAdmin = async (req: Request, res: Respons
 
 export const getSubServiceComponentById = async (req: Request, res: Response) => {
   try {
-    const subServiceComponent = await SubServiceComponentService.getSubServiceComponentById(req.params.id as string);
+    const subServiceComponent = await SubServiceComponentService.getSubServiceComponentById(
+      req.params.id as string,
+    );
 
     return res.status(200).json({
       success: true,
@@ -130,7 +141,10 @@ export const toggleSubServiceComponent = async (req: Request, res: Response) => 
   try {
     const { status } = req.body;
 
-    const subServiceComponent = await SubServiceComponentService.toggleSubServiceComponent(req.params.id as string, status);
+    const subServiceComponent = await SubServiceComponentService.toggleSubServiceComponent(
+      req.params.id as string,
+      status,
+    );
 
     return res.status(200).json({
       success: true,

@@ -7,7 +7,9 @@ import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { escapeCsv } from "../utils/csv.js";
 export class FAQService {
     static async invalidateFaqCache(faqId) {
-        const operations = [RedisCacheService.deleteByPattern(CacheKeys.faqListPattern()),];
+        const operations = [
+            RedisCacheService.deleteByPattern(CacheKeys.faqListPattern()),
+        ];
         if (faqId) {
             operations.push(RedisCacheService.delete(CacheKeys.faqDetail(faqId)));
         }
@@ -39,7 +41,7 @@ export class FAQService {
         if (!faq) {
             throw new Error("FAQ not found");
         }
-        for (const [field, value,] of Object.entries(updateData)) {
+        for (const [field, value] of Object.entries(updateData)) {
             faq.set(field, value);
         }
         const updatedFaq = await faq.save();
@@ -85,10 +87,26 @@ export class FAQService {
         const safePage = Number.isInteger(page) && page > 0 ? page : 1;
         const normalizedSearch = searchTerm?.trim();
         const isTextSearch = Boolean(normalizedSearch && normalizedSearch.length > 4);
-        const allowedSortFields = new Set(["displayOrder", "createdAt", "updatedAt", "name", "faqType", "isActive", "relevance",]);
+        const allowedSortFields = new Set([
+            "displayOrder",
+            "createdAt",
+            "updatedAt",
+            "name",
+            "faqType",
+            "isActive",
+            "relevance",
+        ]);
         const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "displayOrder";
         const effectiveSortBy = safeSortBy === "relevance" && !isTextSearch ? "displayOrder" : safeSortBy;
-        const cacheKey = CacheKeys.faqList({ searchTerm: normalizedSearch, faqType, limit: safeLimit, page: safePage, isActive, sortBy: effectiveSortBy, sortOrder });
+        const cacheKey = CacheKeys.faqList({
+            searchTerm: normalizedSearch,
+            faqType,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            sortBy: effectiveSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.FAQ_LIST,
@@ -126,12 +144,16 @@ export class FAQService {
                     _id: -1,
                 };
                 try {
-                    const [data, total,] = await Promise.all([
+                    const [data, total] = await Promise.all([
                         FAQ.find(query, projection).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
                         FAQ.countDocuments(query),
                     ]);
                     return {
-                        data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit),
+                        data,
+                        total,
+                        page: safePage,
+                        limit: safeLimit,
+                        totalPages: Math.ceil(total / safeLimit),
                     };
                 }
                 catch (error) {
@@ -148,7 +170,7 @@ export class FAQService {
         if (faqIds.length > 1000) {
             throw new Error("A maximum of 1000 FAQs can be exported at once");
         }
-        const uniqueFaqIds = [...new Set(faqIds),];
+        const uniqueFaqIds = [...new Set(faqIds)];
         for (const faqId of uniqueFaqIds) {
             if (!Types.ObjectId.isValid(faqId)) {
                 throw new Error("Invalid FAQ ID");
@@ -158,13 +180,27 @@ export class FAQService {
         const faqs = await FAQ.find({
             _id: { $in: faqObjectIds },
             ...(queryReasons ? { faqType: { $in: ["User_Query", "Coordinator_Query"] } } : {}),
-        }).select(["version", "name", "question", "answer", "faqType", "isActive", "displayOrder", "createdAt", "updatedAt",].join(" ")).lean();
+        })
+            .select([
+            "version",
+            "name",
+            "question",
+            "answer",
+            "faqType",
+            "isActive",
+            "displayOrder",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
+            .lean();
         if (faqs.length === 0) {
             throw new Error("No FAQs found for export");
         }
         // Preserve the same order in which IDs were received from frontend.
-        const faqMap = new Map(faqs.map((faq) => [faq._id.toString(), faq,]));
-        const orderedFaqs = uniqueFaqIds.map((faqId) => faqMap.get(faqId)).filter((faq) => Boolean(faq));
+        const faqMap = new Map(faqs.map((faq) => [faq._id.toString(), faq]));
+        const orderedFaqs = uniqueFaqIds
+            .map((faqId) => faqMap.get(faqId))
+            .filter((faq) => Boolean(faq));
         const formatDate = (value) => {
             if (!value) {
                 return "";
@@ -175,9 +211,56 @@ export class FAQService {
             }
             return date.toISOString();
         };
-        const headers = queryReasons ? ["FAQ ID", "Version", "Query Reason", "FAQ Type", "Active", "Display Order", "Created At", "Updated At"] : ["FAQ ID", "Version", "Name", "Question", "Answer", "FAQ Type", "Active", "Display Order", "Created At", "Updated At",];
-        const rows = orderedFaqs.map((faq) => queryReasons ? [faq._id.toString(), faq.version, faq.name || faq.question, faq.faqType, faq.isActive, faq.displayOrder, formatDate(faq.createdAt), formatDate(faq.updatedAt)] : [faq._id.toString(), faq.version, faq.name, faq.question, faq.answer, faq.faqType, faq.isActive, faq.displayOrder, formatDate(faq.createdAt), formatDate(faq.updatedAt),]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(",")),].join("\n");
+        const headers = queryReasons
+            ? [
+                "FAQ ID",
+                "Version",
+                "Query Reason",
+                "FAQ Type",
+                "Active",
+                "Display Order",
+                "Created At",
+                "Updated At",
+            ]
+            : [
+                "FAQ ID",
+                "Version",
+                "Name",
+                "Question",
+                "Answer",
+                "FAQ Type",
+                "Active",
+                "Display Order",
+                "Created At",
+                "Updated At",
+            ];
+        const rows = orderedFaqs.map((faq) => queryReasons
+            ? [
+                faq._id.toString(),
+                faq.version,
+                faq.name || faq.question,
+                faq.faqType,
+                faq.isActive,
+                faq.displayOrder,
+                formatDate(faq.createdAt),
+                formatDate(faq.updatedAt),
+            ]
+            : [
+                faq._id.toString(),
+                faq.version,
+                faq.name,
+                faq.question,
+                faq.answer,
+                faq.faqType,
+                faq.isActive,
+                faq.displayOrder,
+                formatDate(faq.createdAt),
+                formatDate(faq.updatedAt),
+            ]);
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: orderedFaqs.length };
     }
 }

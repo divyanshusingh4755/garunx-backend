@@ -5,7 +5,11 @@ import { safeFailureCode } from "./emailAuditPolicy.js";
 export class EmailDeliveryError extends Error {
     statusCode = 503;
     emailFailureCode;
-    constructor(emailFailureCode = "SMTP_UNKNOWN") { super("Email delivery is temporarily unavailable. Please try again."); this.name = "EmailDeliveryError"; this.emailFailureCode = emailFailureCode; }
+    constructor(emailFailureCode = "SMTP_UNKNOWN") {
+        super("Email delivery is temporarily unavailable. Please try again.");
+        this.name = "EmailDeliveryError";
+        this.emailFailureCode = emailFailureCode;
+    }
 }
 let transporter;
 function getTransporter() {
@@ -14,17 +18,29 @@ function getTransporter() {
     const { SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_SECURE } = process.env;
     const port = Number(process.env.SMTP_PORT ?? 587);
     const secure = SMTP_SECURE === undefined ? port === 465 : SMTP_SECURE === "true";
-    if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !Number.isInteger(port) || port < 1 || port > 65535 ||
+    if (!SMTP_HOST ||
+        !SMTP_USER ||
+        !SMTP_PASS ||
+        !Number.isInteger(port) ||
+        port < 1 ||
+        port > 65535 ||
         (SMTP_SECURE !== undefined && !["true", "false"].includes(SMTP_SECURE))) {
         throw new EmailDeliveryError("SMTP_CONFIG");
     }
     transporter = nodemailer.createTransport({
-        host: SMTP_HOST, port, secure, requireTLS: !secure,
+        host: SMTP_HOST,
+        port,
+        secure,
+        requireTLS: !secure,
         auth: { user: SMTP_USER, pass: SMTP_PASS },
-        connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000,
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 20_000,
         tls: { minVersion: "TLSv1.2", rejectUnauthorized: true },
-        logger: false, debug: false,
-        disableFileAccess: true, disableUrlAccess: true,
+        logger: false,
+        debug: false,
+        disableFileAccess: true,
+        disableUrlAccess: true,
     });
     return transporter;
 }
@@ -45,11 +61,15 @@ export class EmailService {
     }
     static async sendEmail({ to, subject, html, text, auditKind = "DIRECT" }) {
         const context = emailAuditContext.getStore();
-        const audit = context ? null : await import("../services/email-delivery-audit.service.js").catch(() => null);
+        const audit = context
+            ? null
+            : await import("../services/email-delivery-audit.service.js").catch(() => null);
         const log = audit ? await audit.beginDirectEmail(auditKind) : null;
         try {
             // Single mailbox only: no lists, address objects, display names, or header controls.
-            if (typeof to !== "string" || to.length > 254 || !/^[^\s@<>,;:"\\]+@[^\s@<>,;:"\\]+\.[^\s@<>,;:"\\]+$/.test(to)) {
+            if (typeof to !== "string" ||
+                to.length > 254 ||
+                !/^[^\s@<>,;:"\\]+@[^\s@<>,;:"\\]+\.[^\s@<>,;:"\\]+$/.test(to)) {
                 throw new Error("A valid email recipient is required");
             }
             if (typeof subject !== "string" || !subject.trim() || /[\r\n]/.test(subject) || !html)
@@ -58,7 +78,10 @@ export class EmailService {
                 try {
                     const info = await getTransporter().sendMail({
                         from: process.env.SMTP_FROM || process.env.SMTP_USER,
-                        to, subject, html, ...(text !== undefined && { text }),
+                        to,
+                        subject,
+                        html,
+                        ...(text !== undefined && { text }),
                     });
                     if (!info.accepted?.length || info.rejected?.length)
                         throw new EmailDeliveryError("SMTP_REJECTED");
@@ -99,9 +122,14 @@ export class EmailService {
             throw new Error("Invalid verification code");
         const title = purpose === "register" ? "Verify your email address" : "Reset your password";
         return this.sendExternalEmail(to, "GarunX – " + title, {
-            title, code: otp,
+            title,
+            code: otp,
             paragraphs: [
-                "Use this code to " + (purpose === "register" ? "verify" : "reset the password for") + " your " + role + " account.",
+                "Use this code to " +
+                    (purpose === "register" ? "verify" : "reset the password for") +
+                    " your " +
+                    role +
+                    " account.",
                 "This code expires in 15 minutes and can only be used once. Do not share it with anyone.",
                 "If you did not request this, you can ignore this email.",
             ],

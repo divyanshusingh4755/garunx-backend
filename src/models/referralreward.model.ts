@@ -83,7 +83,10 @@ referralRewardSchema.pre("validate", function () {
   }
 });
 
-referralRewardSchema.index({ referredUserId: 1 }, { unique: true, name: "UniqueReferralRewardPerReferredUser" });
+referralRewardSchema.index(
+  { referredUserId: 1 },
+  { unique: true, name: "UniqueReferralRewardPerReferredUser" },
+);
 referralRewardSchema.index({ referrerUserId: 1, createdAt: -1 });
 referralRewardSchema.index({ referredUserId: 1, createdAt: -1 });
 

@@ -2,16 +2,33 @@ import type { Request, Response } from "express";
 import { LocationService } from "../services/location.service.js";
 
 const getStatusCode = (error: any): number => {
-  if (typeof error?.statusCode === "number") { return error.statusCode; }
-  if (error?.name === "ValidationError") { return 400; }
-  if (error?.code === 11000) { return 409; }
+  if (typeof error?.statusCode === "number") {
+    return error.statusCode;
+  }
+  if (error?.name === "ValidationError") {
+    return 400;
+  }
+  if (error?.code === 11000) {
+    return 409;
+  }
   return 500;
 };
 
 export const createLocation = async (req: Request, res: Response) => {
   try {
-    const { name, country, stateId, cityId, fullAddress, pincode, image, description, location } = req.body;
-    const result = await LocationService.createLocation({ name, country, stateId, cityId, fullAddress, pincode, image, description, location });
+    const { name, country, stateId, cityId, fullAddress, pincode, image, description, location } =
+      req.body;
+    const result = await LocationService.createLocation({
+      name,
+      country,
+      stateId,
+      cityId,
+      fullAddress,
+      pincode,
+      image,
+      description,
+      location,
+    });
 
     return res.status(201).json({
       success: true,
@@ -45,7 +62,17 @@ export const updateLocation = async (req: Request, res: Response) => {
 
 export const getAllLocation = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit, page, sortBy, sortOrder } = req.query;
+    const {
+      searchTerm,
+      countryFilter,
+      stateIdFilter,
+      cityIdFilter,
+      pincodeFilter,
+      limit,
+      page,
+      sortBy,
+      sortOrder,
+    } = req.query;
 
     const result = await LocationService.findLocation({
       limit: limit ? Number(limit) : 40,
@@ -136,7 +163,18 @@ export const getLocationIds = async (req: Request, res: Response) => {
 
 export const getAllLocationsAdmin = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit, page, isActive, sortBy, sortOrder } = req.query;
+    const {
+      searchTerm,
+      countryFilter,
+      stateIdFilter,
+      cityIdFilter,
+      pincodeFilter,
+      limit,
+      page,
+      isActive,
+      sortBy,
+      sortOrder,
+    } = req.query;
     const activeStatus = isActive === "true" ? true : isActive === "false" ? false : undefined;
 
     const result = await LocationService.findLocation({
@@ -183,10 +221,9 @@ export const exportLocationsCsv = async (req: Request, res: Response) => {
       });
     }
 
-    return res.status(
-      getStatusCode(error)).json({
-        success: false,
-        message: error.message || "Failed to export locations"
-      });
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error.message || "Failed to export locations",
+    });
   }
 };

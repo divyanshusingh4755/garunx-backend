@@ -7,33 +7,21 @@ function filters(req) {
     const filter = {};
     const andConditions = [];
     // Existing exact-match filters.
-    for (const key of [
-        "actorId",
-        "actorRole",
-        "action",
-        "resourceType",
-        "outcome",
-    ]) {
-        if (typeof q[key] === "string" &&
-            q[key]) {
+    for (const key of ["actorId", "actorRole", "action", "resourceType", "outcome"]) {
+        if (typeof q[key] === "string" && q[key]) {
             filter[key] = q[key];
         }
     }
     // Category must not overwrite exact action.
-    if (typeof q.category === "string" &&
-        q.category) {
+    if (typeof q.category === "string" && q.category) {
         andConditions.push({
             action: {
-                $regex: "^" +
-                    escapeRegex(q.category) +
-                    "\\.",
+                $regex: "^" + escapeRegex(q.category) + "\\.",
             },
         });
     }
     // Search across existing audit fields.
-    const searchTerm = typeof q.search === "string"
-        ? q.search.trim()
-        : "";
+    const searchTerm = typeof q.search === "string" ? q.search.trim() : "";
     if (searchTerm) {
         const term = escapeRegex(searchTerm);
         const searchConditions = [
@@ -41,7 +29,7 @@ function filters(req) {
             "resourceType",
             "resourceId",
             "requestId",
-        ].map(key => ({
+        ].map((key) => ({
             [key]: {
                 $regex: term,
                 $options: "i",
@@ -59,13 +47,10 @@ function filters(req) {
     if (q.from || q.to) {
         filter.occurredAt = {};
         if (q.from) {
-            filter.occurredAt.$gte =
-                new Date(String(q.from));
+            filter.occurredAt.$gte = new Date(String(q.from));
         }
         if (q.to) {
-            filter.occurredAt.$lt =
-                new Date(new Date(String(q.to)).getTime() +
-                    86400000);
+            filter.occurredAt.$lt = new Date(new Date(String(q.to)).getTime() + 86400000);
         }
     }
     if (andConditions.length > 0) {
@@ -76,20 +61,34 @@ function filters(req) {
 export async function listAuditLogs(req, res) {
     try {
         const page = Number(req.query.page || 1), limit = Number(req.query.limit || 17), filter = filters(req);
-        const [data, total] = await Promise.all([AuditLog.find(filter).select(fields).sort({ occurredAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).maxTimeMS(5000).lean(), AuditLog.countDocuments(filter).maxTimeMS(5000)]);
+        const [data, total] = await Promise.all([
+            AuditLog.find(filter)
+                .select(fields)
+                .sort({ occurredAt: -1, _id: -1 })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .maxTimeMS(5000)
+                .lean(),
+            AuditLog.countDocuments(filter).maxTimeMS(5000),
+        ]);
         res.set("Cache-Control", "no-store").json({ success: true, data, total, page, limit });
     }
     catch {
         res.status(500).json({ success: false, message: "Unable to load audit logs" });
     }
 }
-export async function getAuditLog(req, res) { try {
-    const data = await AuditLog.findById(req.params.id).select(fields).lean();
-    res.set("Cache-Control", "no-store").status(data ? 200 : 404).json({ success: !!data, data });
+export async function getAuditLog(req, res) {
+    try {
+        const data = await AuditLog.findById(req.params.id).select(fields).lean();
+        res
+            .set("Cache-Control", "no-store")
+            .status(data ? 200 : 404)
+            .json({ success: !!data, data });
+    }
+    catch {
+        res.status(500).json({ success: false, message: "Unable to load audit log" });
+    }
 }
-catch {
-    res.status(500).json({ success: false, message: "Unable to load audit log" });
-} }
 export async function exportAuditLogs(req, res) {
     try {
         const data = await AuditLog.find({
@@ -107,13 +106,9 @@ export async function exportAuditLogs(req, res) {
         const keys = fields.split(" ");
         const csv = [
             keys.map(escapeCsv).join(","),
-            ...data.map(row => keys.map(key => escapeCsv(row[key])).join(",")),
+            ...data.map((row) => keys.map((key) => escapeCsv(row[key])).join(",")),
         ].join("\r\n");
-        res
-            .set("Cache-Control", "no-store")
-            .attachment("audit-logs.csv")
-            .type("text/csv")
-            .send(csv);
+        res.set("Cache-Control", "no-store").attachment("audit-logs.csv").type("text/csv").send(csv);
     }
     catch {
         res.status(500).json({

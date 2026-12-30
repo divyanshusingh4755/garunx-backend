@@ -2,9 +2,15 @@ import type { Request, Response } from "express";
 import { ServiceComponentService } from "../services/servicecomponent.service.js";
 
 const getStatusCode = (error: any): number => {
-  if (typeof error?.statusCode === "number") { return error.statusCode; }
-  if (error?.name === "ValidationError") { return 400; }
-  if (error?.code === 11000) { return 409; }
+  if (typeof error?.statusCode === "number") {
+    return error.statusCode;
+  }
+  if (error?.name === "ValidationError") {
+    return 400;
+  }
+  if (error?.code === 11000) {
+    return 409;
+  }
   return 500;
 };
 
@@ -36,7 +42,10 @@ export const replaceServiceComponents = async (req: Request, res: Response) => {
 
 export const getComponentsByServiceAndTier = async (req: Request, res: Response) => {
   try {
-    const data = await ServiceComponentService.getComponentsByServiceAndTier(req.params.serviceId as string, req.params.tierId as string);
+    const data = await ServiceComponentService.getComponentsByServiceAndTier(
+      req.params.serviceId as string,
+      req.params.tierId as string,
+    );
 
     return res.status(200).json({
       success: true,

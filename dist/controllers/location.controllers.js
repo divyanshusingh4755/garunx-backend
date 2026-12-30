@@ -14,7 +14,17 @@ const getStatusCode = (error) => {
 export const createLocation = async (req, res) => {
     try {
         const { name, country, stateId, cityId, fullAddress, pincode, image, description, location } = req.body;
-        const result = await LocationService.createLocation({ name, country, stateId, cityId, fullAddress, pincode, image, description, location });
+        const result = await LocationService.createLocation({
+            name,
+            country,
+            stateId,
+            cityId,
+            fullAddress,
+            pincode,
+            image,
+            description,
+            location,
+        });
         return res.status(201).json({
             success: true,
             message: "Location created successfully",
@@ -46,7 +56,7 @@ export const updateLocation = async (req, res) => {
 };
 export const getAllLocation = async (req, res) => {
     try {
-        const { searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit, page, sortBy, sortOrder } = req.query;
+        const { searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit, page, sortBy, sortOrder, } = req.query;
         const result = await LocationService.findLocation({
             limit: limit ? Number(limit) : 40,
             page: page ? Number(page) : 1,
@@ -130,7 +140,7 @@ export const getLocationIds = async (req, res) => {
 };
 export const getAllLocationsAdmin = async (req, res) => {
     try {
-        const { searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit, page, isActive, sortBy, sortOrder } = req.query;
+        const { searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit, page, isActive, sortBy, sortOrder, } = req.query;
         const activeStatus = isActive === "true" ? true : isActive === "false" ? false : undefined;
         const result = await LocationService.findLocation({
             limit: limit ? Number(limit) : 40,
@@ -174,7 +184,7 @@ export const exportLocationsCsv = async (req, res) => {
         }
         return res.status(getStatusCode(error)).json({
             success: false,
-            message: error.message || "Failed to export locations"
+            message: error.message || "Failed to export locations",
         });
     }
 };

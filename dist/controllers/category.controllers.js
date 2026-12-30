@@ -48,7 +48,7 @@ export const updateCategory = async (req, res) => {
             type,
             image,
             description,
-            displayOrder
+            displayOrder,
         });
         return res.status(200).json({
             success: true,
@@ -57,7 +57,11 @@ export const updateCategory = async (req, res) => {
         });
     }
     catch (error) {
-        const status = error.message === "Category not found" ? 404 : error.message.includes("already exists") ? 409 : 400;
+        const status = error.message === "Category not found"
+            ? 404
+            : error.message.includes("already exists")
+                ? 409
+                : 400;
         return res.status(status).json({
             success: false,
             message: error.message,
@@ -128,7 +132,7 @@ export const getAllCategories = async (req, res) => {
         const { searchTerm, type, limit, page, sortBy, sortOrder } = req.query;
         const parsedLimit = parsePositiveInteger(limit, 40, 100);
         const parsedPage = parsePositiveInteger(page, 1);
-        const { data, total, page: currentPage, totalPages } = await CategoryService.findCategories(typeof searchTerm === "string" ? searchTerm : undefined, type === "service" || type === "product" ? type : undefined, parsedLimit, parsedPage, 
+        const { data, total, page: currentPage, totalPages, } = await CategoryService.findCategories(typeof searchTerm === "string" ? searchTerm : undefined, type === "service" || type === "product" ? type : undefined, parsedLimit, parsedPage, 
         // Public API must only expose active categories.
         true, typeof sortBy === "string" ? sortBy : "displayOrder", sortOrder === "desc" ? "desc" : "asc");
         return res.status(200).json({
@@ -152,7 +156,7 @@ export const getAllCategoriesAdmin = async (req, res) => {
         const parsedLimit = parsePositiveInteger(limit, 40, 100);
         const parsedPage = parsePositiveInteger(page, 1);
         const activeStatus = isActive === "true" ? true : isActive === "false" ? false : undefined;
-        const { data, total, page: currentPage, totalPages } = await CategoryService.findCategories(typeof searchTerm === "string" ? searchTerm : undefined, type === "service" || type === "product" ? type : undefined, parsedLimit, parsedPage, activeStatus, typeof sortBy === "string" ? sortBy : "displayOrder", sortOrder === "desc" ? "desc" : "asc");
+        const { data, total, page: currentPage, totalPages, } = await CategoryService.findCategories(typeof searchTerm === "string" ? searchTerm : undefined, type === "service" || type === "product" ? type : undefined, parsedLimit, parsedPage, activeStatus, typeof sortBy === "string" ? sortBy : "displayOrder", sortOrder === "desc" ? "desc" : "asc");
         return res.status(200).json({
             success: true,
             data,

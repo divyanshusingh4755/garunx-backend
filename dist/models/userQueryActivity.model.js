@@ -14,12 +14,21 @@ const userQueryActivitySchema = new Schema({
     },
     type: {
         type: String,
-        enum: ["QUERY_CREATED", "REQUESTER_REPLIED", "ADMIN_REPLIED", "STATUS_CHANGED", "ASSIGNED", "PRIORITY_CHANGED", "CATEGORY_CHANGED", "QUERY_DELETED"],
+        enum: [
+            "QUERY_CREATED",
+            "REQUESTER_REPLIED",
+            "ADMIN_REPLIED",
+            "STATUS_CHANGED",
+            "ASSIGNED",
+            "PRIORITY_CHANGED",
+            "CATEGORY_CHANGED",
+            "QUERY_DELETED",
+        ],
         required: true,
         index: true,
     },
     oldValue: { type: Schema.Types.Mixed },
-    newValue: { type: Schema.Types.Mixed, },
+    newValue: { type: Schema.Types.Mixed },
     note: {
         type: String,
         trim: true,

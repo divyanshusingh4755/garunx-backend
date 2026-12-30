@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { Booking } from "../models/booking.model.js";
-import { FamilyResearchRequest } from "../models/family-research-request.model.js";
+import { FamilyResearchRequest, } from "../models/family-research-request.model.js";
 import { Role } from "../types/rbac.js";
 import { HttpError } from "../utils/httpError.js";
 import { resolveCustomerFamilyTreeAccess } from "./resolve-customer-family-tree-access.service.js";
@@ -50,7 +50,7 @@ export class FamilyResearchQueryService {
             .map((id) => String(id))
             .filter((id) => Types.ObjectId.isValid(id));
         const members = await FamilyMember.find({
-            _id: { $in: memberIds, },
+            _id: { $in: memberIds },
             ownerId: new Types.ObjectId(treeOwnerId),
             isDeleted: false,
         })
@@ -59,8 +59,12 @@ export class FamilyResearchQueryService {
         const memberMap = new Map(members.map((member) => [member._id.toString(), member]));
         return {
             ...request,
-            relatedToMemberId: request.relatedToMemberId ? memberMap.get(String(request.relatedToMemberId)) ?? null : null,
-            resultMemberId: request.resultMemberId ? memberMap.get(String(request.resultMemberId)) ?? null : null,
+            relatedToMemberId: request.relatedToMemberId
+                ? (memberMap.get(String(request.relatedToMemberId)) ?? null)
+                : null,
+            resultMemberId: request.resultMemberId
+                ? (memberMap.get(String(request.resultMemberId)) ?? null)
+                : null,
         };
     }
     // Customer and coordinator response fields
@@ -183,16 +187,10 @@ export class FamilyResearchQueryService {
         const bookingFilter = {
             bookingReference: regex,
         };
-        const [matchingCustomers, matchingMembers, matchingBookings,] = await Promise.all([
-            User.find(customerFilter)
-                .select("_id")
-                .lean(),
-            FamilyMember.find(memberFilter)
-                .select("_id")
-                .lean(),
-            Booking.find(bookingFilter)
-                .select("_id")
-                .lean(),
+        const [matchingCustomers, matchingMembers, matchingBookings] = await Promise.all([
+            User.find(customerFilter).select("_id").lean(),
+            FamilyMember.find(memberFilter).select("_id").lean(),
+            Booking.find(bookingFilter).select("_id").lean(),
         ]);
         const conditions = [
             // Research information.
@@ -208,19 +206,19 @@ export class FamilyResearchQueryService {
             // Related customer.
             {
                 customerId: {
-                    $in: matchingCustomers.map(customer => customer._id),
+                    $in: matchingCustomers.map((customer) => customer._id),
                 },
             },
             // Related family member.
             {
                 relatedToMemberId: {
-                    $in: matchingMembers.map(member => member._id),
+                    $in: matchingMembers.map((member) => member._id),
                 },
             },
             // Related booking.
             {
                 bookingId: {
-                    $in: matchingBookings.map(booking => booking._id),
+                    $in: matchingBookings.map((booking) => booking._id),
                 },
             },
         ];
@@ -285,8 +283,7 @@ export class FamilyResearchQueryService {
             let authorizedOwnerId = null;
             try {
                 const access = await resolveCustomerFamilyTreeAccess(actor.actorId);
-                if (access.hasFamilyTree &&
-                    access.type !== "NONE") {
+                if (access.hasFamilyTree && access.type !== "NONE") {
                     authorizedOwnerId = access.ownerId;
                 }
             }
@@ -296,8 +293,7 @@ export class FamilyResearchQueryService {
                 // when access cannot be verified.
                 authorizedOwnerId = null;
             }
-            if (authorizedOwnerId &&
-                Types.ObjectId.isValid(authorizedOwnerId)) {
+            if (authorizedOwnerId && Types.ObjectId.isValid(authorizedOwnerId)) {
                 const ownerObjectId = new Types.ObjectId(authorizedOwnerId);
                 // Search only active members of the
                 // currently authorized family tree.
@@ -308,7 +304,7 @@ export class FamilyResearchQueryService {
                 })
                     .select("_id")
                     .lean();
-                const matchingMemberIds = matchingMembers.map(member => member._id);
+                const matchingMemberIds = matchingMembers.map((member) => member._id);
                 const familyConditions = [
                     {
                         relationshipToMember: enumRegex,
@@ -358,13 +354,11 @@ export class FamilyResearchQueryService {
                 isDeleted: false,
                 status: "IN_PROGRESS",
                 "assignment.status": "ACCEPTED",
-                "assignment.assignedCoordinatorId": actorObjectId
+                "assignment.assignedCoordinatorId": actorObjectId,
             })
                 .select("_id userId")
                 .lean();
-            const bookingConditions = bookings.flatMap((booking) => booking.userId
-                ? [{ bookingId: booking._id, customerId: booking.userId }]
-                : []);
+            const bookingConditions = bookings.flatMap((booking) => booking.userId ? [{ bookingId: booking._id, customerId: booking.userId }] : []);
             if (bookingConditions.length === 0) {
                 return {
                     _id: { $in: [] },
@@ -378,11 +372,11 @@ export class FamilyResearchQueryService {
     }
     // Execute paginated query
     static async listRequests(filter, params, isAdmin) {
-        const { page, limit, skip, } = this.getPagination(params);
+        const { page, limit, skip } = this.getPagination(params);
         const projection = isAdmin ? this.ADMIN_FIELDS : this.CUSTOMER_FIELDS;
         const requestQuery = FamilyResearchRequest.find(filter)
             .select(projection)
-            .sort({ createdAt: -1, _id: -1, })
+            .sort({ createdAt: -1, _id: -1 })
             .skip(skip)
             .limit(limit);
         // Admin retains existing administrative access.
@@ -444,7 +438,7 @@ export class FamilyResearchQueryService {
         if (!request) {
             throw new HttpError(404, "Research request not found");
         }
-        const response = { ...request, requestId: request._id, };
+        const response = { ...request, requestId: request._id };
         if (isAdmin) {
             return response;
         }
@@ -460,20 +454,11 @@ export class FamilyResearchQueryService {
         const accessFilter = await this.resolveReadAccess(actor);
         // Preserve existing customer/coordinator filters.
         const queryFilter = this.buildFilters({
-            ...(params.status !== undefined
-                ? { status: params.status }
-                : {}),
-            ...(params.paymentStatus !== undefined
-                ? { paymentStatus: params.paymentStatus }
-                : {}),
-            ...(params.bookingId !== undefined
-                ? { bookingId: params.bookingId }
-                : {}),
+            ...(params.status !== undefined ? { status: params.status } : {}),
+            ...(params.paymentStatus !== undefined ? { paymentStatus: params.paymentStatus } : {}),
+            ...(params.bookingId !== undefined ? { bookingId: params.bookingId } : {}),
         });
-        const conditions = [
-            accessFilter,
-            queryFilter,
-        ];
+        const conditions = [accessFilter, queryFilter];
         // Apply search as an additional restriction.
         if (params.searchTerm?.trim()) {
             const searchFilter = await this.buildMySearchFilter(actor, params);
@@ -488,10 +473,7 @@ export class FamilyResearchQueryService {
         const requestObjectId = this.toObjectId(requestId, "research request ID");
         const accessFilter = await this.resolveReadAccess(actor);
         return this.findRequest({
-            $and: [
-                { _id: requestObjectId },
-                accessFilter,
-            ],
+            $and: [{ _id: requestObjectId }, accessFilter],
         }, false);
     }
     // ADMIN Get all research requests
@@ -501,10 +483,7 @@ export class FamilyResearchQueryService {
         const baseFilter = this.buildFilters(params);
         const searchFilter = await this.buildAdminSearchFilter(params);
         const filter = {
-            $and: [
-                baseFilter,
-                searchFilter,
-            ],
+            $and: [baseFilter, searchFilter],
         };
         return this.listRequests(filter, params, true);
     }

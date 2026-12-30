@@ -17,41 +17,41 @@ const walletSchema = new Schema({
         type: Number,
         required: true,
         default: 0,
-        min: 0
+        min: 0,
     },
     reservedBalance: {
         type: Number,
         required: true,
         default: 0,
-        min: 0
+        min: 0,
     },
     lifetimeCredits: {
         type: Number,
         required: true,
         default: 0,
-        min: 0
+        min: 0,
     },
     lifetimeDebits: {
         type: Number,
         required: true,
         default: 0,
-        min: 0
+        min: 0,
     },
     currency: {
         type: String,
         enum: ["INR"],
         required: true,
-        default: "INR"
+        default: "INR",
     },
     isActive: {
         type: Boolean,
         required: true,
         default: true,
-        index: true
-    }
+        index: true,
+    },
 }, {
     timestamps: true,
-    versionKey: false
+    versionKey: false,
 });
 // One Waller per USER / COORDINATOR.
 walletSchema.index({ ownerId: 1, ownerRole: 1 }, { unique: true });

@@ -120,10 +120,7 @@ export class FamilyTreeAdminService {
                 selfMemberIds: { $setDifference: ["$memberStats.selfMemberIds", [null]] },
                 // Include the owner exactly once.
                 registeredUserIds: {
-                    $setUnion: [
-                        { $setDifference: ["$memberStats.linkedUserIds", [null]] },
-                        ["$_id"],
-                    ],
+                    $setUnion: [{ $setDifference: ["$memberStats.linkedUserIds", [null]] }, ["$_id"]],
                 },
             },
         }, 
@@ -139,10 +136,7 @@ export class FamilyTreeAdminService {
             $set: {
                 treeOwnerId: "$_id",
                 selfMemberId: {
-                    $ifNull: [
-                        { $arrayElemAt: ["$selfMemberIds", 0] },
-                        null,
-                    ],
+                    $ifNull: [{ $arrayElemAt: ["$selfMemberIds", 0] }, null],
                 },
                 totalMembers: "$memberStats.totalMembers",
                 linkedUsersCount: { $size: "$registeredUsers" },
@@ -225,10 +219,7 @@ export class FamilyTreeAdminService {
                 .lean(),
             FamilyMember.find({
                 isDeleted: false,
-                $or: [
-                    { ownerId: ownerObjectId },
-                    { treeOwnerIds: ownerObjectId },
-                ],
+                $or: [{ ownerId: ownerObjectId }, { treeOwnerIds: ownerObjectId }],
                 linkedUserId: { $type: "objectId" },
             })
                 .select("_id linkedUserId fullName relation")
@@ -242,7 +233,9 @@ export class FamilyTreeAdminService {
                 .filter((id) => Boolean(id) && id !== ownerId)),
         ];
         // Fetch linked accounts in a single query.
-        const linkedUsers = await User.find({ _id: { $in: linkedUserIds.map((id) => new Types.ObjectId(id)) } })
+        const linkedUsers = await User.find({
+            _id: { $in: linkedUserIds.map((id) => new Types.ObjectId(id)) },
+        })
             .select("_id fullName email phoneNumber userReference isActive")
             .lean();
         const memberByUserId = new Map(linkedMembers.map((member) => [member.linkedUserId?.toString(), member]));

@@ -1,7 +1,7 @@
 import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
-import { createComponent, getAllComponents, getComponentById, updateComponent, toggleComponentStatus, getAllComponentsAdmin, exportComponentsCsv } from "../controllers/component.controllers.js";
+import { createComponent, getAllComponents, getComponentById, updateComponent, toggleComponentStatus, getAllComponentsAdmin, exportComponentsCsv, } from "../controllers/component.controllers.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
@@ -10,9 +10,23 @@ import { validate } from "../utils/validate.js";
 import { optionalSearchValidation } from "../utils/searchValidation.js";
 const router = Router();
 const createComponentValidation = [
-    body("name").isString().withMessage("Component name must be a string").trim().notEmpty().withMessage("Component name is required"),
-    body("categoryId").notEmpty().withMessage("Category ID is required").isMongoId().withMessage("Invalid category ID"),
-    body("description").isString().withMessage("Description must be a string").trim().notEmpty().withMessage("Description is required"),
+    body("name")
+        .isString()
+        .withMessage("Component name must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Component name is required"),
+    body("categoryId")
+        .notEmpty()
+        .withMessage("Category ID is required")
+        .isMongoId()
+        .withMessage("Invalid category ID"),
+    body("description")
+        .isString()
+        .withMessage("Description must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("Description is required"),
     body("imageUrl").optional({ values: "falsy" }).isURL().withMessage("Invalid image URL"),
     body("isRemovable").optional().isBoolean().withMessage("isRemovable must be boolean").toBoolean(),
     body("isBundled").optional().isBoolean().withMessage("isBundled must be boolean").toBoolean(),
@@ -22,7 +36,14 @@ const createComponentValidation = [
 const updateComponentValidation = [
     param("componentId").isMongoId().withMessage("Invalid component ID"),
     body().custom((value) => {
-        const allowedFields = ["name", "categoryId", "description", "imageUrl", "isRemovable", "isBundled",];
+        const allowedFields = [
+            "name",
+            "categoryId",
+            "description",
+            "imageUrl",
+            "isRemovable",
+            "isBundled",
+        ];
         const suppliedFields = Object.keys(value ?? {});
         if (suppliedFields.length === 0) {
             throw new Error("At least one update field is required");
@@ -33,9 +54,21 @@ const updateComponentValidation = [
         }
         return true;
     }),
-    body("name").optional().isString().withMessage("name must be string").trim().notEmpty().withMessage("name cannot be empty"),
+    body("name")
+        .optional()
+        .isString()
+        .withMessage("name must be string")
+        .trim()
+        .notEmpty()
+        .withMessage("name cannot be empty"),
     body("categoryId").optional().isMongoId().withMessage("Invalid category ID"),
-    body("description").optional().isString().withMessage("description must be string").trim().notEmpty().withMessage("description cannot be empty"),
+    body("description")
+        .optional()
+        .isString()
+        .withMessage("description must be string")
+        .trim()
+        .notEmpty()
+        .withMessage("description cannot be empty"),
     body("imageUrl").optional({ values: "falsy" }).isURL().withMessage("Invalid image URL"),
     body("isRemovable").optional().isBoolean().withMessage("isRemovable must be boolean").toBoolean(),
     body("isBundled").optional().isBoolean().withMessage("isBundled must be boolean").toBoolean(),
@@ -47,18 +80,29 @@ const componentIdValidation = [
 ];
 const componentStatusValidation = [
     param("componentId").isMongoId().withMessage("Invalid component ID"),
-    body("isActive").exists({ checkNull: true }).withMessage("isActive is required").isBoolean().withMessage("isActive must be boolean").toBoolean(),
+    body("isActive")
+        .exists({ checkNull: true })
+        .withMessage("isActive is required")
+        .isBoolean()
+        .withMessage("isActive must be boolean")
+        .toBoolean(),
     body("confirmed").optional().isBoolean().withMessage("confirmed must be boolean").toBoolean(),
     validate,
 ];
 const publicListValidation = [
     query("categoryId").optional().isMongoId().withMessage("Invalid category ID"),
     optionalSearchValidation("searchTerm", 100),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("limit must be between 1 and 100"),
     query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
     query("isRemovable").optional().isBoolean().withMessage("isRemovable must be true or false"),
     query("isBundled").optional().isBoolean().withMessage("isBundled must be true or false"),
-    query("sortBy").optional().isIn(["name", "createdAt", "updatedAt", "isActive", "isRemovable", "isBundled", "relevance"]).withMessage("Invalid sortBy value"),
+    query("sortBy")
+        .optional()
+        .isIn(["name", "createdAt", "updatedAt", "isActive", "isRemovable", "isBundled", "relevance"])
+        .withMessage("Invalid sortBy value"),
     query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
     validate,
 ];
@@ -68,7 +112,9 @@ const adminListValidation = [
     validate,
 ];
 const exportComponentsValidation = [
-    body("componentIds").isArray({ min: 1, max: 1000, }).withMessage("componentIds must contain between 1 and 1000 component IDs"),
+    body("componentIds")
+        .isArray({ min: 1, max: 1000 })
+        .withMessage("componentIds must contain between 1 and 1000 component IDs"),
     body("componentIds.*").isMongoId().withMessage("Each componentId must be a valid MongoDB ID"),
     validate,
 ];

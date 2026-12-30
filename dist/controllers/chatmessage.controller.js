@@ -2,7 +2,7 @@ import { ChatMessageService } from "../services/chatmessage.service.js";
 export const getMessages = async (req, res) => {
     try {
         const { conversationId } = req.params;
-        const { cursor, limit, searchTerm, } = req.query;
+        const { cursor, limit, searchTerm } = req.query;
         const requestedBy = req.user?.userId;
         if (!requestedBy) {
             return res.status(401).json({
@@ -10,8 +10,7 @@ export const getMessages = async (req, res) => {
                 message: "Unauthorized",
             });
         }
-        if (!conversationId ||
-            Array.isArray(conversationId)) {
+        if (!conversationId || Array.isArray(conversationId)) {
             return res.status(400).json({
                 success: false,
                 message: "Valid conversation ID is required",
@@ -20,15 +19,9 @@ export const getMessages = async (req, res) => {
         const result = await ChatMessageService.getMessages({
             conversationId,
             requestedBy,
-            ...(typeof cursor === "string"
-                ? { cursor }
-                : {}),
-            ...(typeof limit === "string" ||
-                typeof limit === "number"
-                ? { limit: Number(limit) }
-                : {}),
-            ...(typeof searchTerm === "string" &&
-                searchTerm.trim()
+            ...(typeof cursor === "string" ? { cursor } : {}),
+            ...(typeof limit === "string" || typeof limit === "number" ? { limit: Number(limit) } : {}),
+            ...(typeof searchTerm === "string" && searchTerm.trim()
                 ? { searchTerm: searchTerm.trim() }
                 : {}),
         });
@@ -53,7 +46,7 @@ export const sendMessage = async (req, res) => {
         if (!senderId) {
             return res.status(401).json({
                 success: false,
-                message: "Unauthorized"
+                message: "Unauthorized",
             });
         }
         if (!conversationId || Array.isArray(conversationId)) {
@@ -62,17 +55,25 @@ export const sendMessage = async (req, res) => {
                 message: "Valid conversation ID is required",
             });
         }
-        const { message } = await ChatMessageService.sendMessage({ conversationId, senderId, clientMessageId, type: type, text, images, replyToMessageId });
+        const { message } = await ChatMessageService.sendMessage({
+            conversationId,
+            senderId,
+            clientMessageId,
+            type: type,
+            text,
+            images,
+            replyToMessageId,
+        });
         return res.status(201).json({
             success: true,
             message: "Message sent successfully",
-            data: message
+            data: message,
         });
     }
     catch (error) {
         return res.status(400).json({
             success: false,
-            message: error.message || "Failed to send messages"
+            message: error.message || "Failed to send messages",
         });
     }
 };
@@ -93,13 +94,13 @@ export const getUnreadCount = async (req, res) => {
         return res.status(200).json({
             success: true,
             message: "Unread message count fetched successfully",
-            data: { unreadCount }
+            data: { unreadCount },
         });
     }
     catch (error) {
         return res.status(400).json({
             success: false,
-            message: error.message || "Failed to send messages"
+            message: error.message || "Failed to send messages",
         });
     }
 };
@@ -113,14 +114,14 @@ export const uploadChatImages = async (req, res) => {
         if (!conversationId || Array.isArray(conversationId)) {
             return res.status(400).json({
                 success: false,
-                message: "Valid conversation ID is required"
+                message: "Valid conversation ID is required",
             });
         }
         const files = req.files;
         if (!files || files.length === 0) {
             return res.status(400).json({
                 success: false,
-                message: "At least one image is required"
+                message: "At least one image is required",
             });
         }
         const images = files.map((file) => file.location);
@@ -128,14 +129,14 @@ export const uploadChatImages = async (req, res) => {
             success: true,
             message: "Chat images uploaded successfully",
             data: {
-                images
-            }
+                images,
+            },
         });
     }
     catch (error) {
         return res.status(400).json({
             success: false,
-            message: error.message || "Failed to upload chat images"
+            message: error.message || "Failed to upload chat images",
         });
     }
 };

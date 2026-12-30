@@ -12,7 +12,11 @@ export function otpDigest(purpose, email, role, otp) {
         throw Object.assign(new Error("Email verification is not configured"), { statusCode: 503 });
     if (!/^\d{6}$/.test(otp))
         throw new Error("Invalid OTP");
-    return purpose + ":v1:" + createHmac("sha256", secret).update(JSON.stringify([purpose, email.toLowerCase(), role, otp])).digest("hex");
+    return (purpose +
+        ":v1:" +
+        createHmac("sha256", secret)
+            .update(JSON.stringify([purpose, email.toLowerCase(), role, otp]))
+            .digest("hex"));
 }
 export function generateGrant() {
     return randomBytes(32).toString("hex");

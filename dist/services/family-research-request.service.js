@@ -74,7 +74,9 @@ export class FamilyResearchRequestService {
     // Resolve existing customer family tree
     static async resolveCustomerAccess(customerId) {
         const access = await resolveCustomerFamilyTreeAccess(customerId).catch((error) => {
-            if (error instanceof Error && (error.message === "Verified active account required" || error.message.includes("Not authorized"))) {
+            if (error instanceof Error &&
+                (error.message === "Verified active account required" ||
+                    error.message.includes("Not authorized"))) {
                 throw new HttpError(403, error.message);
             }
             throw error;
@@ -109,19 +111,31 @@ export class FamilyResearchRequestService {
             throw new HttpError(404, "Related family member not found");
         }
         if ([FamilyLinkRelation.BROTHER, FamilyLinkRelation.SISTER].includes(relationshipToMember)) {
-            const parentIds = [relatedMember.fatherId, relatedMember.motherId]
-                .filter((id) => id != null);
-            const parent = await FamilyMember.exists({ _id: { $in: parentIds }, ownerId: treeOwnerObjectId, isDeleted: false });
+            const parentIds = [relatedMember.fatherId, relatedMember.motherId].filter((id) => id != null);
+            const parent = await FamilyMember.exists({
+                _id: { $in: parentIds },
+                ownerId: treeOwnerObjectId,
+                isDeleted: false,
+            });
             if (!parent)
                 throw new HttpError(409, "Add or research the related member's father or mother before requesting a brother or sister.");
         }
-        if ([FamilyLinkRelation.SON, FamilyLinkRelation.DAUGHTER].includes(relationshipToMember) && ![Gender.MALE, Gender.FEMALE].includes(relatedMember.gender)) {
+        if ([FamilyLinkRelation.SON, FamilyLinkRelation.DAUGHTER].includes(relationshipToMember) &&
+            ![Gender.MALE, Gender.FEMALE].includes(relatedMember.gender)) {
             throw new HttpError(409, "Specify the related member's gender before requesting a son or daughter.");
         }
         // 3. Prevent research for an already recorded active father or mother.
-        const existingParentId = relationshipToMember === FamilyLinkRelation.FATHER ? relatedMember.fatherId : relationshipToMember === FamilyLinkRelation.MOTHER ? relatedMember.motherId : null;
+        const existingParentId = relationshipToMember === FamilyLinkRelation.FATHER
+            ? relatedMember.fatherId
+            : relationshipToMember === FamilyLinkRelation.MOTHER
+                ? relatedMember.motherId
+                : null;
         if (existingParentId) {
-            const existingParent = await FamilyMember.exists({ _id: existingParentId, ownerId: treeOwnerObjectId, isDeleted: false });
+            const existingParent = await FamilyMember.exists({
+                _id: existingParentId,
+                ownerId: treeOwnerObjectId,
+                isDeleted: false,
+            });
             if (existingParent) {
                 throw new HttpError(409, "Requested family member already exists in the family tree");
             }
@@ -147,7 +161,8 @@ export class FamilyResearchRequestService {
         const pricing = await FamilyResearchConfigService.getActivePricing();
         // 6. Create research request.
         const researchRequest = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_CREATED, async (session) => {
-            const [created] = await FamilyResearchRequest.create([{
+            const [created] = await FamilyResearchRequest.create([
+                {
                     treeOwnerId: treeOwnerObjectId,
                     customerId: new Types.ObjectId(access.customerId),
                     createdBy: new Types.ObjectId(access.createdBy),
@@ -162,11 +177,12 @@ export class FamilyResearchRequestService {
                         status: "PENDING",
                         provider: "CASHFREE",
                     },
-                }], { session });
+                },
+            ], { session });
             if (!created)
                 throw new Error("Failed to create research request");
             return created;
-        }, created => created._id.toString()).catch((error) => {
+        }, (created) => created._id.toString()).catch((error) => {
             if (error?.code === 11000) {
                 throw new HttpError(409, "A research request for this family member is already pending");
             }

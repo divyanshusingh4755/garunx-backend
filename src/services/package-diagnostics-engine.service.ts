@@ -59,9 +59,9 @@ interface PackagePricingDocument {
 }
 
 interface MissingPackagePricing {
-  tier: { id: string; name: string; };
-  location: { id: string; name: string; };
-  service: { id: string; name: string; };
+  tier: { id: string; name: string };
+  location: { id: string; name: string };
+  service: { id: string; name: string };
 }
 
 export interface PackageDiagnosticResult {
@@ -69,14 +69,18 @@ export interface PackageDiagnosticResult {
   packageName: string;
   isActive: boolean;
   isComplete: boolean;
-  summary: { totalIssues: number; blocking: number; warnings: number; info: number; };
+  summary: { totalIssues: number; blocking: number; warnings: number; info: number };
   issues: DiagnosticIssue[];
 }
 
 export class PackageDiagnosticsEngine {
   private static safeObjectIdString(value: unknown): string | null {
-    if (value instanceof Types.ObjectId) { return value.toString(); }
-    if (typeof value === "string" && Types.ObjectId.isValid(value)) { return value; }
+    if (value instanceof Types.ObjectId) {
+      return value.toString();
+    }
+    if (typeof value === "string" && Types.ObjectId.isValid(value)) {
+      return value;
+    }
     return null;
   }
 
@@ -85,37 +89,61 @@ export class PackageDiagnosticsEngine {
     const duplicates = new Set<string>();
 
     for (const value of values) {
-      if (seen.has(value)) { duplicates.add(value); }
-      else { seen.add(value); }
+      if (seen.has(value)) {
+        duplicates.add(value);
+      } else {
+        seen.add(value);
+      }
     }
 
     return [...duplicates];
   }
 
   static async analyze(packageId: string): Promise<PackageDiagnosticResult> {
-    if (!Types.ObjectId.isValid(packageId)) { throw new Error("Invalid packageId"); }
+    if (!Types.ObjectId.isValid(packageId)) {
+      throw new Error("Invalid packageId");
+    }
 
     const packageDocument = await Package.findById(packageId).lean<PackageDiagnosticDocument>();
-    if (!packageDocument) { throw new Error("Package not found"); }
+    if (!packageDocument) {
+      throw new Error("Package not found");
+    }
 
-    const packageTierIds = packageDocument.tiers.map((tier) => this.safeObjectIdString(tier.tierId)).filter((id): id is string => id !== null);
-    const packageLocationIds = packageDocument.locations.map((location) => this.safeObjectIdString(location.locationId)).filter((id): id is string => id !== null);
+    const packageTierIds = packageDocument.tiers
+      .map((tier) => this.safeObjectIdString(tier.tierId))
+      .filter((id): id is string => id !== null);
+    const packageLocationIds = packageDocument.locations
+      .map((location) => this.safeObjectIdString(location.locationId))
+      .filter((id): id is string => id !== null);
 
     const [mappings, pricing, locations, tiers] = await Promise.all([
       PackageTierMap.find({ packageId: packageDocument._id }).lean<TierMappingDocument[]>(),
       PackageTierPricing.find({ packageId: packageDocument._id }).lean<PackagePricingDocument[]>(),
 
-      packageLocationIds.length > 0 ? Location.find({ _id: { $in: packageLocationIds } }).lean<NamedDocument[]>() : Promise.resolve([] as NamedDocument[]),
-      packageTierIds.length > 0 ? Tier.find({ _id: { $in: packageTierIds } }).lean<NamedDocument[]>() : Promise.resolve([] as NamedDocument[]),
+      packageLocationIds.length > 0
+        ? Location.find({ _id: { $in: packageLocationIds } }).lean<NamedDocument[]>()
+        : Promise.resolve([] as NamedDocument[]),
+      packageTierIds.length > 0
+        ? Tier.find({ _id: { $in: packageTierIds } }).lean<NamedDocument[]>()
+        : Promise.resolve([] as NamedDocument[]),
     ]);
 
-    const mappedServiceIds = [...new Set(mappings.flatMap((mapping) =>
-      (mapping.services ?? []).map((service) =>
-        this.safeObjectIdString(service.serviceId)).filter((id): id is string => id !== null),
-    )),
+    const mappedServiceIds = [
+      ...new Set(
+        mappings.flatMap((mapping) =>
+          (mapping.services ?? [])
+            .map((service) => this.safeObjectIdString(service.serviceId))
+            .filter((id): id is string => id !== null),
+        ),
+      ),
     ];
 
-    const services = mappedServiceIds.length > 0 ? await Service.find({ _id: { $in: mappedServiceIds } }).select("name isActive").lean<NamedDocument[]>() : [];
+    const services =
+      mappedServiceIds.length > 0
+        ? await Service.find({ _id: { $in: mappedServiceIds } })
+            .select("name isActive")
+            .lean<NamedDocument[]>()
+        : [];
     const issues: DiagnosticIssue[] = [];
 
     const locationMap = new Map(locations.map((location) => [location._id.toString(), location]));
@@ -124,17 +152,32 @@ export class PackageDiagnosticsEngine {
 
     // Package status is reported separately from structural completeness. Inactive must not automatically mean incomplete.
     if (!packageDocument.isActive) {
-      issues.push({ code: "PACKAGE_INACTIVE", message: `Package "${packageDocument.name}" is inactive`, severity: "info" });
+      issues.push({
+        code: "PACKAGE_INACTIVE",
+        message: `Package "${packageDocument.name}" is inactive`,
+        severity: "info",
+      });
     }
 
     if (packageDocument.tiers.length === 0) {
-      issues.push({ code: "NO_TIERS", message: `No tiers configured for package "${packageDocument.name}"`, severity: "blocking" });
+      issues.push({
+        code: "NO_TIERS",
+        message: `No tiers configured for package "${packageDocument.name}"`,
+        severity: "blocking",
+      });
     }
 
-    const malformedTiers = packageDocument.tiers.filter((tier) => this.safeObjectIdString(tier.tierId) === null);
+    const malformedTiers = packageDocument.tiers.filter(
+      (tier) => this.safeObjectIdString(tier.tierId) === null,
+    );
 
     if (malformedTiers.length > 0) {
-      issues.push({ code: "MALFORMED_TIERS", message: "Some package tiers contain invalid IDs", severity: "blocking", meta: { count: malformedTiers.length } });
+      issues.push({
+        code: "MALFORMED_TIERS",
+        message: "Some package tiers contain invalid IDs",
+        severity: "blocking",
+        meta: { count: malformedTiers.length },
+      });
     }
 
     const duplicateTierIds = this.findDuplicates(packageTierIds);
@@ -143,7 +186,10 @@ export class PackageDiagnosticsEngine {
         code: "DUPLICATE_TIERS",
         message: "Some package tiers are configured more than once",
         severity: "blocking",
-        meta: duplicateTierIds.map((tierId) => ({ tierId, tierName: tierMap.get(tierId) ?? "UNKNOWN" })),
+        meta: duplicateTierIds.map((tierId) => ({
+          tierId,
+          tierName: tierMap.get(tierId) ?? "UNKNOWN",
+        })),
       });
     }
 
@@ -157,7 +203,9 @@ export class PackageDiagnosticsEngine {
       });
     }
 
-    const malformedLocations = packageDocument.locations.filter((location) => this.safeObjectIdString(location.locationId) === null);
+    const malformedLocations = packageDocument.locations.filter(
+      (location) => this.safeObjectIdString(location.locationId) === null,
+    );
     if (malformedLocations.length > 0) {
       issues.push({
         code: "MALFORMED_LOCATIONS",
@@ -173,11 +221,16 @@ export class PackageDiagnosticsEngine {
         code: "DUPLICATE_LOCATIONS",
         message: "Some package locations are configured more than once",
         severity: "blocking",
-        meta: duplicateLocationIds.map((locationId) => ({ locationId, locationName: locationMap.get(locationId)?.name ?? "UNKNOWN" })),
+        meta: duplicateLocationIds.map((locationId) => ({
+          locationId,
+          locationName: locationMap.get(locationId)?.name ?? "UNKNOWN",
+        })),
       });
     }
 
-    const missingLocationIds = packageLocationIds.filter((locationId) => !locationMap.has(locationId));
+    const missingLocationIds = packageLocationIds.filter(
+      (locationId) => !locationMap.has(locationId),
+    );
     if (missingLocationIds.length > 0) {
       issues.push({
         code: "INVALID_LOCATIONS",
@@ -187,26 +240,40 @@ export class PackageDiagnosticsEngine {
       });
     }
 
-    const activeLocations = packageDocument.locations.filter((location) => location.isActive && this.safeObjectIdString(location.locationId) !== null);
+    const activeLocations = packageDocument.locations.filter(
+      (location) => location.isActive && this.safeObjectIdString(location.locationId) !== null,
+    );
     if (activeLocations.length === 0) {
-      issues.push({ code: "NO_ACTIVE_LOCATIONS", message: "No active locations configured", severity: "blocking" });
+      issues.push({
+        code: "NO_ACTIVE_LOCATIONS",
+        message: "No active locations configured",
+        severity: "blocking",
+      });
     }
 
-    const inactiveMasterLocations = activeLocations.map((location) => this.safeObjectIdString(location.locationId)).filter((id): id is string => id !== null).filter((locationId) => {
-      const location = locationMap.get(locationId);
-      return location !== undefined && location.isActive === false;
-    });
+    const inactiveMasterLocations = activeLocations
+      .map((location) => this.safeObjectIdString(location.locationId))
+      .filter((id): id is string => id !== null)
+      .filter((locationId) => {
+        const location = locationMap.get(locationId);
+        return location !== undefined && location.isActive === false;
+      });
 
     if (inactiveMasterLocations.length > 0) {
       issues.push({
         code: "INACTIVE_MASTER_LOCATIONS",
         message: "Some active package locations are inactive in the location master",
         severity: "blocking",
-        meta: inactiveMasterLocations.map((locationId) => ({ locationId, locationName: locationMap.get(locationId)?.name ?? "UNKNOWN" })),
+        meta: inactiveMasterLocations.map((locationId) => ({
+          locationId,
+          locationName: locationMap.get(locationId)?.name ?? "UNKNOWN",
+        })),
       });
     }
 
-    const orphanMappings = mappings.filter((mapping) => !packageTierIds.includes(mapping.tierId.toString()));
+    const orphanMappings = mappings.filter(
+      (mapping) => !packageTierIds.includes(mapping.tierId.toString()),
+    );
     if (orphanMappings.length > 0) {
       issues.push({
         code: "ORPHAN_SERVICE_MAPPINGS",
@@ -225,7 +292,9 @@ export class PackageDiagnosticsEngine {
       });
     }
 
-    const validMappings = mappings.filter((mapping) => packageTierIds.includes(mapping.tierId.toString()));
+    const validMappings = mappings.filter((mapping) =>
+      packageTierIds.includes(mapping.tierId.toString()),
+    );
     const mappingTierIds = validMappings.map((mapping) => mapping.tierId.toString());
 
     const duplicateMappingTierIds = this.findDuplicates(mappingTierIds);
@@ -234,12 +303,17 @@ export class PackageDiagnosticsEngine {
         code: "DUPLICATE_TIER_MAPPINGS",
         message: "More than one package mapping exists for the same tier",
         severity: "blocking",
-        meta: duplicateMappingTierIds.map((tierId) => ({ tierId, tierName: tierMap.get(tierId) ?? "UNKNOWN" })),
+        meta: duplicateMappingTierIds.map((tierId) => ({
+          tierId,
+          tierName: tierMap.get(tierId) ?? "UNKNOWN",
+        })),
       });
     }
 
     const tiersWithoutServices = packageTierIds.filter((tierId) => {
-      const tierServices = validMappings.filter((mapping) => mapping.tierId.toString() === tierId).flatMap((mapping) => mapping.services ?? []);
+      const tierServices = validMappings
+        .filter((mapping) => mapping.tierId.toString() === tierId)
+        .flatMap((mapping) => mapping.services ?? []);
       return tierServices.length === 0;
     });
 
@@ -248,13 +322,23 @@ export class PackageDiagnosticsEngine {
         code: "TIERS_WITHOUT_SERVICES",
         message: "Some package tiers have no mapped services",
         severity: "blocking",
-        meta: tiersWithoutServices.map((tierId) => ({ tierId, tierName: tierMap.get(tierId) ?? "UNKNOWN" })),
+        meta: tiersWithoutServices.map((tierId) => ({
+          tierId,
+          tierName: tierMap.get(tierId) ?? "UNKNOWN",
+        })),
       });
     }
 
-    const allMappedServices = validMappings.flatMap((mapping) => (mapping.services ?? []).map((service) => ({ tierId: mapping.tierId, serviceId: service.serviceId })));
+    const allMappedServices = validMappings.flatMap((mapping) =>
+      (mapping.services ?? []).map((service) => ({
+        tierId: mapping.tierId,
+        serviceId: service.serviceId,
+      })),
+    );
 
-    const malformedServices = allMappedServices.filter((service) => this.safeObjectIdString(service.serviceId) === null);
+    const malformedServices = allMappedServices.filter(
+      (service) => this.safeObjectIdString(service.serviceId) === null,
+    );
     if (malformedServices.length > 0) {
       issues.push({
         code: "MALFORMED_SERVICES",
@@ -274,28 +358,38 @@ export class PackageDiagnosticsEngine {
         code: "INVALID_SERVICES",
         message: "Some mapped services are missing or deleted",
         severity: "blocking",
-        meta: invalidServices.slice(0, 10).map((service) => ({ serviceId: service.serviceId.toString() })),
+        meta: invalidServices
+          .slice(0, 10)
+          .map((service) => ({ serviceId: service.serviceId.toString() })),
       });
     }
 
-    const inactiveServices = allMappedServices.map((service) => this.safeObjectIdString(service.serviceId)).filter((id): id is string => id !== null).filter((serviceId) => {
-      const service = serviceMap.get(serviceId);
-      return service !== undefined && service.isActive === false;
-    });
+    const inactiveServices = allMappedServices
+      .map((service) => this.safeObjectIdString(service.serviceId))
+      .filter((id): id is string => id !== null)
+      .filter((serviceId) => {
+        const service = serviceMap.get(serviceId);
+        return service !== undefined && service.isActive === false;
+      });
 
     if (inactiveServices.length > 0) {
       issues.push({
         code: "INACTIVE_SERVICES",
         message: "Some mapped services are inactive",
         severity: "blocking",
-        meta: [...new Set(inactiveServices)].map((serviceId) => ({ serviceId, serviceName: serviceMap.get(serviceId)?.name ?? "UNKNOWN" })),
+        meta: [...new Set(inactiveServices)].map((serviceId) => ({
+          serviceId,
+          serviceName: serviceMap.get(serviceId)?.name ?? "UNKNOWN",
+        })),
       });
     }
 
-    const mappedCombinationKeys = allMappedServices.map((service) => {
-      const serviceId = this.safeObjectIdString(service.serviceId);
-      return serviceId ? `${service.tierId.toString()}_${serviceId}` : null;
-    }).filter((key): key is string => key !== null);
+    const mappedCombinationKeys = allMappedServices
+      .map((service) => {
+        const serviceId = this.safeObjectIdString(service.serviceId);
+        return serviceId ? `${service.tierId.toString()}_${serviceId}` : null;
+      })
+      .filter((key): key is string => key !== null);
 
     const duplicateMappedServices = this.findDuplicates(mappedCombinationKeys);
     if (duplicateMappedServices.length > 0) {
@@ -303,11 +397,17 @@ export class PackageDiagnosticsEngine {
         code: "DUPLICATE_MAPPED_SERVICES",
         message: "Some services are mapped more than once in the same tier",
         severity: "blocking",
-        meta: { count: duplicateMappedServices.length, samples: duplicateMappedServices.slice(0, 10) },
+        meta: {
+          count: duplicateMappedServices.length,
+          samples: duplicateMappedServices.slice(0, 10),
+        },
       });
     }
 
-    const pricingKeys = pricing.map((pricingRow) => `${pricingRow.tierId.toString()}_${pricingRow.locationId.toString()}_${pricingRow.serviceId.toString()}`);
+    const pricingKeys = pricing.map(
+      (pricingRow) =>
+        `${pricingRow.tierId.toString()}_${pricingRow.locationId.toString()}_${pricingRow.serviceId.toString()}`,
+    );
 
     const duplicatePricingKeys = this.findDuplicates(pricingKeys);
     if (duplicatePricingKeys.length > 0) {
@@ -325,18 +425,26 @@ export class PackageDiagnosticsEngine {
     for (const tier of packageDocument.tiers) {
       const tierId = this.safeObjectIdString(tier.tierId);
 
-      if (!tierId) { continue; }
+      if (!tierId) {
+        continue;
+      }
 
       // This intentionally checks every mapped service. PackageCascadingEngine also requires pricing for every mapped service, regardless of isRequired.
-      const tierServices = validMappings.filter((mapping) => mapping.tierId.toString() === tierId).flatMap((mapping) => mapping.services ?? []);
+      const tierServices = validMappings
+        .filter((mapping) => mapping.tierId.toString() === tierId)
+        .flatMap((mapping) => mapping.services ?? []);
 
       for (const location of activeLocations) {
         const locationId = this.safeObjectIdString(location.locationId);
-        if (!locationId) { continue; }
+        if (!locationId) {
+          continue;
+        }
 
         for (const service of tierServices) {
           const serviceId = this.safeObjectIdString(service.serviceId);
-          if (!serviceId) { continue; }
+          if (!serviceId) {
+            continue;
+          }
 
           const key = `${tierId}_${locationId}_${serviceId}`;
           if (!priceSet.has(key)) {
@@ -369,7 +477,12 @@ export class PackageDiagnosticsEngine {
       packageName: packageDocument.name,
       isActive: packageDocument.isActive,
       isComplete,
-      summary: { totalIssues: issues.length, blocking: blockingIssues.length, warnings: warnings.length, info: info.length },
+      summary: {
+        totalIssues: issues.length,
+        blocking: blockingIssues.length,
+        warnings: warnings.length,
+        info: info.length,
+      },
       issues,
     };
   }

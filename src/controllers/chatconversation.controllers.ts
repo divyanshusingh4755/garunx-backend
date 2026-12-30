@@ -22,15 +22,15 @@ export const getByBookingId = async (req: Request, res: Response) => {
     return res.status(200).json({
       success: true,
       message: "Chat conversation fetched successfully",
-      data: conversation
-    })
+      data: conversation,
+    });
   } catch (error: any) {
     return res.status(400).json({
       success: false,
       message: error.message || "Failed to fetch chat conversation",
     });
   }
-}
+};
 
 export const getById = async (req: Request, res: Response) => {
   try {
@@ -50,21 +50,21 @@ export const getById = async (req: Request, res: Response) => {
 
     const conversation = await ChatConversationService.getById({
       conversationId,
-      requestedBy
-    })
+      requestedBy,
+    });
 
     return res.status(200).json({
       success: true,
       message: "Chat conversation fetched successfully",
-      data: conversation
-    })
+      data: conversation,
+    });
   } catch (error: any) {
     return res.status(400).json({
       success: false,
       message: error.message || "Failed to fetch chat conversation",
     });
   }
-}
+};
 
 export const markAsRead = async (req: Request, res: Response) => {
   try {
@@ -83,20 +83,24 @@ export const markAsRead = async (req: Request, res: Response) => {
       });
     }
 
-    const conversation = await ChatConversationService.markAsRead({ conversationId, userId, messageId })
+    const conversation = await ChatConversationService.markAsRead({
+      conversationId,
+      userId,
+      messageId,
+    });
 
     return res.status(200).json({
       success: true,
       message: "Conversation marked as read",
-      data: conversation
-    })
+      data: conversation,
+    });
   } catch (error: any) {
     return res.status(400).json({
       success: false,
       message: error.message || "Failed to fetch chat conversation",
     });
   }
-}
+};
 
 export const closeConversation = async (req: Request, res: Response) => {
   try {
@@ -110,18 +114,18 @@ export const closeConversation = async (req: Request, res: Response) => {
     }
 
     const conversation = await ChatConversationService.closeConversation({
-      conversationId
-    })
+      conversationId,
+    });
 
     return res.status(200).json({
       success: true,
       message: "Chat conversation closed successfully",
-      data: conversation
-    })
+      data: conversation,
+    });
   } catch (error: any) {
     return res.status(400).json({
       success: false,
-      message: error.message || "Failed to close chat conversation"
-    })
+      message: error.message || "Failed to close chat conversation",
+    });
   }
-}
+};

@@ -143,11 +143,18 @@ const reviewSchema = new Schema<IReview>(
 );
 
 reviewSchema.pre("validate", function () {
-  if (this.reviewerId.equals(this.revieweeId)) { throw new Error("Reviewer and reviewee cannot be the same"); }
-  if (this.isDeleted && !this.deletedAt) { this.deletedAt = new Date(); }
+  if (this.reviewerId.equals(this.revieweeId)) {
+    throw new Error("Reviewer and reviewee cannot be the same");
+  }
+  if (this.isDeleted && !this.deletedAt) {
+    this.deletedAt = new Date();
+  }
 });
 
-reviewSchema.index({ bookingId: 1, reviewerId: 1 }, { unique: true, name: "UniqueReviewerPerBooking" });
+reviewSchema.index(
+  { bookingId: 1, reviewerId: 1 },
+  { unique: true, name: "UniqueReviewerPerBooking" },
+);
 reviewSchema.index({ revieweeId: 1, createdAt: -1 });
 reviewSchema.index({ reviewerId: 1, createdAt: -1 });
 reviewSchema.index({ bookingId: 1, direction: 1 });

@@ -32,9 +32,17 @@ const shutdown = async (reason: string, exitCode: number): Promise<void> => {
     if (stopEmailWorker) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
-        await Promise.race([stopEmailWorker(), new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error("Timeout")), 25000); })]);
-      } catch { console.error("[EMAIL] Worker shutdown exceeded deadline or failed"); }
-      finally { if (timeout) clearTimeout(timeout); }
+        await Promise.race([
+          stopEmailWorker(),
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("Timeout")), 25000);
+          }),
+        ]);
+      } catch {
+        console.error("[EMAIL] Worker shutdown exceeded deadline or failed");
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
     }
     if (mongoose.connection.readyState !== 0) {
       await mongoose.disconnect();
@@ -77,7 +85,9 @@ const startServer = async (): Promise<void> => {
       await EmailService.verify();
       console.log("[EMAIL] SMTP verified");
     } catch {
-      console.error("[EMAIL] SMTP unavailable at startup; email requests will report delivery errors");
+      console.error(
+        "[EMAIL] SMTP unavailable at startup; email requests will report delivery errors",
+      );
     }
   }
   await connectDB();
@@ -96,7 +106,7 @@ const startServer = async (): Promise<void> => {
 
   server.listen(port, () => {
     console.log(`Server running on port ${port}`);
-    console.log("Socket.IO server initialized")
+    console.log("Socket.IO server initialized");
   });
 
   server.on("error", (error: Error) => {

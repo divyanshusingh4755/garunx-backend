@@ -22,8 +22,10 @@ export interface IChatMessage extends Document {
 const isHttpUrl = (value: string): boolean => {
   try {
     const parsed = new URL(value);
-    return (parsed.protocol === "http:" || parsed.protocol === "https:");
-  } catch { return false; }
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
 };
 
 const chatMessageSchema = new Schema<IChatMessage>(
@@ -103,17 +105,24 @@ chatMessageSchema.pre("validate", function () {
   const images = this.images ?? [];
 
   if (this.type === ChatMessageType.TEXT) {
-    if (!normalizedText) { throw new Error("Text is required for TEXT message"); }
-    if (images.length > 0) { throw new Error("Text message cannot contain images"); }
+    if (!normalizedText) {
+      throw new Error("Text is required for TEXT message");
+    }
+    if (images.length > 0) {
+      throw new Error("Text message cannot contain images");
+    }
   }
 
-  if (this.type === ChatMessageType.IMAGE && images.length === 0) { throw new Error("At least one image is required for IMAGE message"); }
-  if (!this.clientMessageId?.trim()) { throw new Error("Client message ID is required"); }
-},
-);
+  if (this.type === ChatMessageType.IMAGE && images.length === 0) {
+    throw new Error("At least one image is required for IMAGE message");
+  }
+  if (!this.clientMessageId?.trim()) {
+    throw new Error("Client message ID is required");
+  }
+});
 
 chatMessageSchema.index({ conversationId: 1, createdAt: -1, _id: -1 });
-chatMessageSchema.index({ conversationId: 1, senderId: 1, clientMessageId: 1 }, { unique: true, });
+chatMessageSchema.index({ conversationId: 1, senderId: 1, clientMessageId: 1 }, { unique: true });
 chatMessageSchema.index({ bookingId: 1, createdAt: -1, _id: -1 });
 
 export const ChatMessage = model<IChatMessage>("ChatMessage", chatMessageSchema);

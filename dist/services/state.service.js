@@ -28,7 +28,10 @@ export class StateService {
     static applyFilter(filterValue) {
         if (!filterValue?.trim())
             return undefined;
-        const values = filterValue.split(",").map((value) => value.trim()).filter(Boolean);
+        const values = filterValue
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean);
         return values.length > 0 ? { $in: values } : undefined;
     }
     static async createState(params) {
@@ -45,14 +48,27 @@ export class StateService {
         return state;
     }
     static async findState(params) {
-        const { searchTerm, countryFilter, stateFilter, limit = 40, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { searchTerm, countryFilter, stateFilter, limit = 40, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc", } = params;
         const safeLimit = Math.min(Math.max(limit, 1), 100);
         const safePage = Math.max(page, 1);
         const term = searchTerm?.trim();
         const isTextSearch = Boolean(term && term.length > 4);
         const allowedSortFields = new Set(["name", "country", "gstCode", "createdAt", "updatedAt"]);
-        const safeSortBy = isTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.stateList({ searchTerm, countryFilter, stateFilter, limit: safeLimit, page: safePage, isActive, sortBy: safeSortBy, sortOrder });
+        const safeSortBy = isTextSearch && sortBy === "relevance"
+            ? "relevance"
+            : allowedSortFields.has(sortBy)
+                ? sortBy
+                : "createdAt";
+        const cacheKey = CacheKeys.stateList({
+            searchTerm,
+            countryFilter,
+            stateFilter,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.STATE_LIST,
@@ -102,7 +118,10 @@ export class StateService {
                     State.countDocuments(query),
                 ]);
                 return {
-                    data, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -140,7 +159,20 @@ export class StateService {
             }
             query = { _id: { $in: uniqueStateIds } };
         }
-        const states = await State.find(query).select(["country", "name", "gstCode", "description", "image", "isActive", "location", "createdAt", "updatedAt"].join(" ")).sort({ country: 1, name: 1 }).lean();
+        const states = await State.find(query)
+            .select([
+            "country",
+            "name",
+            "gstCode",
+            "description",
+            "image",
+            "isActive",
+            "location",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
+            .sort({ country: 1, name: 1 })
+            .lean();
         if (states.length === 0) {
             throw createHttpError("No states found for export", 404);
         }
@@ -151,7 +183,19 @@ export class StateService {
                 throw createHttpError("One or more selected states were not found", 404);
             }
         }
-        const headers = ["State ID", "Country", "State Name", "GST Code", "Description", "Image", "Status", "Longitude", "Latitude", "Created At", "Updated At"];
+        const headers = [
+            "State ID",
+            "Country",
+            "State Name",
+            "GST Code",
+            "Description",
+            "Image",
+            "Status",
+            "Longitude",
+            "Latitude",
+            "Created At",
+            "Updated At",
+        ];
         const rows = states.map((state) => [
             state._id.toString(),
             state.country,
@@ -165,7 +209,10 @@ export class StateService {
             state.createdAt ? new Date(state.createdAt).toISOString() : "",
             state.updatedAt ? new Date(state.updatedAt).toISOString() : "",
         ]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: states.length };
     }
 }

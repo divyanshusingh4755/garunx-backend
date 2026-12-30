@@ -27,7 +27,12 @@ const shutdown = async (reason, exitCode) => {
         if (stopEmailWorker) {
             let timeout;
             try {
-                await Promise.race([stopEmailWorker(), new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error("Timeout")), 25000); })]);
+                await Promise.race([
+                    stopEmailWorker(),
+                    new Promise((_, reject) => {
+                        timeout = setTimeout(() => reject(new Error("Timeout")), 25000);
+                    }),
+                ]);
             }
             catch {
                 console.error("[EMAIL] Worker shutdown exceeded deadline or failed");

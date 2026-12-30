@@ -1,7 +1,9 @@
 import { Types } from "mongoose";
 import { AuditLog } from "../models/audit-log.model.js";
 function identifier(value, max) {
-    if (typeof value !== "string" || value.length > max || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(value)) {
+    if (typeof value !== "string" ||
+        value.length > max ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(value)) {
         throw new Error("Invalid audit identifier");
     }
     return value;

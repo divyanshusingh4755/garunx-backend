@@ -13,7 +13,9 @@ export const requirePermission = (capability) => {
             }
             const access = await AuthorizationService.resolve(req.user.userId);
             if (!access || !(await AuthorizationService.allows(access, capability))) {
-                res.status(403).json({ success: false, message: "Access denied. Missing required permission" });
+                res
+                    .status(403)
+                    .json({ success: false, message: "Access denied. Missing required permission" });
                 return;
             }
             next();

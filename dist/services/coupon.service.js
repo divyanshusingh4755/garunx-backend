@@ -13,8 +13,7 @@ import { Booking } from "../models/booking.model.js";
 import { escapeCsv } from "../utils/csv.js";
 export class CouponService {
     static buildAvailableCouponSearchFilter(searchTerm) {
-        if (searchTerm !== undefined &&
-            typeof searchTerm !== "string") {
+        if (searchTerm !== undefined && typeof searchTerm !== "string") {
             throw new Error("Search term must be a single string");
         }
         const normalizedSearchTerm = searchTerm?.trim() ?? "";
@@ -49,8 +48,7 @@ export class CouponService {
         // Exact numeric discount search.
         if (/^\d+(?:\.\d+)?$/.test(normalizedSearchTerm)) {
             const numericValue = Number(normalizedSearchTerm);
-            if (Number.isFinite(numericValue) &&
-                numericValue > 0) {
+            if (Number.isFinite(numericValue) && numericValue > 0) {
                 conditions.push({
                     discount: numericValue,
                 });
@@ -66,7 +64,9 @@ export class CouponService {
             if (serviceIds.length === 0) {
                 throw new Error("At least one service is required for SERVICE coupons");
             }
-            const existingServiceCount = await Service.countDocuments({ _id: { $in: serviceIds.map((id) => new Types.ObjectId(id)) } });
+            const existingServiceCount = await Service.countDocuments({
+                _id: { $in: serviceIds.map((id) => new Types.ObjectId(id)) },
+            });
             if (existingServiceCount !== serviceIds.length) {
                 throw new Error("One or more selected services do not exist");
             }
@@ -76,7 +76,9 @@ export class CouponService {
             if (packageIds.length === 0) {
                 throw new Error("At least one package is required for PACKAGE coupons");
             }
-            const existingPackageCount = await Package.countDocuments({ _id: { $in: packageIds.map((id) => new Types.ObjectId(id)) } });
+            const existingPackageCount = await Package.countDocuments({
+                _id: { $in: packageIds.map((id) => new Types.ObjectId(id)) },
+            });
             if (existingPackageCount !== packageIds.length) {
                 throw new Error("One or more selected packages do not exist");
             }
@@ -95,12 +97,18 @@ export class CouponService {
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
-        // A user is considered a first-order user only when they have never successfully paid for a previous booking. Pending / failed / expired payment attempts do not disqualify the user.    
-        const previousPaidBooking = await Booking.exists({ userId: new Types.ObjectId(userId), isDeleted: { $ne: true }, "payment.status": "PAID" });
+        // A user is considered a first-order user only when they have never successfully paid for a previous booking. Pending / failed / expired payment attempts do not disqualify the user.
+        const previousPaidBooking = await Booking.exists({
+            userId: new Types.ObjectId(userId),
+            isDeleted: { $ne: true },
+            "payment.status": "PAID",
+        });
         return !previousPaidBooking;
     }
     static async invalidateCouponCache(couponId) {
-        const operations = [RedisCacheService.deleteByPattern(CacheKeys.couponListPattern())];
+        const operations = [
+            RedisCacheService.deleteByPattern(CacheKeys.couponListPattern()),
+        ];
         if (couponId) {
             operations.push(RedisCacheService.delete(CacheKeys.couponDetail(couponId)));
         }
@@ -120,8 +128,11 @@ export class CouponService {
                 const templateCode = coupon.applicableOn === "REFERRAL" ? "REFERRAL_COUPON_ASSIGNED" : "COUPON_ASSIGNED";
                 await OutboxService.createEvent({
                     eventId: `COUPON.ASSIGNED:${couponId}:${recipientId}:${coupon.updatedAt.getTime()}`,
-                    eventType: DOMAIN_EVENTS.COUPON_ASSIGNED, aggregateType: "COUPON", aggregateId: couponId,
-                    payload: { couponId, recipientId, templateCode }, session,
+                    eventType: DOMAIN_EVENTS.COUPON_ASSIGNED,
+                    aggregateType: "COUPON",
+                    aggregateId: couponId,
+                    payload: { couponId, recipientId, templateCode },
+                    session,
                 });
             });
         }
@@ -129,9 +140,11 @@ export class CouponService {
             coupon.$session(null);
         }
     }
-    static ensureValidId(id) { if (!Types.ObjectId.isValid(id)) {
-        throw new Error("Invalid coupon ID");
-    } }
+    static ensureValidId(id) {
+        if (!Types.ObjectId.isValid(id)) {
+            throw new Error("Invalid coupon ID");
+        }
+    }
     static async createCoupon(couponData) {
         if (!couponData.couponCode?.trim()) {
             throw new Error("Coupon code is required");
@@ -142,7 +155,12 @@ export class CouponService {
             throw new Error(`Coupon code '${normalizedCode}' already exists`);
         }
         const coupon = new Coupon({ ...couponData, couponCode: normalizedCode });
-        await this.validateCouponReferences({ applicableOn: coupon.applicableOn, services: coupon.services, packages: coupon.packages, assignedUserId: coupon.assignedUserId ?? null });
+        await this.validateCouponReferences({
+            applicableOn: coupon.applicableOn,
+            services: coupon.services,
+            packages: coupon.packages,
+            assignedUserId: coupon.assignedUserId ?? null,
+        });
         await this.saveWithAssignmentEvent(coupon, Boolean(coupon.assignedUserId));
         await this.invalidateCouponCache();
         return coupon;
@@ -157,13 +175,24 @@ export class CouponService {
         const previousAssignedUserId = coupon.assignedUserId?.toString();
         if (updateData.couponCode !== undefined) {
             const normalizedCode = updateData.couponCode.trim().toUpperCase();
-            const duplicate = await Coupon.exists({ couponCode: normalizedCode, _id: { $ne: coupon._id } });
+            const duplicate = await Coupon.exists({
+                couponCode: normalizedCode,
+                _id: { $ne: coupon._id },
+            });
             if (duplicate) {
                 throw new Error(`Coupon code '${normalizedCode}' already exists`);
             }
             coupon.couponCode = normalizedCode;
         }
-        const protectedFields = new Set(["_id", "__v", "version", "createdAt", "updatedAt", "usedCount", "couponCode"]);
+        const protectedFields = new Set([
+            "_id",
+            "__v",
+            "version",
+            "createdAt",
+            "updatedAt",
+            "usedCount",
+            "couponCode",
+        ]);
         for (const [field, value] of Object.entries(updateData)) {
             if (protectedFields.has(field)) {
                 continue;
@@ -190,13 +219,21 @@ export class CouponService {
         if (coupon.applicableOn === "REFERRAL" && !coupon.assignedUserId) {
             throw new Error("assignedUserId is required for REFERRAL coupons");
         }
-        await this.validateCouponReferences({ applicableOn: coupon.applicableOn, services: coupon.services, packages: coupon.packages, assignedUserId: coupon.assignedUserId ?? null });
+        await this.validateCouponReferences({
+            applicableOn: coupon.applicableOn,
+            services: coupon.services,
+            packages: coupon.packages,
+            assignedUserId: coupon.assignedUserId ?? null,
+        });
         const currentAssignedUserId = coupon.assignedUserId?.toString();
         const becameReferralCoupon = previousApplicableOn !== "REFERRAL" && coupon.applicableOn === "REFERRAL";
         const assignedUserChanged = currentAssignedUserId !== undefined && currentAssignedUserId !== previousAssignedUserId;
         await this.saveWithAssignmentEvent(coupon, Boolean(currentAssignedUserId && (becameReferralCoupon || assignedUserChanged)));
         // Return the same populated structure as GET APIs.
-        await coupon.populate([{ path: "services", select: "name" }, { path: "packages", select: "name" }]);
+        await coupon.populate([
+            { path: "services", select: "name" },
+            { path: "packages", select: "name" },
+        ]);
         await this.invalidateCouponCache(id);
         return coupon;
     }
@@ -208,10 +245,32 @@ export class CouponService {
         }
         const normalizedSearch = searchTerm?.trim();
         const isTextSearch = Boolean(normalizedSearch && normalizedSearch.length > 4);
-        const allowedSortFields = new Set(["createdAt", "updatedAt", "name", "couponCode", "applicableOn", "discount", "usageLimit", "usedCount", "validFrom", "validTill", "isActive", "relevance"]);
+        const allowedSortFields = new Set([
+            "createdAt",
+            "updatedAt",
+            "name",
+            "couponCode",
+            "applicableOn",
+            "discount",
+            "usageLimit",
+            "usedCount",
+            "validFrom",
+            "validTill",
+            "isActive",
+            "relevance",
+        ]);
         const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
         const effectiveSortBy = safeSortBy === "relevance" && !isTextSearch ? "createdAt" : safeSortBy;
-        const cacheKey = CacheKeys.couponList({ searchTerm: normalizedSearch, assignedUserId, applicableOn, limit: safeLimit, page: safePage, isActive, sortBy: effectiveSortBy, sortOrder });
+        const cacheKey = CacheKeys.couponList({
+            searchTerm: normalizedSearch,
+            assignedUserId,
+            applicableOn,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            sortBy: effectiveSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.COUPON_LIST,
@@ -222,9 +281,15 @@ export class CouponService {
                     conditions.push({ isActive });
                 }
                 if (applicableOn) {
-                    const values = (Array.isArray(applicableOn) ? applicableOn : applicableOn.split(",")).map((item) => item.trim().toUpperCase()).filter(Boolean);
+                    const values = (Array.isArray(applicableOn) ? applicableOn : applicableOn.split(","))
+                        .map((item) => item.trim().toUpperCase())
+                        .filter(Boolean);
                     if (assignedUserId) {
-                        conditions.push({ $or: values.map((value) => value === "REFERRAL" ? { applicableOn: "REFERRAL", assignedUserId: new Types.ObjectId(assignedUserId) } : { applicableOn: value }) });
+                        conditions.push({
+                            $or: values.map((value) => value === "REFERRAL"
+                                ? { applicableOn: "REFERRAL", assignedUserId: new Types.ObjectId(assignedUserId) }
+                                : { applicableOn: value }),
+                        });
                     }
                     else {
                         conditions.push({ applicableOn: { $in: values } });
@@ -265,11 +330,21 @@ export class CouponService {
                 };
                 try {
                     const [data, total] = await Promise.all([
-                        Coupon.find(query, projection).populate("services", "name").populate("packages", "name").sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+                        Coupon.find(query, projection)
+                            .populate("services", "name")
+                            .populate("packages", "name")
+                            .sort(sortCriteria)
+                            .skip(skip)
+                            .limit(safeLimit)
+                            .lean(),
                         Coupon.countDocuments(query),
                     ]);
                     return {
-                        data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit),
+                        data,
+                        total,
+                        page: safePage,
+                        limit: safeLimit,
+                        totalPages: Math.ceil(total / safeLimit),
                     };
                 }
                 catch (error) {
@@ -305,7 +380,10 @@ export class CouponService {
             key: CacheKeys.couponDetail(id),
             ttlSeconds: CACHE_TTL_SECONDS.COUPON_DETAIL,
             loader: async () => {
-                const coupon = await Coupon.findById(id).populate({ path: "services", select: "_id name" }).populate({ path: "packages", select: "_id name" }).lean();
+                const coupon = await Coupon.findById(id)
+                    .populate({ path: "services", select: "_id name" })
+                    .populate({ path: "packages", select: "_id name" })
+                    .lean();
                 if (!coupon) {
                     throw new Error("Coupon not found");
                 }
@@ -313,7 +391,7 @@ export class CouponService {
             },
         });
     }
-    static async validateCoupon({ couponCode, serviceId, packageId, orderAmount, userId }) {
+    static async validateCoupon({ couponCode, serviceId, packageId, orderAmount, userId, }) {
         if (!Number.isFinite(orderAmount) || orderAmount < 0) {
             throw new Error("Order amount must be a non-negative number");
         }
@@ -474,10 +552,7 @@ export class CouponService {
                             $eq: ["$usageLimit", 0],
                         },
                         {
-                            $lt: [
-                                "$usedCount",
-                                "$usageLimit",
-                            ],
+                            $lt: ["$usedCount", "$usageLimit"],
                         },
                     ],
                 },
@@ -499,8 +574,7 @@ export class CouponService {
             });
         }
         // Preserve minimum order amount filtering.
-        if (typeof orderAmount === "number" &&
-            Number.isFinite(orderAmount)) {
+        if (typeof orderAmount === "number" && Number.isFinite(orderAmount)) {
             conditions.push({
                 minOrderAmount: {
                     $lte: orderAmount,
@@ -603,7 +677,26 @@ export class CouponService {
     static async exportCouponsToCsv(couponIds) {
         const uniqueCouponIds = [...new Set(couponIds.map((id) => id.toString()))];
         const coupons = await Coupon.find({ _id: { $in: uniqueCouponIds } })
-            .select(["name", "couponCode", "applicableOn", "services", "packages", "assignedUserId", "discount", "discountType", "usageLimit", "usedCount", "validFrom", "validTill", "minOrderAmount", "maxDiscountAmount", "isFirstOrderOnly", "isActive", "createdAt", "updatedAt"].join(" "))
+            .select([
+            "name",
+            "couponCode",
+            "applicableOn",
+            "services",
+            "packages",
+            "assignedUserId",
+            "discount",
+            "discountType",
+            "usageLimit",
+            "usedCount",
+            "validFrom",
+            "validTill",
+            "minOrderAmount",
+            "maxDiscountAmount",
+            "isFirstOrderOnly",
+            "isActive",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
             .populate("services", "name")
             .populate("packages", "name")
             .populate("assignedUserId", "userReference fullName email phoneNumber")
@@ -636,14 +729,24 @@ export class CouponService {
             "Updated At",
         ];
         const rows = coupons.map((coupon) => {
-            const services = Array.isArray(coupon.services) ? coupon.services.map((service) => {
-                const populatedService = service;
-                return (populatedService.name ?? "");
-            }).filter(Boolean).join(" | ") : "";
-            const packages = Array.isArray(coupon.packages) ? coupon.packages.map((pkg) => {
-                const populatedPackage = pkg;
-                return (populatedPackage.name ?? "");
-            }).filter(Boolean).join(" | ") : "";
+            const services = Array.isArray(coupon.services)
+                ? coupon.services
+                    .map((service) => {
+                    const populatedService = service;
+                    return populatedService.name ?? "";
+                })
+                    .filter(Boolean)
+                    .join(" | ")
+                : "";
+            const packages = Array.isArray(coupon.packages)
+                ? coupon.packages
+                    .map((pkg) => {
+                    const populatedPackage = pkg;
+                    return populatedPackage.name ?? "";
+                })
+                    .filter(Boolean)
+                    .join(" | ")
+                : "";
             const assignedUser = coupon.assignedUserId;
             const remainingUses = coupon.usageLimit === 0 ? "Unlimited" : Math.max(coupon.usageLimit - coupon.usedCount, 0);
             return [
@@ -671,7 +774,10 @@ export class CouponService {
                 coupon.updatedAt ? new Date(coupon.updatedAt).toISOString() : "",
             ];
         });
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         // UTF-8 BOM helps Excel correctly detect UTF-8 values such as ₹ and non-English names.
         return { csv: `\uFEFF${csv}`, total: coupons.length };
     }

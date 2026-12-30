@@ -49,7 +49,7 @@ export const exportBrandingCsv = async (req: Request, res: Response) => {
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="branding-${timestamp}.csv"`);
 
-    return res.status(200).send(result.csv,);
+    return res.status(200).send(result.csv);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to export branding";
     const statusCode = message.toLowerCase().includes("not found") ? 404 : 400;

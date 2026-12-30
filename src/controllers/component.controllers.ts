@@ -2,9 +2,15 @@ import type { Request, Response } from "express";
 import { ComponentService } from "../services/component.service.js";
 
 const getStatusCode = (error: any): number => {
-  if (typeof error?.statusCode === "number") { return error.statusCode; }
-  if (error?.name === "ValidationError") { return 400; }
-  if (error?.code === 11000) { return 409; }
+  if (typeof error?.statusCode === "number") {
+    return error.statusCode;
+  }
+  if (error?.name === "ValidationError") {
+    return 400;
+  }
+  if (error?.code === 11000) {
+    return 409;
+  }
   return 500;
 };
 
@@ -36,7 +42,10 @@ export const createComponent = async (req: Request, res: Response) => {
 
 export const updateComponent = async (req: Request, res: Response) => {
   try {
-    const component = await ComponentService.updateComponent(req.params.componentId as string, req.body);
+    const component = await ComponentService.updateComponent(
+      req.params.componentId as string,
+      req.body,
+    );
 
     return res.status(200).json({
       success: true,
@@ -54,7 +63,11 @@ export const toggleComponentStatus = async (req: Request, res: Response) => {
   try {
     const { isActive, confirmed = false } = req.body;
 
-    const result = await ComponentService.toggleComponentStatus(req.params.componentId as string, isActive, confirmed);
+    const result = await ComponentService.toggleComponentStatus(
+      req.params.componentId as string,
+      isActive,
+      confirmed,
+    );
 
     if (result.requiresConfirmation) {
       return res.status(200).json({
@@ -96,9 +109,10 @@ export const getComponentById = async (req: Request, res: Response) => {
 
 export const getAllComponents = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, categoryId, limit, page, isRemovable, isBundled, sortBy, sortOrder } = req.query;
+    const { searchTerm, categoryId, limit, page, isRemovable, isBundled, sortBy, sortOrder } =
+      req.query;
 
-    const parseBoolean = (value: unknown,): boolean | undefined => {
+    const parseBoolean = (value: unknown): boolean | undefined => {
       if (value === "true") return true;
       if (value === "false") return false;
       return undefined;
@@ -139,11 +153,25 @@ export const getAllComponents = async (req: Request, res: Response) => {
 
 export const getAllComponentsAdmin = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, categoryId, limit, page, isRemovable, isActive, isBundled, sortBy, sortOrder } = req.query;
+    const {
+      searchTerm,
+      categoryId,
+      limit,
+      page,
+      isRemovable,
+      isActive,
+      isBundled,
+      sortBy,
+      sortOrder,
+    } = req.query;
 
     const parseBoolean = (value: unknown): boolean | undefined => {
-      if (value === "true") { return true; }
-      if (value === "false") { return false; }
+      if (value === "true") {
+        return true;
+      }
+      if (value === "false") {
+        return false;
+      }
       return undefined;
     };
 

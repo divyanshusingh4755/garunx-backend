@@ -171,7 +171,7 @@ export const CAPABILITIES = [
     "wallet.withdrawal.process",
     "wallet.withdrawal.read",
     "wallet.withdrawal.reject",
-    "wallet.withdrawal.export"
+    "wallet.withdrawal.export",
 ];
 export const isCapability = (key) => CAPABILITIES.includes(key);
 export const isProtectedCapability = (key) => key === "rbac.manage";

@@ -1,44 +1,154 @@
 import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
-import { addFamilyMember, addSharedFamilyMember, deleteFamilyMember, deleteSharedChildMember, discoverExistingFamilyTrees, exportFamilyMembersCsv, getDeletedFamilyMembers, getFamilyMemberActivities, getFamilyMemberById, getFamilyMembers, getFamilyTree, getFamilyTreeActivities, getSharedFamilyTree, getSharedFamilyTreeAccess, linkFamilyRelationship, restoreFamilyMember, unlinkFamilyRelationship, updateFamilyMember, updateSharedBranchMember, updateSharedSelfMember } from "../controllers/family-tree-controllers.js";
+import { addFamilyMember, addSharedFamilyMember, deleteFamilyMember, deleteSharedChildMember, discoverExistingFamilyTrees, exportFamilyMembersCsv, getDeletedFamilyMembers, getFamilyMemberActivities, getFamilyMemberById, getFamilyMembers, getFamilyTree, getFamilyTreeActivities, getSharedFamilyTree, getSharedFamilyTreeAccess, linkFamilyRelationship, restoreFamilyMember, unlinkFamilyRelationship, updateFamilyMember, updateSharedBranchMember, updateSharedSelfMember, } from "../controllers/family-tree-controllers.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { validate } from "../utils/validate.js";
-import { Caste, FamilyLinkRelation, FamilyRelation, Gender, Gotra, MemberLifeStatus } from "../types/enums.js";
+import { Caste, FamilyLinkRelation, FamilyRelation, Gender, Gotra, MemberLifeStatus, } from "../types/enums.js";
 import { Role } from "../types/rbac.js";
 import { requireAdminPermission } from "../middleware/requireAdminPermission.js";
 import { requirePermission } from "../middleware/rbac.js";
-import { acceptFamilyTreeInvitation, activateFamilyTreeJoinRequest, createFamilyTreeInvitation, decideFamilyTreeJoinRequest, getFamilyTreeInvitationHistory, getFamilyTreeJoinRequestHistory, getPendingFamilyTreeInvitations, getPendingFamilyTreeJoinRequests, rejectFamilyTreeInvitation, requestDiscoveredFamilyTreeJoin, requestFamilyTreeJoin, validateFamilyTreeInvitation } from "../controllers/family-tree-access-request.controller.js";
-import { getAdminFamilyTreeLinkedUsers, getAdminFamilyTrees } from "../controllers/family-tree-admin.controller.js";
+import { acceptFamilyTreeInvitation, activateFamilyTreeJoinRequest, createFamilyTreeInvitation, decideFamilyTreeJoinRequest, getFamilyTreeInvitationHistory, getFamilyTreeJoinRequestHistory, getPendingFamilyTreeInvitations, getPendingFamilyTreeJoinRequests, rejectFamilyTreeInvitation, requestDiscoveredFamilyTreeJoin, requestFamilyTreeJoin, validateFamilyTreeInvitation, } from "../controllers/family-tree-access-request.controller.js";
+import { getAdminFamilyTreeLinkedUsers, getAdminFamilyTrees, } from "../controllers/family-tree-admin.controller.js";
 import { optionalSearchValidation } from "../utils/searchValidation.js";
 const router = Router();
 const requireResearchUpdateForRequest = (req, res, next) => req.body.researchRequestId !== undefined
     ? requirePermission("family_research.update")(req, res, next)
     : next();
-const FAMILY_TREE_ACTIVITY_ACTIONS = ["MEMBER_ADDED", "MEMBER_UPDATED", "MEMBER_DELETED", "MEMBER_RESTORED", "RELATIONSHIP_LINKED", "RELATIONSHIP_UNLINKED"];
+const FAMILY_TREE_ACTIVITY_ACTIONS = [
+    "MEMBER_ADDED",
+    "MEMBER_UPDATED",
+    "MEMBER_DELETED",
+    "MEMBER_RESTORED",
+    "RELATIONSHIP_LINKED",
+    "RELATIONSHIP_UNLINKED",
+];
 const addFamilyMemberValidation = [
-    body("fullName").if((_value, { req }) => req.body.restoreMemberId === undefined).notEmpty().withMessage("Full name is required").isString().withMessage("Full name must be a string").trim().isLength({ min: 2, max: 120 }).withMessage("Full name must be between 2 and 120 characters"),
-    body("relation").if((_value, { req }) => req.body.restoreMemberId === undefined).notEmpty().withMessage("Family relation is required").isIn(Object.values(FamilyRelation)).withMessage("Invalid family relation"),
-    body("gender").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isIn(Object.values(Gender)).withMessage("Invalid gender"),
-    body("dob").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ checkFalsy: true }).isISO8601().withMessage("DOB must be a valid date").toDate(),
-    body("lifeStatus").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isIn(Object.values(MemberLifeStatus)).withMessage("Invalid life status"),
-    body("dateOfDeath").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ checkFalsy: true }).isISO8601().withMessage("Date of death must be a valid date").toDate(),
-    body("relatedToMemberId").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isMongoId().withMessage("Invalid related family member ID"),
-    body("relationshipToMember").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isIn(Object.values(FamilyLinkRelation)).withMessage("Invalid relationship to family member"),
-    body("nativeVillage").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Native village must be a string").trim().isLength({ max: 120 }).withMessage("Native village cannot exceed 120 characters"),
-    body("state").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("State must be a string").trim().isLength({ max: 120 }).withMessage("State cannot exceed 120 characters"),
-    body("district").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("District must be a string").trim().isLength({ max: 120 }).withMessage("District cannot exceed 120 characters"),
-    body("caste").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isIn(Object.values(Caste)).withMessage("Invalid caste"),
-    body("gotra").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isIn(Object.values(Gotra)).withMessage("Invalid gotra"),
-    body("designatedPandit").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Designated pandit must be a string").trim().isLength({ max: 120 }).withMessage("Designated pandit cannot exceed 120 characters"),
-    body("visitors").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isArray({ max: 100 }).withMessage("Visitors must be an array"),
-    body("visitors.*").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Visitor must be a string").trim().isLength({ min: 1, max: 120 }).withMessage("Visitor must be between 1 and 120 characters"),
-    body("profileImage").if((_value, { req }) => req.body.restoreMemberId === undefined).optional({ nullable: true, checkFalsy: true }).isString().withMessage("Profile image must be a string"),
-    body("notes").if((_value, { req }) => req.body.restoreMemberId === undefined).optional().isString().withMessage("Notes must be a string").trim().isLength({ max: 1000 }).withMessage("Notes cannot exceed 1000 characters"),
+    body("fullName")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .notEmpty()
+        .withMessage("Full name is required")
+        .isString()
+        .withMessage("Full name must be a string")
+        .trim()
+        .isLength({ min: 2, max: 120 })
+        .withMessage("Full name must be between 2 and 120 characters"),
+    body("relation")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .notEmpty()
+        .withMessage("Family relation is required")
+        .isIn(Object.values(FamilyRelation))
+        .withMessage("Invalid family relation"),
+    body("gender")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isIn(Object.values(Gender))
+        .withMessage("Invalid gender"),
+    body("dob")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional({ checkFalsy: true })
+        .isISO8601()
+        .withMessage("DOB must be a valid date")
+        .toDate(),
+    body("lifeStatus")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isIn(Object.values(MemberLifeStatus))
+        .withMessage("Invalid life status"),
+    body("dateOfDeath")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional({ checkFalsy: true })
+        .isISO8601()
+        .withMessage("Date of death must be a valid date")
+        .toDate(),
+    body("relatedToMemberId")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional({ nullable: true, checkFalsy: true })
+        .isMongoId()
+        .withMessage("Invalid related family member ID"),
+    body("relationshipToMember")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional({ nullable: true, checkFalsy: true })
+        .isIn(Object.values(FamilyLinkRelation))
+        .withMessage("Invalid relationship to family member"),
+    body("nativeVillage")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isString()
+        .withMessage("Native village must be a string")
+        .trim()
+        .isLength({ max: 120 })
+        .withMessage("Native village cannot exceed 120 characters"),
+    body("state")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isString()
+        .withMessage("State must be a string")
+        .trim()
+        .isLength({ max: 120 })
+        .withMessage("State cannot exceed 120 characters"),
+    body("district")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isString()
+        .withMessage("District must be a string")
+        .trim()
+        .isLength({ max: 120 })
+        .withMessage("District cannot exceed 120 characters"),
+    body("caste")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional({ nullable: true, checkFalsy: true })
+        .isIn(Object.values(Caste))
+        .withMessage("Invalid caste"),
+    body("gotra")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional({ nullable: true, checkFalsy: true })
+        .isIn(Object.values(Gotra))
+        .withMessage("Invalid gotra"),
+    body("designatedPandit")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isString()
+        .withMessage("Designated pandit must be a string")
+        .trim()
+        .isLength({ max: 120 })
+        .withMessage("Designated pandit cannot exceed 120 characters"),
+    body("visitors")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isArray({ max: 100 })
+        .withMessage("Visitors must be an array"),
+    body("visitors.*")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isString()
+        .withMessage("Visitor must be a string")
+        .trim()
+        .isLength({ min: 1, max: 120 })
+        .withMessage("Visitor must be between 1 and 120 characters"),
+    body("profileImage")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional({ nullable: true, checkFalsy: true })
+        .isString()
+        .withMessage("Profile image must be a string"),
+    body("notes")
+        .if((_value, { req }) => req.body.restoreMemberId === undefined)
+        .optional()
+        .isString()
+        .withMessage("Notes must be a string")
+        .trim()
+        .isLength({ max: 1000 })
+        .withMessage("Notes cannot exceed 1000 characters"),
     body("researchRequestId").optional().isMongoId(),
     body("researchAdminNotes").optional().isString().trim().isLength({ max: 5000 }),
-    body("restoreMemberId").optional().isString().withMessage("Restore member ID must be a string").bail().isMongoId().withMessage("Invalid restore member ID"),
+    body("restoreMemberId")
+        .optional()
+        .isString()
+        .withMessage("Restore member ID must be a string")
+        .bail()
+        .isMongoId()
+        .withMessage("Invalid restore member ID"),
     body().custom((value, { req }) => {
         if (req.body.restoreMemberId !== undefined)
             return true;
@@ -69,21 +179,83 @@ const addFamilyMemberValidation = [
     validate,
 ];
 const updateFamilyMemberBodyValidation = [
-    body("fullName").optional().isString().withMessage("Full name must be a string").trim().isLength({ min: 2, max: 120 }).withMessage("Full name must be between 2 and 120 characters"),
+    body("fullName")
+        .optional()
+        .isString()
+        .withMessage("Full name must be a string")
+        .trim()
+        .isLength({ min: 2, max: 120 })
+        .withMessage("Full name must be between 2 and 120 characters"),
     body("gender").optional().isIn(Object.values(Gender)).withMessage("Invalid gender"),
-    body("dob").optional({ nullable: true, checkFalsy: true, }).isISO8601().withMessage("DOB must be a valid date").toDate(),
-    body("lifeStatus").optional().isIn(Object.values(MemberLifeStatus)).withMessage("Invalid life status"),
-    body("dateOfDeath").optional({ nullable: true, checkFalsy: true, }).isISO8601().withMessage("Date of death must be a valid date").toDate(),
-    body("nativeVillage").optional().isString().withMessage("Native village must be a string").trim().isLength({ max: 120 }).withMessage("Native village cannot exceed 120 characters"),
-    body("state").optional().isString().withMessage("State must be a string").trim().isLength({ max: 120 }).withMessage("State cannot exceed 120 characters"),
-    body("district").optional().isString().withMessage("District must be a string").trim().isLength({ max: 120 }).withMessage("District cannot exceed 120 characters"),
-    body("caste").optional({ nullable: true, checkFalsy: true, }).isIn(Object.values(Caste)).withMessage("Invalid caste"),
-    body("gotra").optional({ nullable: true, checkFalsy: true, }).isIn(Object.values(Gotra)).withMessage("Invalid gotra"),
-    body("designatedPandit").optional().isString().withMessage("Designated pandit must be a string").trim().isLength({ max: 120 }).withMessage("Designated pandit cannot exceed 120 characters"),
+    body("dob")
+        .optional({ nullable: true, checkFalsy: true })
+        .isISO8601()
+        .withMessage("DOB must be a valid date")
+        .toDate(),
+    body("lifeStatus")
+        .optional()
+        .isIn(Object.values(MemberLifeStatus))
+        .withMessage("Invalid life status"),
+    body("dateOfDeath")
+        .optional({ nullable: true, checkFalsy: true })
+        .isISO8601()
+        .withMessage("Date of death must be a valid date")
+        .toDate(),
+    body("nativeVillage")
+        .optional()
+        .isString()
+        .withMessage("Native village must be a string")
+        .trim()
+        .isLength({ max: 120 })
+        .withMessage("Native village cannot exceed 120 characters"),
+    body("state")
+        .optional()
+        .isString()
+        .withMessage("State must be a string")
+        .trim()
+        .isLength({ max: 120 })
+        .withMessage("State cannot exceed 120 characters"),
+    body("district")
+        .optional()
+        .isString()
+        .withMessage("District must be a string")
+        .trim()
+        .isLength({ max: 120 })
+        .withMessage("District cannot exceed 120 characters"),
+    body("caste")
+        .optional({ nullable: true, checkFalsy: true })
+        .isIn(Object.values(Caste))
+        .withMessage("Invalid caste"),
+    body("gotra")
+        .optional({ nullable: true, checkFalsy: true })
+        .isIn(Object.values(Gotra))
+        .withMessage("Invalid gotra"),
+    body("designatedPandit")
+        .optional()
+        .isString()
+        .withMessage("Designated pandit must be a string")
+        .trim()
+        .isLength({ max: 120 })
+        .withMessage("Designated pandit cannot exceed 120 characters"),
     body("visitors").optional().isArray({ max: 100 }).withMessage("Visitors must be an array"),
-    body("visitors.*").optional().isString().withMessage("Visitor must be a string").trim().isLength({ min: 1, max: 120 }).withMessage("Visitor must be between 1 and 120 characters"),
-    body("profileImage").optional({ nullable: true, checkFalsy: true, }).isString().withMessage("Profile image must be a string"),
-    body("notes").optional().isString().withMessage("Notes must be a string").trim().isLength({ max: 1000 }).withMessage("Notes cannot exceed 1000 characters"),
+    body("visitors.*")
+        .optional()
+        .isString()
+        .withMessage("Visitor must be a string")
+        .trim()
+        .isLength({ min: 1, max: 120 })
+        .withMessage("Visitor must be between 1 and 120 characters"),
+    body("profileImage")
+        .optional({ nullable: true, checkFalsy: true })
+        .isString()
+        .withMessage("Profile image must be a string"),
+    body("notes")
+        .optional()
+        .isString()
+        .withMessage("Notes must be a string")
+        .trim()
+        .isLength({ max: 1000 })
+        .withMessage("Notes cannot exceed 1000 characters"),
     body().custom((value) => {
         const dob = value.dob ? new Date(value.dob) : null;
         const dateOfDeath = value.dateOfDeath ? new Date(value.dateOfDeath) : null;
@@ -103,27 +275,56 @@ const updateFamilyMemberBodyValidation = [
     }),
 ];
 const updateFamilyMemberValidation = [
-    param("id").notEmpty().withMessage("Family member ID is required").isMongoId().withMessage("Invalid family member ID"),
+    param("id")
+        .notEmpty()
+        .withMessage("Family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid family member ID"),
     ...updateFamilyMemberBodyValidation,
     validate,
 ];
 const updateSharedSelfValidation = [...updateFamilyMemberBodyValidation, validate];
 const familyMemberIdValidation = [
-    param("id").notEmpty().withMessage("Family member ID is required").isMongoId().withMessage("Invalid family member ID"),
+    param("id")
+        .notEmpty()
+        .withMessage("Family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid family member ID"),
     validate,
 ];
 const deleteFamilyMemberValidation = [
-    param("id").notEmpty().withMessage("Family member ID is required").isMongoId().withMessage("Invalid family member ID"),
-    body("reason").notEmpty().withMessage("Deletion reason is required").isString().withMessage("Deletion reason must be a string").trim().isLength({ min: 3, max: 500 }).withMessage("Deletion reason must be between 3 and 500 characters"),
+    param("id")
+        .notEmpty()
+        .withMessage("Family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid family member ID"),
+    body("reason")
+        .notEmpty()
+        .withMessage("Deletion reason is required")
+        .isString()
+        .withMessage("Deletion reason must be a string")
+        .trim()
+        .isLength({ min: 3, max: 500 })
+        .withMessage("Deletion reason must be between 3 and 500 characters"),
     validate,
 ];
 const getFamilyMembersValidation = [
     optionalSearchValidation("search", 120),
-    query("relation").optional().isIn(Object.values(FamilyRelation)).withMessage("Invalid family relation"),
+    query("relation")
+        .optional()
+        .isIn(Object.values(FamilyRelation))
+        .withMessage("Invalid family relation"),
     query("gender").optional().isIn(Object.values(Gender)).withMessage("Invalid gender"),
-    query("lifeStatus").optional().isIn(Object.values(MemberLifeStatus)).withMessage("Invalid life status"),
+    query("lifeStatus")
+        .optional()
+        .isIn(Object.values(MemberLifeStatus))
+        .withMessage("Invalid life status"),
     query("page").optional().isInt({ min: 1 }).withMessage("Page must be at least 1").toInt(),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("Limit must be between 1 and 100")
+        .toInt(),
     validate,
 ];
 const getFamilyTreeActivitiesValidation = [
@@ -132,23 +333,10 @@ const getFamilyTreeActivitiesValidation = [
         .optional()
         .isIn(FAMILY_TREE_ACTIVITY_ACTIONS)
         .withMessage("Invalid family tree activity action"),
-    query("familyMemberId")
-        .optional()
-        .isMongoId()
-        .withMessage("Invalid family member ID"),
-    query("performedBy")
-        .optional()
-        .isMongoId()
-        .withMessage("Invalid performed-by user ID"),
-    query("bookingId")
-        .optional()
-        .isMongoId()
-        .withMessage("Invalid booking ID"),
-    query("page")
-        .optional()
-        .isInt({ min: 1 })
-        .withMessage("Page must be at least 1")
-        .toInt(),
+    query("familyMemberId").optional().isMongoId().withMessage("Invalid family member ID"),
+    query("performedBy").optional().isMongoId().withMessage("Invalid performed-by user ID"),
+    query("bookingId").optional().isMongoId().withMessage("Invalid booking ID"),
+    query("page").optional().isInt({ min: 1 }).withMessage("Page must be at least 1").toInt(),
     query("limit")
         .optional()
         .isInt({ min: 1, max: 100 })
@@ -157,18 +345,40 @@ const getFamilyTreeActivitiesValidation = [
     validate,
 ];
 const getFamilyMemberActivitiesValidation = [
-    param("id").notEmpty().withMessage("Family member ID is required").isMongoId().withMessage("Invalid family member ID"),
+    param("id")
+        .notEmpty()
+        .withMessage("Family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid family member ID"),
     query("page").optional().isInt({ min: 1 }).withMessage("Page must be at least 1").toInt(),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("Limit must be between 1 and 100")
+        .toInt(),
     validate,
 ];
 const familyTreeOwnerIdValidation = [
-    param("ownerId").notEmpty().withMessage("Family tree owner ID is required").isMongoId().withMessage("Invalid family tree owner ID"),
+    param("ownerId")
+        .notEmpty()
+        .withMessage("Family tree owner ID is required")
+        .isMongoId()
+        .withMessage("Invalid family tree owner ID"),
     validate,
 ];
 const restoreFamilyMemberValidation = [
-    param("id").notEmpty().withMessage("Family member ID is required").isMongoId().withMessage("Invalid family member ID"),
-    body("reason").optional().isString().withMessage("Restore reason must be a string").trim().isLength({ min: 3, max: 500 }).withMessage("Restore reason must be between 3 and 500 characters"),
+    param("id")
+        .notEmpty()
+        .withMessage("Family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid family member ID"),
+    body("reason")
+        .optional()
+        .isString()
+        .withMessage("Restore reason must be a string")
+        .trim()
+        .isLength({ min: 3, max: 500 })
+        .withMessage("Restore reason must be between 3 and 500 characters"),
     validate,
 ];
 const exportFamilyMembersValidation = [
@@ -186,10 +396,10 @@ const exportFamilyMembersValidation = [
             return true;
         }
         // Individual validators handle invalid values.
-        if (memberIds.some(id => typeof id !== "string")) {
+        if (memberIds.some((id) => typeof id !== "string")) {
             return true;
         }
-        const normalizedIds = memberIds.map(id => id.toLowerCase());
+        const normalizedIds = memberIds.map((id) => id.toLowerCase());
         const uniqueIds = new Set(normalizedIds);
         if (uniqueIds.size !== memberIds.length) {
             throw new Error("Duplicate family member IDs are not allowed");
@@ -199,15 +409,39 @@ const exportFamilyMembersValidation = [
     validate,
 ];
 const linkFamilyRelationshipValidation = [
-    param("id").notEmpty().withMessage("Family member ID is required").isMongoId().withMessage("Invalid family member ID"),
-    body("relatedToMemberId").notEmpty().withMessage("Related family member ID is required").isMongoId().withMessage("Invalid related family member ID"),
-    body("relationshipToMember").notEmpty().withMessage("Relationship is required").isIn(Object.values(FamilyLinkRelation)).withMessage("Invalid relationship"),
-    validate
+    param("id")
+        .notEmpty()
+        .withMessage("Family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid family member ID"),
+    body("relatedToMemberId")
+        .notEmpty()
+        .withMessage("Related family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid related family member ID"),
+    body("relationshipToMember")
+        .notEmpty()
+        .withMessage("Relationship is required")
+        .isIn(Object.values(FamilyLinkRelation))
+        .withMessage("Invalid relationship"),
+    validate,
 ];
 const unlinkFamilyRelationshipValidation = [
-    param("id").notEmpty().withMessage("Family member ID is required").isMongoId().withMessage("Invalid family member ID"),
-    param("relatedMemberId").notEmpty().withMessage("Related family member ID is required").isMongoId().withMessage("Invalid related family member ID"),
-    body("relationshipToMember").notEmpty().withMessage("Relationship is required").isIn(Object.values(FamilyLinkRelation)).withMessage("Invalid relationship"),
+    param("id")
+        .notEmpty()
+        .withMessage("Family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid family member ID"),
+    param("relatedMemberId")
+        .notEmpty()
+        .withMessage("Related family member ID is required")
+        .isMongoId()
+        .withMessage("Invalid related family member ID"),
+    body("relationshipToMember")
+        .notEmpty()
+        .withMessage("Relationship is required")
+        .isIn(Object.values(FamilyLinkRelation))
+        .withMessage("Invalid relationship"),
     validate,
 ];
 const createInvitationValidation = [
@@ -223,12 +457,28 @@ const createInvitationValidation = [
     validate,
 ];
 const invitationTokenParamValidation = [
-    param("token").trim().isString().matches(/^[a-f0-9]{64}$/i).withMessage("Invalid invitation token"),
+    param("token")
+        .trim()
+        .isString()
+        .matches(/^[a-f0-9]{64}$/i)
+        .withMessage("Invalid invitation token"),
     validate,
 ];
 const acceptInvitationValidation = [
-    body("invitationToken").optional().isString().withMessage("Invitation token must be a string").bail().matches(/^[a-f0-9]{64}$/).withMessage("Invalid invitation token"),
-    body("requestId").optional().isString().withMessage("Request ID must be a string").bail().isMongoId().withMessage("Invalid invitation request ID"),
+    body("invitationToken")
+        .optional()
+        .isString()
+        .withMessage("Invitation token must be a string")
+        .bail()
+        .matches(/^[a-f0-9]{64}$/)
+        .withMessage("Invalid invitation token"),
+    body("requestId")
+        .optional()
+        .isString()
+        .withMessage("Request ID must be a string")
+        .bail()
+        .isMongoId()
+        .withMessage("Invalid invitation request ID"),
     body().custom((value) => {
         const hasToken = value?.invitationToken !== undefined;
         const hasRequestId = value?.requestId !== undefined;
@@ -240,7 +490,12 @@ const acceptInvitationValidation = [
     validate,
 ];
 const rejectInvitationValidation = [
-    body("requestId").notEmpty().withMessage("Invitation request ID is required").bail().isMongoId().withMessage("Invalid invitation request ID"),
+    body("requestId")
+        .notEmpty()
+        .withMessage("Invitation request ID is required")
+        .bail()
+        .isMongoId()
+        .withMessage("Invalid invitation request ID"),
     validate,
 ];
 const invitationHistoryValidation = [
@@ -251,22 +506,10 @@ const invitationHistoryValidation = [
         .withMessage("Invalid invitation direction"),
     query("status")
         .optional()
-        .isIn([
-        "ALL",
-        "PENDING",
-        "APPROVED",
-        "REJECTED",
-        "EXPIRED",
-    ])
+        .isIn(["ALL", "PENDING", "APPROVED", "REJECTED", "EXPIRED"])
         .withMessage("Invalid invitation status"),
-    query("page")
-        .optional()
-        .isInt({ min: 1 })
-        .withMessage("Invalid page number"),
-    query("limit")
-        .optional()
-        .isInt({ min: 1, max: 100 })
-        .withMessage("Invalid limit"),
+    query("page").optional().isInt({ min: 1 }).withMessage("Invalid page number"),
+    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Invalid limit"),
     validate,
 ];
 const requestJoinValidation = [
@@ -274,10 +517,7 @@ const requestJoinValidation = [
     body("familyMemberId").isMongoId(),
     validate,
 ];
-const joinRequestIdValidation = [
-    param("requestId").isMongoId(),
-    validate,
-];
+const joinRequestIdValidation = [param("requestId").isMongoId(), validate];
 const decideJoinValidation = [
     param("requestId").isMongoId(),
     body("familyMemberId").optional().isMongoId().withMessage("Invalid familyMemberId"),
@@ -285,13 +525,32 @@ const decideJoinValidation = [
     validate,
 ];
 const discoverFamilyTreeValidation = [
-    body("fatherName").isString().withMessage("Father name must be a string").trim().isLength({ min: 2, max: 120 }).withMessage("Father name must contain 2 to 120 characters"),
-    body("grandfatherName").isString().withMessage("Grandfather name must be a string").trim().isLength({ min: 2, max: 120 }).withMessage("Grandfather name must contain 2 to 120 characters"),
-    body("nativeVillage").optional().isString().withMessage("Native village must be a string").trim().isLength({ min: 2, max: 120 }).withMessage("Native village must contain 2 to 120 characters"),
+    body("fatherName")
+        .isString()
+        .withMessage("Father name must be a string")
+        .trim()
+        .isLength({ min: 2, max: 120 })
+        .withMessage("Father name must contain 2 to 120 characters"),
+    body("grandfatherName")
+        .isString()
+        .withMessage("Grandfather name must be a string")
+        .trim()
+        .isLength({ min: 2, max: 120 })
+        .withMessage("Grandfather name must contain 2 to 120 characters"),
+    body("nativeVillage")
+        .optional()
+        .isString()
+        .withMessage("Native village must be a string")
+        .trim()
+        .isLength({ min: 2, max: 120 })
+        .withMessage("Native village must contain 2 to 120 characters"),
     validate,
 ];
 const discoveredJoinRequestValidation = [
-    body("discoveryToken").isString().matches(/^[a-f0-9]{64}$/).withMessage("Invalid discovery token"),
+    body("discoveryToken")
+        .isString()
+        .matches(/^[a-f0-9]{64}$/)
+        .withMessage("Invalid discovery token"),
     validate,
 ];
 const joinRequestHistoryValidation = [
@@ -304,18 +563,9 @@ const joinRequestHistoryValidation = [
     query("status")
         .optional()
         .isString()
-        .isIn([
-        "ALL",
-        "PENDING",
-        "APPROVED",
-        "REJECTED",
-    ])
+        .isIn(["ALL", "PENDING", "APPROVED", "REJECTED"])
         .withMessage("Invalid status"),
-    query("page")
-        .optional()
-        .isString()
-        .isInt({ min: 1 })
-        .withMessage("Invalid page"),
+    query("page").optional().isString().isInt({ min: 1 }).withMessage("Invalid page"),
     query("limit")
         .optional()
         .isString()
@@ -323,15 +573,23 @@ const joinRequestHistoryValidation = [
         .withMessage("Limit must be between 1 and 100"),
     validate,
 ];
-const pendingAccessRequestValidation = [
-    optionalSearchValidation("searchTerm", 120),
-    validate,
-];
+const pendingAccessRequestValidation = [optionalSearchValidation("searchTerm", 120), validate];
 const getAdminFamilyTreesValidation = [
-    query("page").optional().isInt({ min: 1, max: 100000 }).withMessage("Invalid page number").toInt(),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100").toInt(),
+    query("page")
+        .optional()
+        .isInt({ min: 1, max: 100000 })
+        .withMessage("Invalid page number")
+        .toInt(),
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("Limit must be between 1 and 100")
+        .toInt(),
     optionalSearchValidation("search", 120),
-    query("treeType").optional().isIn(["ALL", "INDIVIDUAL", "SHARED"]).withMessage("Invalid family tree type"),
+    query("treeType")
+        .optional()
+        .isIn(["ALL", "INDIVIDUAL", "SHARED"])
+        .withMessage("Invalid family tree type"),
     validate,
 ];
 router.use((_req, res, next) => {

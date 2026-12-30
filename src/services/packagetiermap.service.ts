@@ -10,20 +10,17 @@ import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 type MappingPayload = {
   packageId: string;
   tierId: string;
-  services: Array<{ serviceId: string; isRequired?: boolean; isRelated?: boolean; }>;
+  services: Array<{ serviceId: string; isRequired?: boolean; isRelated?: boolean }>;
 };
-
 
 export class PackageTierMapService {
   private static async invalidatePackageTierMapCache(packageId: string): Promise<void> {
     await Promise.all([
       // Direct PackageTierMap response.
-      RedisCacheService.deleteByPattern(CacheKeys.packageTierServicesByPackagePattern(packageId),
-      ),
+      RedisCacheService.deleteByPattern(CacheKeys.packageTierServicesByPackagePattern(packageId)),
 
       // Full package contains mappings.
-      RedisCacheService.delete(CacheKeys.packageFull(packageId),
-      ),
+      RedisCacheService.delete(CacheKeys.packageFull(packageId)),
 
       // City-specific package response.
       RedisCacheService.deleteByPattern(CacheKeys.packageFullByCitiesPattern(packageId)),
@@ -38,32 +35,55 @@ export class PackageTierMapService {
     ]);
   }
 
-
-  private static async validateAndFormatServices(services: MappingPayload["services"], tierId: string, session?: ClientSession): Promise<IPackageTierService[]> {
-    if (!Array.isArray(services)) { throw new Error("Services field must be an array"); }
-    if (services.length === 0) { return []; }
+  private static async validateAndFormatServices(
+    services: MappingPayload["services"],
+    tierId: string,
+    session?: ClientSession,
+  ): Promise<IPackageTierService[]> {
+    if (!Array.isArray(services)) {
+      throw new Error("Services field must be an array");
+    }
+    if (services.length === 0) {
+      return [];
+    }
 
     const normalizedServiceIds = services.map((service) => service.serviceId?.toString());
-    const uniqueServiceIds = [...new Set(normalizedServiceIds),];
-    if (uniqueServiceIds.length !== normalizedServiceIds.length) { throw new Error("Duplicate serviceId is not allowed"); }
+    const uniqueServiceIds = [...new Set(normalizedServiceIds)];
+    if (uniqueServiceIds.length !== normalizedServiceIds.length) {
+      throw new Error("Duplicate serviceId is not allowed");
+    }
 
     const objectIds = uniqueServiceIds.map((serviceId) => {
-      if (!Types.ObjectId.isValid(serviceId)) { throw new Error(`Invalid serviceId: ${serviceId}`); }
+      if (!Types.ObjectId.isValid(serviceId)) {
+        throw new Error(`Invalid serviceId: ${serviceId}`);
+      }
       return new Types.ObjectId(serviceId);
-    },
-    );
+    });
 
-    let serviceQuery = Service.find({ _id: { $in: objectIds }, isActive: true, isComplete: true, "tiers.tierId": new Types.ObjectId(tierId) }).select("_id name");
-    if (session) { serviceQuery = serviceQuery.session(session); }
+    let serviceQuery = Service.find({
+      _id: { $in: objectIds },
+      isActive: true,
+      isComplete: true,
+      "tiers.tierId": new Types.ObjectId(tierId),
+    }).select("_id name");
+    if (session) {
+      serviceQuery = serviceQuery.session(session);
+    }
 
     const dbServices = await serviceQuery;
-    if (dbServices.length !== objectIds.length) { throw new Error("One or more services are invalid, inactive, incomplete, or do not support this tier"); }
+    if (dbServices.length !== objectIds.length) {
+      throw new Error(
+        "One or more services are invalid, inactive, incomplete, or do not support this tier",
+      );
+    }
 
-    const serviceMap = new Map(dbServices.map((service) => [service._id.toString(), service,]));
+    const serviceMap = new Map(dbServices.map((service) => [service._id.toString(), service]));
     return services.map((service) => {
       const serviceId = service.serviceId.toString();
       const dbService = serviceMap.get(serviceId);
-      if (!dbService) { throw new Error(`Service not found: ${serviceId}`); }
+      if (!dbService) {
+        throw new Error(`Service not found: ${serviceId}`);
+      }
 
       const isRequired = service.isRequired === true;
       const isRelated = service.isRelated === true;
@@ -71,24 +91,43 @@ export class PackageTierMapService {
         throw new Error(`${dbService.name} cannot be both required and related`);
       }
 
-      return { serviceId: new Types.ObjectId(serviceId), name: dbService.name, isRequired, isRelated };
-    },
-    );
+      return {
+        serviceId: new Types.ObjectId(serviceId),
+        name: dbService.name,
+        isRequired,
+        isRelated,
+      };
+    });
   }
 
-
-  private static async validatePackageTier(packageId: string, tierId: string, session?: ClientSession): Promise<void> {
-    if (!Types.ObjectId.isValid(packageId)) { throw new Error("Invalid packageId"); }
-    if (!Types.ObjectId.isValid(tierId)) { throw new Error("Invalid tierId"); }
+  private static async validatePackageTier(
+    packageId: string,
+    tierId: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    if (!Types.ObjectId.isValid(packageId)) {
+      throw new Error("Invalid packageId");
+    }
+    if (!Types.ObjectId.isValid(tierId)) {
+      throw new Error("Invalid tierId");
+    }
 
     let packageQuery = Package.findById(packageId);
-    if (session) { packageQuery = packageQuery.session(session); }
+    if (session) {
+      packageQuery = packageQuery.session(session);
+    }
 
     const pkg = await packageQuery;
-    if (!pkg) { throw new Error("Package not found"); }
+    if (!pkg) {
+      throw new Error("Package not found");
+    }
 
-    const tierExists = pkg.tiers.filter((tier) => tier?.tierId).some((tier) => tier.tierId.toString() === tierId);
-    if (!tierExists) { throw new Error("Tier does not belong to package"); }
+    const tierExists = pkg.tiers
+      .filter((tier) => tier?.tierId)
+      .some((tier) => tier.tierId.toString() === tierId);
+    if (!tierExists) {
+      throw new Error("Tier does not belong to package");
+    }
   }
 
   // BULK UPSERT Submitted services: - inserted when missing - updated when existing Existing services not included in the request remain untouched. Use replaceMappings() when the caller wants complete replacement.
@@ -96,13 +135,18 @@ export class PackageTierMapService {
     const { packageId, tierId, services } = payload;
 
     const session = await mongoose.startSession();
-    let result: { packageId: Types.ObjectId; tierId: Types.ObjectId; services: IPackageTierService[]; } | undefined;
+    let result:
+      | { packageId: Types.ObjectId; tierId: Types.ObjectId; services: IPackageTierService[] }
+      | undefined;
 
     try {
       await session.withTransaction(async () => {
         await this.validatePackageTier(packageId, tierId, session);
         const formattedServices = await this.validateAndFormatServices(services, tierId, session);
-        const existing = await PackageTierMap.findOne({ packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) }).session(session);
+        const existing = await PackageTierMap.findOne({
+          packageId: new Types.ObjectId(packageId),
+          tierId: new Types.ObjectId(tierId),
+        }).session(session);
 
         // Mapping doesn't exist yet.
         if (!existing) {
@@ -118,19 +162,19 @@ export class PackageTierMapService {
           );
 
           const mapping = created[0];
-          if (!mapping) { throw new Error("Unable to create package tier mapping"); }
+          if (!mapping) {
+            throw new Error("Unable to create package tier mapping");
+          }
 
           result = {
             packageId: mapping.packageId,
             tierId: mapping.tierId,
-            services:
-              mapping.services.map((service) => ({
-                serviceId: service.serviceId,
-                name: service.name,
-                isRequired: service.isRequired,
-                isRelated: service.isRelated,
-              }),
-              ),
+            services: mapping.services.map((service) => ({
+              serviceId: service.serviceId,
+              name: service.name,
+              isRequired: service.isRequired,
+              isRelated: service.isRelated,
+            })),
           };
         } else {
           // Merge existing services with submitted services.
@@ -142,15 +186,14 @@ export class PackageTierMapService {
               name: service.name,
               isRequired: service.isRequired,
               isRelated: service.isRelated ?? false,
-            },
-            );
+            });
           }
 
           for (const service of formattedServices) {
             mergedServices.set(service.serviceId.toString(), service);
           }
 
-          existing.services = [...mergedServices.values(),];
+          existing.services = [...mergedServices.values()];
           const saved = await existing.save({ session });
 
           result = {
@@ -161,15 +204,13 @@ export class PackageTierMapService {
               name: service.name,
               isRequired: service.isRequired,
               isRelated: service.isRelated,
-            }),
-            ),
+            })),
           };
         }
 
         // IMPORTANT: Cascade in the SAME transaction.
         await PackageCascadingEngine.run(packageId, session);
-      },
-      );
+      });
     } finally {
       await session.endSession();
     }
@@ -179,11 +220,13 @@ export class PackageTierMapService {
 
     return {
       success: true,
-      message: services.length === 0 ? "No package tier services required updating" : "Package tier services updated successfully",
+      message:
+        services.length === 0
+          ? "No package tier services required updating"
+          : "Package tier services updated successfully",
       data: result,
     };
   }
-
 
   // COMPLETE REPLACEMENT. Whatever is supplied becomes the entire service set for package+tier.
   static async replaceMappings(payload: MappingPayload) {
@@ -191,7 +234,9 @@ export class PackageTierMapService {
 
     const session = await mongoose.startSession();
 
-    let result: { packageId: Types.ObjectId; tierId: Types.ObjectId; services: IPackageTierService[]; } | undefined;
+    let result:
+      | { packageId: Types.ObjectId; tierId: Types.ObjectId; services: IPackageTierService[] }
+      | undefined;
 
     try {
       await session.withTransaction(async () => {
@@ -201,14 +246,23 @@ export class PackageTierMapService {
           { packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) },
           {
             $set: { services: formattedServices },
-            $setOnInsert: { packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) },
+            $setOnInsert: {
+              packageId: new Types.ObjectId(packageId),
+              tierId: new Types.ObjectId(tierId),
+            },
           },
           {
-            upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true, session,
+            upsert: true,
+            new: true,
+            runValidators: true,
+            setDefaultsOnInsert: true,
+            session,
           },
         );
 
-        if (!mapping) { throw new Error("Unable to replace package tier mapping"); }
+        if (!mapping) {
+          throw new Error("Unable to replace package tier mapping");
+        }
 
         result = {
           packageId: mapping.packageId,
@@ -218,14 +272,12 @@ export class PackageTierMapService {
             name: service.name,
             isRequired: service.isRequired,
             isRelated: service.isRelated,
-          }),
-          ),
+          })),
         };
 
         // Mapping replacement can make existing package pricing orphaned. Cascade removes those rows and recalculates package state.
         await PackageCascadingEngine.run(packageId, session);
-      },
-      );
+      });
     } finally {
       await session.endSession();
     }
@@ -234,11 +286,13 @@ export class PackageTierMapService {
 
     return {
       success: true,
-      message: services.length === 0 ? "Package tier services cleared successfully" : "Package tier services replaced successfully",
+      message:
+        services.length === 0
+          ? "Package tier services cleared successfully"
+          : "Package tier services replaced successfully",
       data: result,
     };
   }
-
 
   static async getServicesByPackageAndTier(packageId: string, tierId: string) {
     // Keep structural validation live.
@@ -249,26 +303,40 @@ export class PackageTierMapService {
       ttlSeconds: CACHE_TTL_SECONDS.PACKAGE_TIER_SERVICES,
       loader: async () => {
         const mapping = await PackageTierMap.findOne({ packageId, tierId }).lean();
-        if (!mapping) { return []; }
+        if (!mapping) {
+          return [];
+        }
         return (mapping.services ?? []).map((service) => ({
           serviceId: service.serviceId,
           name: service.name,
           isRequired: service.isRequired,
           isRelated: service.isRelated ?? false,
-        }),
-        );
+        }));
       },
     });
   }
 
-
-  static async patchService(payload: { packageId: string; tierId: string; serviceId: string; isRequired?: boolean; isRelated?: boolean; }) {
+  static async patchService(payload: {
+    packageId: string;
+    tierId: string;
+    serviceId: string;
+    isRequired?: boolean;
+    isRelated?: boolean;
+  }) {
     const { packageId, tierId, serviceId, isRequired, isRelated } = payload;
 
-    if (!Types.ObjectId.isValid(packageId)) { throw new Error("Invalid packageId"); }
-    if (!Types.ObjectId.isValid(tierId)) { throw new Error("Invalid tierId"); }
-    if (!Types.ObjectId.isValid(serviceId)) { throw new Error("Invalid serviceId"); }
-    if (typeof isRequired !== "boolean" && typeof isRelated !== "boolean") { throw new Error("isRequired or isRelated is required"); }
+    if (!Types.ObjectId.isValid(packageId)) {
+      throw new Error("Invalid packageId");
+    }
+    if (!Types.ObjectId.isValid(tierId)) {
+      throw new Error("Invalid tierId");
+    }
+    if (!Types.ObjectId.isValid(serviceId)) {
+      throw new Error("Invalid serviceId");
+    }
+    if (typeof isRequired !== "boolean" && typeof isRelated !== "boolean") {
+      throw new Error("isRequired or isRelated is required");
+    }
 
     const session = await mongoose.startSession();
     let result: IPackageTierService | undefined;
@@ -277,18 +345,39 @@ export class PackageTierMapService {
       await session.withTransaction(async () => {
         await this.validatePackageTier(packageId, tierId, session);
         // The mapped service must still be globally available.
-        const service = await Service.findOne({ _id: new Types.ObjectId(serviceId), isActive: true, isComplete: true }).session(session).select("_id name");
-        if (!service) { throw new Error("Service is invalid, inactive, or incomplete"); }
+        const service = await Service.findOne({
+          _id: new Types.ObjectId(serviceId),
+          isActive: true,
+          isComplete: true,
+        })
+          .session(session)
+          .select("_id name");
+        if (!service) {
+          throw new Error("Service is invalid, inactive, or incomplete");
+        }
 
-        const mapping = await PackageTierMap.findOne({ packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) }).session(session);
-        if (!mapping) { throw new Error("Service mapping not found"); }
+        const mapping = await PackageTierMap.findOne({
+          packageId: new Types.ObjectId(packageId),
+          tierId: new Types.ObjectId(tierId),
+        }).session(session);
+        if (!mapping) {
+          throw new Error("Service mapping not found");
+        }
 
-        const currentService = mapping.services.find((item) => item.serviceId.toString() === serviceId);
-        if (!currentService) { throw new Error("Service not found in mapping"); }
+        const currentService = mapping.services.find(
+          (item) => item.serviceId.toString() === serviceId,
+        );
+        if (!currentService) {
+          throw new Error("Service not found in mapping");
+        }
 
-        const finalIsRequired = typeof isRequired === "boolean" ? isRequired : currentService.isRequired;
-        const finalIsRelated = typeof isRelated === "boolean" ? isRelated : currentService.isRelated;
-        if (finalIsRequired && finalIsRelated) { throw new Error("A service cannot be both required and related"); }
+        const finalIsRequired =
+          typeof isRequired === "boolean" ? isRequired : currentService.isRequired;
+        const finalIsRelated =
+          typeof isRelated === "boolean" ? isRelated : currentService.isRelated;
+        if (finalIsRequired && finalIsRelated) {
+          throw new Error("A service cannot be both required and related");
+        }
 
         currentService.isRequired = finalIsRequired;
         currentService.isRelated = finalIsRelated;
@@ -306,8 +395,7 @@ export class PackageTierMapService {
 
         // Same transaction as mapping change.
         await PackageCascadingEngine.run(packageId, session);
-      },
-      );
+      });
     } finally {
       await session.endSession();
     }

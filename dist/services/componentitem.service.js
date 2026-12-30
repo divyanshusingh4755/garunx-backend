@@ -13,14 +13,20 @@ const createHttpError = (message, statusCode) => {
 };
 export class ComponentItemService {
     static async invalidateComponentItemCache(componentItemId) {
-        const operations = [RedisCacheService.deleteByPattern(CacheKeys.componentItemListPattern())];
+        const operations = [
+            RedisCacheService.deleteByPattern(CacheKeys.componentItemListPattern()),
+        ];
         if (componentItemId) {
             operations.push(RedisCacheService.delete(CacheKeys.componentItemDetail(componentItemId)));
         }
         await Promise.all(operations);
     }
     static async invalidateAffectedServiceCaches(componentItemId) {
-        const mappings = await ServiceComponent.find({ items: { $elemMatch: { itemId: new Types.ObjectId(componentItemId) } } }).select("serviceId").lean();
+        const mappings = await ServiceComponent.find({
+            items: { $elemMatch: { itemId: new Types.ObjectId(componentItemId) } },
+        })
+            .select("serviceId")
+            .lean();
         const serviceIds = [...new Set(mappings.map((mapping) => mapping.serviceId.toString()))];
         await Promise.all(serviceIds.flatMap((serviceId) => [
             RedisCacheService.delete(CacheKeys.serviceFull(serviceId)),
@@ -75,14 +81,25 @@ export class ComponentItemService {
         });
     }
     static async getAllComponentItems(params) {
-        const { searchTerm, limit = 20, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { searchTerm, limit = 20, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc", } = params;
         const safeLimit = Math.min(Math.max(limit, 1), 100);
         const safePage = Math.max(page, 1);
         const term = searchTerm?.trim();
         const isTextSearch = Boolean(term && term.length > 4);
         const allowedSortFields = new Set(["name", "price", "isActive", "createdAt", "updatedAt"]);
-        const safeSortBy = isTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.componentItemList({ searchTerm: term, limit: safeLimit, page: safePage, isActive, sortBy: safeSortBy, sortOrder });
+        const safeSortBy = isTextSearch && sortBy === "relevance"
+            ? "relevance"
+            : allowedSortFields.has(sortBy)
+                ? sortBy
+                : "createdAt";
+        const cacheKey = CacheKeys.componentItemList({
+            searchTerm: term,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.COMPONENT_ITEM_LIST,
@@ -114,11 +131,18 @@ export class ComponentItemService {
                 }
                 sortCriteria._id = -1;
                 const [componentItems, total] = await Promise.all([
-                    ComponentItem.find(query, projection).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+                    ComponentItem.find(query, projection)
+                        .sort(sortCriteria)
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean(),
                     ComponentItem.countDocuments(query),
                 ]);
                 return {
-                    data: componentItems, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data: componentItems,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -129,7 +153,9 @@ export class ComponentItemService {
         return { affectedServiceComponentsCount: affected.length, affected };
     }
     static async updateComponentItemStatus(componentItemId, isActive, confirmed = false) {
-        const componentItem = await ComponentItem.findById(componentItemId).select("_id isActive").lean();
+        const componentItem = await ComponentItem.findById(componentItemId)
+            .select("_id isActive")
+            .lean();
         if (!componentItem) {
             throw createHttpError("Component item not found", 404);
         }
@@ -154,13 +180,25 @@ export class ComponentItemService {
     }
     static async exportComponentItemsToCsv(componentItemIds) {
         const uniqueIds = [...new Set(componentItemIds)];
-        const componentItems = await ComponentItem.find({ _id: { $in: uniqueIds } }).select("_id name price isActive createdAt updatedAt").lean();
+        const componentItems = await ComponentItem.find({ _id: { $in: uniqueIds } })
+            .select("_id name price isActive createdAt updatedAt")
+            .lean();
         if (componentItems.length === 0) {
             throw createHttpError("No component items found for export", 404);
         }
         const headers = ["Component Item ID", "Name", "Price", "Active", "Created At", "Updated At"];
-        const rows = componentItems.map((item) => [item._id.toString(), item.name, item.price ?? "", item.isActive ? "Yes" : "No", item.createdAt ? new Date(item.createdAt).toISOString() : "", item.updatedAt ? new Date(item.updatedAt).toISOString() : ""]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const rows = componentItems.map((item) => [
+            item._id.toString(),
+            item.name,
+            item.price ?? "",
+            item.isActive ? "Yes" : "No",
+            item.createdAt ? new Date(item.createdAt).toISOString() : "",
+            item.updatedAt ? new Date(item.updatedAt).toISOString() : "",
+        ]);
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: componentItems.length };
     }
 }

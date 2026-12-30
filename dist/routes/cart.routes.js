@@ -2,7 +2,7 @@ import { auditAdmin } from "../middleware/admin-audit.js";
 import { requirePermission } from "../middleware/rbac.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
-import { createServiceCart, createPackageCart, getUserCarts, getCartById, updateSelectedComponents, updateAddonComponents, updateAddonServices, updateSchedule, updateCustomerDetails, updateCartNotes, recalculateCart, validateCart, checkoutCart, deleteCart, updateSelectedServices, mergeGuestCartToUser, applyCoupon, removeCoupon, reopenCart, exportCartsCsv } from "../controllers/cart.controllers.js";
+import { createServiceCart, createPackageCart, getUserCarts, getCartById, updateSelectedComponents, updateAddonComponents, updateAddonServices, updateSchedule, updateCustomerDetails, updateCartNotes, recalculateCart, validateCart, checkoutCart, deleteCart, updateSelectedServices, mergeGuestCartToUser, applyCoupon, removeCoupon, reopenCart, exportCartsCsv, } from "../controllers/cart.controllers.js";
 import { authenticate, optionalAuthenticate } from "../middleware/authenticate.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
@@ -14,13 +14,18 @@ const exportCartsValidation = [
     body("cartIds.*").isMongoId().withMessage("Each cart ID must be valid"),
     validate,
 ];
-const cartIdValidation = [
-    param("cartId").isMongoId().withMessage("Invalid cartId"),
-    validate,
-];
+const cartIdValidation = [param("cartId").isMongoId().withMessage("Invalid cartId"), validate];
 const ownerSelectionValidation = [
-    body("tierId").notEmpty().withMessage("tierId is required").isMongoId().withMessage("Invalid tierId"),
-    body("locationId").notEmpty().withMessage("locationId is required").isMongoId().withMessage("Invalid locationId"),
+    body("tierId")
+        .notEmpty()
+        .withMessage("tierId is required")
+        .isMongoId()
+        .withMessage("Invalid tierId"),
+    body("locationId")
+        .notEmpty()
+        .withMessage("locationId is required")
+        .isMongoId()
+        .withMessage("Invalid locationId"),
 ];
 // Commission is server-owned financial data. Never allow clients to provide or override comission snapshots
 const rejectCommissionFields = body().custom((value) => {
@@ -44,17 +49,22 @@ const rejectCommissionFields = body().custom((value) => {
     return true;
 });
 // CART CREATION
-router.post("/service", optionalAuthenticate, rejectCommissionFields, body("serviceId").notEmpty().withMessage("serviceId is required").isMongoId().withMessage("Invalid serviceId"), ...ownerSelectionValidation, validate, createServiceCart);
-router.post("/package", optionalAuthenticate, rejectCommissionFields, body("packageId").notEmpty().withMessage("packageId is required").isMongoId().withMessage("Invalid packageId"), ...ownerSelectionValidation, validate, createPackageCart);
+router.post("/service", optionalAuthenticate, rejectCommissionFields, body("serviceId")
+    .notEmpty()
+    .withMessage("serviceId is required")
+    .isMongoId()
+    .withMessage("Invalid serviceId"), ...ownerSelectionValidation, validate, createServiceCart);
+router.post("/package", optionalAuthenticate, rejectCommissionFields, body("packageId")
+    .notEmpty()
+    .withMessage("packageId is required")
+    .isMongoId()
+    .withMessage("Invalid packageId"), ...ownerSelectionValidation, validate, createPackageCart);
 // AUTHENTICATED USER CART ACTIONS
 router.post("/merge", authenticate, authorizeRoles(Role.USER), mergeGuestCartToUser);
 // ADMIN / EXPORT
 router.post("/export", authenticate, auditAdmin("admin.cart.export_carts_csv", "cart"), authorizeRoles(Role.ADMIN), requirePermission("cart.export"), exportCartsValidation, exportCartsCsv);
 // CART LIST
-router.get("/", optionalAuthenticate, optionalSearchValidation("searchTerm", 100), query("page")
-    .optional()
-    .isInt({ min: 1 })
-    .withMessage("page must be a positive integer"), query("limit")
+router.get("/", optionalAuthenticate, optionalSearchValidation("searchTerm", 100), query("page").optional().isInt({ min: 1 }).withMessage("page must be a positive integer"), query("limit")
     .optional()
     .isInt({ min: 1, max: 100 })
     .withMessage("limit must be between 1 and 100"), validate, getUserCarts);
@@ -73,9 +83,22 @@ router.put("/:cartId/addon-components", optionalAuthenticate, param("cartId").is
 router.put("/:cartId/selected-services", optionalAuthenticate, serviceSelectionValidation, updateSelectedServices);
 router.put("/:cartId/addon-services", optionalAuthenticate, serviceSelectionValidation, updateAddonServices);
 // CART DETAILS / SCHEDULE / NOTES
-router.put("/:cartId/schedule", optionalAuthenticate, param("cartId").isMongoId().withMessage("Invalid cartId"), body("scheduledDate").notEmpty().withMessage("scheduledDate is required").matches(/^\d{4}-\d{2}-\d{2}$/).withMessage("scheduledDate must use YYYY-MM-DD format"), body("scheduledTime").notEmpty().withMessage("scheduledTime is required").matches(/^([01]\d|2[0-3]):[0-5]\d$/).withMessage("scheduledTime must use HH:mm format"), validate, updateSchedule);
-router.put("/:cartId/customer-details", optionalAuthenticate, param("cartId").isMongoId().withMessage("Invalid cartId"), body("bookingFor").optional().isIn(["MYSELF", "OTHER",]).withMessage("Invalid bookingFor value"), body("name").notEmpty().withMessage("name is required"), body("email").isEmail().withMessage("Valid email is required").normalizeEmail(), body("phone").notEmpty().withMessage("phone is required").isString(), validate, updateCustomerDetails);
-router.put("/:cartId/notes", optionalAuthenticate, param("cartId").isMongoId().withMessage("Invalid cartId"), body("notes").optional().isString().withMessage("notes must be a string").isLength({ max: 1000, }).withMessage("notes cannot exceed 1000 characters"), validate, updateCartNotes);
+router.put("/:cartId/schedule", optionalAuthenticate, param("cartId").isMongoId().withMessage("Invalid cartId"), body("scheduledDate")
+    .notEmpty()
+    .withMessage("scheduledDate is required")
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage("scheduledDate must use YYYY-MM-DD format"), body("scheduledTime")
+    .notEmpty()
+    .withMessage("scheduledTime is required")
+    .matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+    .withMessage("scheduledTime must use HH:mm format"), validate, updateSchedule);
+router.put("/:cartId/customer-details", optionalAuthenticate, param("cartId").isMongoId().withMessage("Invalid cartId"), body("bookingFor").optional().isIn(["MYSELF", "OTHER"]).withMessage("Invalid bookingFor value"), body("name").notEmpty().withMessage("name is required"), body("email").isEmail().withMessage("Valid email is required").normalizeEmail(), body("phone").notEmpty().withMessage("phone is required").isString(), validate, updateCustomerDetails);
+router.put("/:cartId/notes", optionalAuthenticate, param("cartId").isMongoId().withMessage("Invalid cartId"), body("notes")
+    .optional()
+    .isString()
+    .withMessage("notes must be a string")
+    .isLength({ max: 1000 })
+    .withMessage("notes cannot exceed 1000 characters"), validate, updateCartNotes);
 // CART CALCULATION / VALIDATION
 router.post("/:cartId/recalculate", optionalAuthenticate, cartIdValidation, recalculateCart);
 router.post("/:cartId/validate", optionalAuthenticate, param("cartId").isMongoId().withMessage("Invalid cartId"), body("persist").optional().isBoolean().withMessage("persist must be boolean").toBoolean(), validate, validateCart);

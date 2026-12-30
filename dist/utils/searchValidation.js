@@ -3,8 +3,7 @@ export const optionalSearchValidation = (field = "searchTerm", maxLength = 100) 
     return query(field)
         .optional()
         .custom((value, { req }) => {
-        if (typeof value !== "string" ||
-            typeof req.query?.[field] !== "string") {
+        if (typeof value !== "string" || typeof req.query?.[field] !== "string") {
             throw new Error(`${field} must be a single string`);
         }
         return true;

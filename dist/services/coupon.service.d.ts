@@ -66,7 +66,7 @@ export declare class CouponService {
     }> & {
         __v: number;
     }>;
-    static validateCoupon({ couponCode, serviceId, packageId, orderAmount, userId }: ValidateCouponInput): Promise<{
+    static validateCoupon({ couponCode, serviceId, packageId, orderAmount, userId, }: ValidateCouponInput): Promise<{
         couponId: Types.ObjectId;
         couponCode: string;
         applicableOn: import("../models/coupon.model.js").CouponApplicableOn;

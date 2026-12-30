@@ -9,7 +9,6 @@ export const allowedOrigins = new Set<string>([
 
 export const corsOptions: CorsOptions = {
   origin: (origin, callback): void => {
-
     if (origin === undefined || allowedOrigins.has(origin)) {
       console.log("[CORS] Origin allowed:", origin);
       callback(null, true);
@@ -21,21 +20,9 @@ export const corsOptions: CorsOptions = {
 
   credentials: true,
 
-  methods: [
-    "GET",
-    "POST",
-    "PUT",
-    "PATCH",
-    "DELETE",
-    "OPTIONS",
-  ],
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 
-  allowedHeaders: [
-    "Content-Type",
-    "Authorization",
-    "X-Requested-With",
-    "Accept",
-  ],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept"],
 
   optionsSuccessStatus: 204,
 };

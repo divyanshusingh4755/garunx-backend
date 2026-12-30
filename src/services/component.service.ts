@@ -20,21 +20,37 @@ type CreateComponentInput = {
 };
 
 type ComponentUpdate = Partial<
-  Pick<IComponent, "name" | "description" | "imageUrl" | "isBundled" | "isRemovable"> & { categoryId?: string; }
+  Pick<IComponent, "name" | "description" | "imageUrl" | "isBundled" | "isRemovable"> & {
+    categoryId?: string;
+  }
 >;
 
-const createHttpError = (message: string, statusCode: number) => { const error = new Error(message) as Error & { statusCode: number; }; error.statusCode = statusCode; return error; };
+const createHttpError = (message: string, statusCode: number) => {
+  const error = new Error(message) as Error & { statusCode: number };
+  error.statusCode = statusCode;
+  return error;
+};
 
 export class ComponentService {
   private static async invalidateComponentCache(componentId?: string): Promise<void> {
-    const operations: Promise<unknown>[] = [RedisCacheService.deleteByPattern(CacheKeys.componentListPattern())];
-    if (componentId) { operations.push(RedisCacheService.delete(CacheKeys.componentDetail(componentId))); }
+    const operations: Promise<unknown>[] = [
+      RedisCacheService.deleteByPattern(CacheKeys.componentListPattern()),
+    ];
+    if (componentId) {
+      operations.push(RedisCacheService.delete(CacheKeys.componentDetail(componentId)));
+    }
     await Promise.all(operations);
   }
 
   private static async invalidateAffectedServiceCaches(componentId: string): Promise<void> {
-    const affectedMappings = await ServiceComponent.find({ componentId: new Types.ObjectId(componentId) }).select("serviceId").lean();
-    const serviceIds = [...new Set(affectedMappings.map((mapping) => mapping.serviceId.toString()))];
+    const affectedMappings = await ServiceComponent.find({
+      componentId: new Types.ObjectId(componentId),
+    })
+      .select("serviceId")
+      .lean();
+    const serviceIds = [
+      ...new Set(affectedMappings.map((mapping) => mapping.serviceId.toString())),
+    ];
 
     const operations: Promise<unknown>[] = [
       // Component changes may affect any cached ServiceComponent response.
@@ -57,7 +73,8 @@ export class ComponentService {
         RedisCacheService.deleteByPattern(CacheKeys.serviceFullByCitiesPattern(serviceId)),
 
         // Component status changes can deactivate pricing records.
-        RedisCacheService.deleteByPattern(CacheKeys.serviceResolvedPricingByServicePattern(serviceId),
+        RedisCacheService.deleteByPattern(
+          CacheKeys.serviceResolvedPricingByServicePattern(serviceId),
         ),
       );
     }
@@ -67,7 +84,9 @@ export class ComponentService {
 
   static async createComponent(payload: CreateComponentInput) {
     const categoryExists = await Category.exists({ _id: payload.categoryId });
-    if (!categoryExists) { throw createHttpError("Category not found", 404); }
+    if (!categoryExists) {
+      throw createHttpError("Category not found", 404);
+    }
 
     try {
       const component = await Component.create(payload);
@@ -85,12 +104,20 @@ export class ComponentService {
   static async updateComponent(componentId: string, updateData: ComponentUpdate) {
     if (updateData.categoryId !== undefined) {
       const categoryExists = await Category.exists({ _id: updateData.categoryId });
-      if (!categoryExists) { throw createHttpError("Category not found", 404); }
+      if (!categoryExists) {
+        throw createHttpError("Category not found", 404);
+      }
     }
 
     try {
-      const component = await Component.findByIdAndUpdate(componentId, { $set: updateData }, { new: true, runValidators: true }).lean();
-      if (!component) { throw createHttpError("Component not found", 404); }
+      const component = await Component.findByIdAndUpdate(
+        componentId,
+        { $set: updateData },
+        { new: true, runValidators: true },
+      ).lean();
+      if (!component) {
+        throw createHttpError("Component not found", 404);
+      }
 
       await Promise.all([
         this.invalidateComponentCache(componentId),
@@ -99,7 +126,9 @@ export class ComponentService {
 
       return component;
     } catch (error: any) {
-      if (error?.code === 11000) { throw createHttpError("Component already exists", 409); }
+      if (error?.code === 11000) {
+        throw createHttpError("Component already exists", 409);
+      }
       throw error;
     }
   }
@@ -121,9 +150,13 @@ export class ComponentService {
 
   static async toggleComponentStatus(componentId: string, isActive: boolean, confirmed = false) {
     const component = await Component.findById(componentId).select("_id isActive").lean();
-    if (!component) { throw createHttpError("Component not found", 404); }
+    if (!component) {
+      throw createHttpError("Component not found", 404);
+    }
 
-    if (component.isActive === isActive) { return { success: true, unchanged: true, component }; }
+    if (component.isActive === isActive) {
+      return { success: true, unchanged: true, component };
+    }
 
     if (!isActive && !confirmed) {
       const impact = await this.getDeactivationImpact(componentId);
@@ -137,10 +170,20 @@ export class ComponentService {
     try {
       session.startTransaction();
 
-      const updatedComponent = await Component.findByIdAndUpdate(componentId, { $set: { isActive } }, { new: true, session }).lean();
-      if (!updatedComponent) { throw createHttpError("Component not found", 404); }
+      const updatedComponent = await Component.findByIdAndUpdate(
+        componentId,
+        { $set: { isActive } },
+        { new: true, session },
+      ).lean();
+      if (!updatedComponent) {
+        throw createHttpError("Component not found", 404);
+      }
       if (!isActive) {
-        await ServicePricing.updateMany({ componentId: new Types.ObjectId(componentId), isActive: true }, { $set: { isActive: false } }, { session });
+        await ServicePricing.updateMany(
+          { componentId: new Types.ObjectId(componentId), isActive: true },
+          { $set: { isActive: false } },
+          { session },
+        );
       }
 
       await session.commitTransaction();
@@ -177,18 +220,62 @@ export class ComponentService {
     });
   }
 
-  static async findComponents(params: { searchTerm?: string; categoryId?: string; limit?: number; page?: number; isRemovable?: boolean; isActive?: boolean; isBundled?: boolean; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { searchTerm, categoryId, limit = 20, page = 1, isRemovable, isActive, isBundled, sortBy = "createdAt", sortOrder = "desc" } = params;
+  static async findComponents(params: {
+    searchTerm?: string;
+    categoryId?: string;
+    limit?: number;
+    page?: number;
+    isRemovable?: boolean;
+    isActive?: boolean;
+    isBundled?: boolean;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
+    const {
+      searchTerm,
+      categoryId,
+      limit = 20,
+      page = 1,
+      isRemovable,
+      isActive,
+      isBundled,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = params;
     const safeLimit = Math.min(Math.max(limit, 1), 100);
     const safePage = Math.max(page, 1);
 
-    if (categoryId && !Types.ObjectId.isValid(categoryId)) { throw createHttpError("Invalid categoryId", 400); }
+    if (categoryId && !Types.ObjectId.isValid(categoryId)) {
+      throw createHttpError("Invalid categoryId", 400);
+    }
 
     const term = searchTerm?.trim();
     const isTextSearch = Boolean(term && term.length > 4);
-    const allowedSortFields = new Set(["name", "createdAt", "updatedAt", "isActive", "isRemovable", "isBundled"]);
-    const safeSortBy = isTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const cacheKey = CacheKeys.componentList({ searchTerm: term, categoryId, limit: safeLimit, page: safePage, isRemovable, isActive, isBundled, sortBy: safeSortBy, sortOrder });
+    const allowedSortFields = new Set([
+      "name",
+      "createdAt",
+      "updatedAt",
+      "isActive",
+      "isRemovable",
+      "isBundled",
+    ]);
+    const safeSortBy =
+      isTextSearch && sortBy === "relevance"
+        ? "relevance"
+        : allowedSortFields.has(sortBy)
+          ? sortBy
+          : "createdAt";
+    const cacheKey = CacheKeys.componentList({
+      searchTerm: term,
+      categoryId,
+      limit: safeLimit,
+      page: safePage,
+      isRemovable,
+      isActive,
+      isBundled,
+      sortBy: safeSortBy,
+      sortOrder,
+    });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
@@ -197,10 +284,18 @@ export class ComponentService {
         const skip = (safePage - 1) * safeLimit;
         const query: QueryFilter<IComponent> = {};
 
-        if (typeof isActive === "boolean") { query.isActive = isActive; }
-        if (typeof isRemovable === "boolean") { query.isRemovable = isRemovable; }
-        if (typeof isBundled === "boolean") { query.isBundled = isBundled; }
-        if (categoryId) { query.categoryId = new Types.ObjectId(categoryId); }
+        if (typeof isActive === "boolean") {
+          query.isActive = isActive;
+        }
+        if (typeof isRemovable === "boolean") {
+          query.isRemovable = isRemovable;
+        }
+        if (typeof isBundled === "boolean") {
+          query.isBundled = isBundled;
+        }
+        if (categoryId) {
+          query.categoryId = new Types.ObjectId(categoryId);
+        }
         if (term) {
           if (isTextSearch) {
             query.$text = { $search: term };
@@ -210,7 +305,7 @@ export class ComponentService {
         }
 
         let projection: Record<string, unknown> | undefined;
-        let sortCriteria: Record<string, SortOrder | { $meta: "textScore"; }>;
+        let sortCriteria: Record<string, SortOrder | { $meta: "textScore" }>;
 
         if (isTextSearch && safeSortBy === "relevance") {
           projection = { score: { $meta: "textScore" } };
@@ -218,7 +313,9 @@ export class ComponentService {
         } else {
           sortCriteria = { [safeSortBy]: sortOrder === "asc" ? 1 : -1 };
 
-          if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
+          if (safeSortBy !== "createdAt") {
+            sortCriteria.createdAt = -1;
+          }
         }
 
         const [components, total] = await Promise.all([
@@ -227,8 +324,10 @@ export class ComponentService {
         ]);
 
         return {
-          data: components, total, page: safePage, totalPages: Math.ceil(total / safeLimit,
-          ),
+          data: components,
+          total,
+          page: safePage,
+          totalPages: Math.ceil(total / safeLimit),
         };
       },
     });
@@ -237,16 +336,66 @@ export class ComponentService {
   static async exportComponentsToCsv(componentIds: string[]) {
     const uniqueComponentIds = [...new Set(componentIds)];
     // Defensive validation. Route validation already checks this, but the service should remain safe when called from elsewhere.
-    if (uniqueComponentIds.some((id) => !Types.ObjectId.isValid(id))) { throw createHttpError("One or more component IDs are invalid", 400); }
+    if (uniqueComponentIds.some((id) => !Types.ObjectId.isValid(id))) {
+      throw createHttpError("One or more component IDs are invalid", 400);
+    }
 
-    const components = await Component.find({ _id: { $in: uniqueComponentIds.map((id) => new Types.ObjectId(id)) } }).select(["name", "categoryId", "description", "imageUrl", "isRemovable", "isBundled", "isActive", "createdAt", "updatedAt"].join(" ")).populate("categoryId", "label value").lean();
-    if (components.length === 0) { throw createHttpError("No components found for export", 404); }
+    const components = await Component.find({
+      _id: { $in: uniqueComponentIds.map((id) => new Types.ObjectId(id)) },
+    })
+      .select(
+        [
+          "name",
+          "categoryId",
+          "description",
+          "imageUrl",
+          "isRemovable",
+          "isBundled",
+          "isActive",
+          "createdAt",
+          "updatedAt",
+        ].join(" "),
+      )
+      .populate("categoryId", "label value")
+      .lean();
+    if (components.length === 0) {
+      throw createHttpError("No components found for export", 404);
+    }
 
-    const headers = ["Component ID", "Name", "Category ID", "Category Label", "Category Value", "Description", "Image URL", "Removable", "Bundled", "Active", "Created At", "Updated At"];
+    const headers = [
+      "Component ID",
+      "Name",
+      "Category ID",
+      "Category Label",
+      "Category Value",
+      "Description",
+      "Image URL",
+      "Removable",
+      "Bundled",
+      "Active",
+      "Created At",
+      "Updated At",
+    ];
 
-    const rows = components.map((component: any) => [component._id, component.name, component.categoryId?._id ?? "", component.categoryId?.label ?? "", component.categoryId?.value ?? "", component.description, component.imageUrl, component.isRemovable, component.isBundled, component.isActive, component.createdAt ? new Date(component.createdAt).toISOString() : "", component.updatedAt ? new Date(component.updatedAt).toISOString() : ""]);
+    const rows = components.map((component: any) => [
+      component._id,
+      component.name,
+      component.categoryId?._id ?? "",
+      component.categoryId?.label ?? "",
+      component.categoryId?.value ?? "",
+      component.description,
+      component.imageUrl,
+      component.isRemovable,
+      component.isBundled,
+      component.isActive,
+      component.createdAt ? new Date(component.createdAt).toISOString() : "",
+      component.updatedAt ? new Date(component.updatedAt).toISOString() : "",
+    ]);
 
-    const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((row) => row.map(escapeCsv).join(",")),
+    ].join("\n");
     return { csv, total: components.length };
   }
 }

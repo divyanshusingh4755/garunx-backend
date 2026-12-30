@@ -5,8 +5,18 @@ import { FamilyResearchNotificationService } from "./family-research-notificatio
 import { HttpError } from "../utils/httpError.js";
 import mongoose, { type ClientSession, type QueryFilter, Types } from "mongoose";
 import { FamilyMember, type IFamilyMember } from "../models/family-member.model.js";
-import { FamilyTreeActivity, type FamilyTreeActivityAction, type FamilyTreeActivitySource } from "../models/family-tree-activity.model.js";
-import { FamilyEdgeType, FamilyLinkRelation, FamilyRelation, Gender, MemberLifeStatus } from "../types/enums.js";
+import {
+  FamilyTreeActivity,
+  type FamilyTreeActivityAction,
+  type FamilyTreeActivitySource,
+} from "../models/family-tree-activity.model.js";
+import {
+  FamilyEdgeType,
+  FamilyLinkRelation,
+  FamilyRelation,
+  Gender,
+  MemberLifeStatus,
+} from "../types/enums.js";
 import { OutboxService } from "./outbox.service.js";
 import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { RedisCacheService } from "./redis-cache.service.js";
@@ -119,40 +129,43 @@ interface UnlinkFamilyRelationshipPayload {
   relationshipToMember: FamilyLinkRelation;
 }
 
-const FAMILY_MEMBER_POPULATE_SELECT = "fullName relation gender dob lifeStatus dateOfDeath profileImage";
-const AUDITABLE_FIELDS: Array<keyof UpdateFamilyMemberPayload> = ["fullName", "gender", "dob", "lifeStatus", "dateOfDeath", "nativeVillage", "state", "district", "caste", "gotra", "designatedPandit", "visitors", "profileImage", "notes",];
+const FAMILY_MEMBER_POPULATE_SELECT =
+  "fullName relation gender dob lifeStatus dateOfDeath profileImage";
+const AUDITABLE_FIELDS: Array<keyof UpdateFamilyMemberPayload> = [
+  "fullName",
+  "gender",
+  "dob",
+  "lifeStatus",
+  "dateOfDeath",
+  "nativeVillage",
+  "state",
+  "district",
+  "caste",
+  "gotra",
+  "designatedPandit",
+  "visitors",
+  "profileImage",
+  "notes",
+];
 
 class FamilyTreeService {
   private static async buildActivitySearchFilter(
     baseFilter: Record<string, unknown>,
-    searchTerm?: string
+    searchTerm?: string,
   ): Promise<Record<string, unknown> | null> {
-
-    const normalizedSearchTerm =
-      searchTerm?.trim() ?? "";
+    const normalizedSearchTerm = searchTerm?.trim() ?? "";
 
     if (!normalizedSearchTerm) {
       return null;
     }
 
     if (normalizedSearchTerm.length > 120) {
-      throw new HttpError(
-        400,
-        "Search term cannot exceed 120 characters"
-      );
+      throw new HttpError(400, "Search term cannot exceed 120 characters");
     }
 
-    const regex = new RegExp(
-      this.escapeRegex(normalizedSearchTerm),
-      "i"
-    );
+    const regex = new RegExp(this.escapeRegex(normalizedSearchTerm), "i");
 
-    const enumRegex = new RegExp(
-      this.escapeRegex(
-        normalizedSearchTerm.replace(/\s+/g, "_")
-      ),
-      "i"
-    );
+    const enumRegex = new RegExp(this.escapeRegex(normalizedSearchTerm.replace(/\s+/g, "_")), "i");
 
     // Search fields stored directly in activity documents.
     const searchConditions: Record<string, unknown>[] = [
@@ -178,9 +191,7 @@ class FamilyTreeService {
 
     // Exact ObjectId search.
     if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
-      const objectId = new Types.ObjectId(
-        normalizedSearchTerm
-      );
+      const objectId = new Types.ObjectId(normalizedSearchTerm);
 
       searchConditions.push(
         {
@@ -194,120 +205,97 @@ class FamilyTreeService {
         },
         {
           bookingId: objectId,
-        }
+        },
       );
     }
 
     // Resolve related document IDs exclusively from
     // the already-authorized activity dataset.
-    const [
-      familyMemberIds,
-      performedByIds,
-      bookingIds,
-    ] = await Promise.all([
+    const [familyMemberIds, performedByIds, bookingIds] = await Promise.all([
+      FamilyTreeActivity.distinct("familyMemberId", baseFilter),
 
-      FamilyTreeActivity.distinct(
-        "familyMemberId",
-        baseFilter
-      ),
+      FamilyTreeActivity.distinct("performedBy", baseFilter),
 
-      FamilyTreeActivity.distinct(
-        "performedBy",
-        baseFilter
-      ),
-
-      FamilyTreeActivity.distinct(
-        "bookingId",
-        {
-          $and: [
-            baseFilter,
-            {
-              bookingId: {
-                $type: "objectId",
-              },
+      FamilyTreeActivity.distinct("bookingId", {
+        $and: [
+          baseFilter,
+          {
+            bookingId: {
+              $type: "objectId",
             },
-          ],
-        }
-      ),
-
+          },
+        ],
+      }),
     ]);
 
     // Search only related records already associated
     // with the authorized activity dataset.
-    const [
-      matchingMembers,
-      matchingUsers,
-      matchingBookings,
-    ] = await Promise.all([
-
+    const [matchingMembers, matchingUsers, matchingBookings] = await Promise.all([
       familyMemberIds.length > 0
         ? FamilyMember.find({
-          _id: {
-            $in: familyMemberIds,
-          },
+            _id: {
+              $in: familyMemberIds,
+            },
 
-          $or: [
-            {
-              fullName: regex,
-            },
-            {
-              relation: enumRegex,
-            },
-          ],
-        })
-          .select("_id")
-          .lean()
+            $or: [
+              {
+                fullName: regex,
+              },
+              {
+                relation: enumRegex,
+              },
+            ],
+          })
+            .select("_id")
+            .lean()
         : Promise.resolve([]),
 
       performedByIds.length > 0
         ? User.find({
-          _id: {
-            $in: performedByIds,
-          },
+            _id: {
+              $in: performedByIds,
+            },
 
-          $or: [
-            {
-              fullName: regex,
-            },
-            {
-              userReference: regex,
-            },
-            {
-              role: enumRegex,
-            },
-          ],
-        })
-          .select("_id")
-          .lean()
+            $or: [
+              {
+                fullName: regex,
+              },
+              {
+                userReference: regex,
+              },
+              {
+                role: enumRegex,
+              },
+            ],
+          })
+            .select("_id")
+            .lean()
         : Promise.resolve([]),
 
       bookingIds.length > 0
         ? Booking.find({
-          _id: {
-            $in: bookingIds,
-          },
+            _id: {
+              $in: bookingIds,
+            },
 
-          $or: [
-            {
-              bookingReference: regex,
-            },
-            {
-              status: enumRegex,
-            },
-          ],
-        })
-          .select("_id")
-          .lean()
+            $or: [
+              {
+                bookingReference: regex,
+              },
+              {
+                status: enumRegex,
+              },
+            ],
+          })
+            .select("_id")
+            .lean()
         : Promise.resolve([]),
-
     ]);
 
     if (matchingMembers.length > 0) {
       searchConditions.push({
         familyMemberId: {
-          $in: matchingMembers.map(
-            member => member._id
-          ),
+          $in: matchingMembers.map((member) => member._id),
         },
       });
     }
@@ -315,9 +303,7 @@ class FamilyTreeService {
     if (matchingUsers.length > 0) {
       searchConditions.push({
         performedBy: {
-          $in: matchingUsers.map(
-            user => user._id
-          ),
+          $in: matchingUsers.map((user) => user._id),
         },
       });
     }
@@ -325,9 +311,7 @@ class FamilyTreeService {
     if (matchingBookings.length > 0) {
       searchConditions.push({
         bookingId: {
-          $in: matchingBookings.map(
-            booking => booking._id
-          ),
+          $in: matchingBookings.map((booking) => booking._id),
         },
       });
     }
@@ -341,14 +325,16 @@ class FamilyTreeService {
     const userId = new Types.ObjectId(ownerId);
 
     return {
-      $or: [
-        { ownerId: userId },
-        { treeOwnerIds: userId },
-      ],
+      $or: [{ ownerId: userId }, { treeOwnerIds: userId }],
     };
   }
 
-  private static async wouldCreateAncestorCycle(ownerId: string, childId: Types.ObjectId, proposedParentId: Types.ObjectId, session: ClientSession): Promise<boolean> {
+  private static async wouldCreateAncestorCycle(
+    ownerId: string,
+    childId: Types.ObjectId,
+    proposedParentId: Types.ObjectId,
+    session: ClientSession,
+  ): Promise<boolean> {
     const childIdString = childId.toString();
 
     const pending: string[] = [proposedParentId.toString()];
@@ -394,7 +380,13 @@ class FamilyTreeService {
     return false;
   }
 
-  private static async createRelationshipLinkedActivity(context: FamilyTreeActorContext, newMember: IFamilyMember, relatedMember: IFamilyMember, relationship: FamilyLinkRelation, session: ClientSession,): Promise<void> {
+  private static async createRelationshipLinkedActivity(
+    context: FamilyTreeActorContext,
+    newMember: IFamilyMember,
+    relatedMember: IFamilyMember,
+    relationship: FamilyLinkRelation,
+    session: ClientSession,
+  ): Promise<void> {
     let graphField: "fatherId" | "motherId" | "spouseIds" | "parents";
 
     switch (relationship) {
@@ -425,7 +417,10 @@ class FamilyTreeService {
         throw new Error(`Unsupported family relationship: ${relationship}`);
     }
 
-    await FamilyTreeService.createActivity(context, newMember._id, "RELATIONSHIP_LINKED",
+    await FamilyTreeService.createActivity(
+      context,
+      newMember._id,
+      "RELATIONSHIP_LINKED",
       [
         {
           field: graphField,
@@ -441,7 +436,11 @@ class FamilyTreeService {
     );
   }
 
-  private static validateRelationshipLink(newMember: IFamilyMember, relatedMember: IFamilyMember, relationship: FamilyLinkRelation): void {
+  private static validateRelationshipLink(
+    newMember: IFamilyMember,
+    relatedMember: IFamilyMember,
+    relationship: FamilyLinkRelation,
+  ): void {
     if (newMember._id.toString() === relatedMember._id.toString()) {
       throw new Error("A family member cannot be related to themselves");
     }
@@ -449,25 +448,25 @@ class FamilyTreeService {
     switch (relationship) {
       case FamilyLinkRelation.FATHER: {
         if (newMember.gender !== undefined && newMember.gender !== Gender.MALE) {
-          throw new Error("A father must have MALE gender")
+          throw new Error("A father must have MALE gender");
         }
         break;
       }
 
       case FamilyLinkRelation.MOTHER: {
         if (newMember.gender !== undefined && newMember.gender !== Gender.FEMALE) {
-          throw new Error("A mother must have FEMALE gender")
+          throw new Error("A mother must have FEMALE gender");
         }
         break;
       }
 
       case FamilyLinkRelation.SON: {
         if (newMember.gender !== undefined && newMember.gender !== Gender.MALE) {
-          throw new Error("A son must have MALE gender")
+          throw new Error("A son must have MALE gender");
         }
 
         if (relatedMember.gender !== Gender.MALE && relatedMember.gender !== Gender.FEMALE) {
-          throw new Error(`${relatedMember.fullName} must have a gender before adding a son`)
+          throw new Error(`${relatedMember.fullName} must have a gender before adding a son`);
         }
 
         break;
@@ -475,11 +474,11 @@ class FamilyTreeService {
 
       case FamilyLinkRelation.DAUGHTER: {
         if (newMember.gender !== undefined && newMember.gender !== Gender.FEMALE) {
-          throw new Error("A daughter must have FEMALE gender")
+          throw new Error("A daughter must have FEMALE gender");
         }
 
         if (relatedMember.gender !== Gender.MALE && relatedMember.gender !== Gender.FEMALE) {
-          throw new Error(`${relatedMember.fullName} must have a gender before adding a daughter`)
+          throw new Error(`${relatedMember.fullName} must have a gender before adding a daughter`);
         }
 
         break;
@@ -487,38 +486,43 @@ class FamilyTreeService {
 
       case FamilyLinkRelation.HUSBAND: {
         if (newMember.gender !== undefined && newMember.gender !== Gender.MALE) {
-          throw new Error("A husband must have MALE gender")
+          throw new Error("A husband must have MALE gender");
         }
         break;
       }
 
       case FamilyLinkRelation.WIFE: {
         if (newMember.gender !== undefined && newMember.gender !== Gender.FEMALE) {
-          throw new Error("A wife must have FEMALE gender")
+          throw new Error("A wife must have FEMALE gender");
         }
         break;
       }
 
       case FamilyLinkRelation.BROTHER: {
         if (newMember.gender !== undefined && newMember.gender !== Gender.MALE) {
-          throw new Error("A brother must have MALE gender")
+          throw new Error("A brother must have MALE gender");
         }
         break;
       }
 
       case FamilyLinkRelation.SISTER: {
         if (newMember.gender !== undefined && newMember.gender !== Gender.FEMALE) {
-          throw new Error("A sister must have FEMALE gender")
+          throw new Error("A sister must have FEMALE gender");
         }
         break;
       }
 
       default:
-        throw new Error(`Unsupported family relationship: ${relationship}`)
+        throw new Error(`Unsupported family relationship: ${relationship}`);
     }
   }
 
-  private static async assertCanReplaceDeletedParent(context: FamilyTreeActorContext, child: IFamilyMember, parentField: "fatherId" | "motherId", session: ClientSession): Promise<Types.ObjectId | null> {
+  private static async assertCanReplaceDeletedParent(
+    context: FamilyTreeActorContext,
+    child: IFamilyMember,
+    parentField: "fatherId" | "motherId",
+    session: ClientSession,
+  ): Promise<Types.ObjectId | null> {
     const existingParentId = child[parentField];
 
     // No existing parent. Normal linking is allowed.
@@ -527,7 +531,10 @@ class FamilyTreeService {
     }
 
     const parentLabel = parentField === "fatherId" ? "father" : "mother";
-    const existingParent = await FamilyMember.findOne({ _id: existingParentId, ownerId: new Types.ObjectId(context.ownerId) })
+    const existingParent = await FamilyMember.findOne({
+      _id: existingParentId,
+      ownerId: new Types.ObjectId(context.ownerId),
+    })
       .select("_id isDeleted")
       .session(session);
 
@@ -549,13 +556,29 @@ class FamilyTreeService {
     return existingParentId;
   }
 
-  private static async linkFamilyRelationship(context: FamilyTreeActorContext, newMember: IFamilyMember, relatedMember: IFamilyMember, relationship: FamilyLinkRelation, session: ClientSession): Promise<void> {
+  private static async linkFamilyRelationship(
+    context: FamilyTreeActorContext,
+    newMember: IFamilyMember,
+    relatedMember: IFamilyMember,
+    relationship: FamilyLinkRelation,
+    session: ClientSession,
+  ): Promise<void> {
     FamilyTreeService.validateRelationshipLink(newMember, relatedMember, relationship);
     const actorId = new Types.ObjectId(context.actorId);
     switch (relationship) {
       case FamilyLinkRelation.FATHER: {
-        const previousFatherId = await FamilyTreeService.assertCanReplaceDeletedParent(context, relatedMember, "fatherId", session);
-        const createsCycle = await FamilyTreeService.wouldCreateAncestorCycle(context.ownerId, relatedMember._id, newMember._id, session);
+        const previousFatherId = await FamilyTreeService.assertCanReplaceDeletedParent(
+          context,
+          relatedMember,
+          "fatherId",
+          session,
+        );
+        const createsCycle = await FamilyTreeService.wouldCreateAncestorCycle(
+          context.ownerId,
+          relatedMember._id,
+          newMember._id,
+          session,
+        );
 
         if (createsCycle) {
           throw new Error("This father relationship would create a cycle in the family tree");
@@ -595,8 +618,18 @@ class FamilyTreeService {
       }
 
       case FamilyLinkRelation.MOTHER: {
-        const previousMotherId = await FamilyTreeService.assertCanReplaceDeletedParent(context, relatedMember, "motherId", session);
-        const createsCycle = await FamilyTreeService.wouldCreateAncestorCycle(context.ownerId, relatedMember._id, newMember._id, session);
+        const previousMotherId = await FamilyTreeService.assertCanReplaceDeletedParent(
+          context,
+          relatedMember,
+          "motherId",
+          session,
+        );
+        const createsCycle = await FamilyTreeService.wouldCreateAncestorCycle(
+          context.ownerId,
+          relatedMember._id,
+          newMember._id,
+          session,
+        );
 
         if (createsCycle) {
           throw new Error("This mother relationship would create a cycle in the family tree");
@@ -639,7 +672,9 @@ class FamilyTreeService {
       case FamilyLinkRelation.DAUGHTER: {
         if (relatedMember.gender === Gender.MALE && newMember.fatherId) {
           if (newMember.fatherId.toString() === relatedMember._id.toString()) {
-            throw new Error(`${newMember.fullName} is already linked to ${relatedMember.fullName} as father`);
+            throw new Error(
+              `${newMember.fullName} is already linked to ${relatedMember.fullName} as father`,
+            );
           }
 
           throw new Error(`${newMember.fullName} already has a different father linked`);
@@ -647,25 +682,32 @@ class FamilyTreeService {
 
         if (relatedMember.gender === Gender.FEMALE && newMember.motherId) {
           if (newMember.motherId.toString() === relatedMember._id.toString()) {
-            throw new Error(`${newMember.fullName} is already linked to ${relatedMember.fullName} as mother`);
+            throw new Error(
+              `${newMember.fullName} is already linked to ${relatedMember.fullName} as mother`,
+            );
           }
 
           throw new Error(`${newMember.fullName} already has a different mother linked`);
         }
 
-        const createsCycle = await FamilyTreeService.wouldCreateAncestorCycle(context.ownerId, newMember._id, relatedMember._id, session);
+        const createsCycle = await FamilyTreeService.wouldCreateAncestorCycle(
+          context.ownerId,
+          newMember._id,
+          relatedMember._id,
+          session,
+        );
         if (createsCycle) {
           throw new Error("This parent-child relationship would create a cycle in the family tree");
         }
 
         if (relatedMember.gender === Gender.MALE) {
           newMember.fatherId = relatedMember._id;
-        } else if (
-          relatedMember.gender === Gender.FEMALE
-        ) {
+        } else if (relatedMember.gender === Gender.FEMALE) {
           newMember.motherId = relatedMember._id;
         } else {
-          throw new Error(`Gender must be specified for ${relatedMember.fullName} before adding a son or daughter`);
+          throw new Error(
+            `Gender must be specified for ${relatedMember.fullName} before adding a son or daughter`,
+          );
         }
 
         newMember.updatedBy = actorId;
@@ -678,9 +720,11 @@ class FamilyTreeService {
       case FamilyLinkRelation.WIFE: {
         const newMemberId = newMember._id.toString();
         const relatedMemberId = relatedMember._id.toString();
-        const alreadyLinked = newMember.spouseIds.some((id) => id.toString() === relatedMemberId) || relatedMember.spouseIds.some((id) => id.toString() === newMemberId);
+        const alreadyLinked =
+          newMember.spouseIds.some((id) => id.toString() === relatedMemberId) ||
+          relatedMember.spouseIds.some((id) => id.toString() === newMemberId);
         if (alreadyLinked) {
-          throw new Error("These family members are already linked as spouses")
+          throw new Error("These family members are already linked as spouses");
         }
 
         newMember.spouseIds.push(relatedMember._id);
@@ -695,26 +739,46 @@ class FamilyTreeService {
       case FamilyLinkRelation.BROTHER:
       case FamilyLinkRelation.SISTER: {
         if (!relatedMember.fatherId && !relatedMember.motherId) {
-          throw new Error(`Cannot link sibling because ${relatedMember.fullName} has no parents linked`);
+          throw new Error(
+            `Cannot link sibling because ${relatedMember.fullName} has no parents linked`,
+          );
         }
 
-        if (newMember.fatherId && relatedMember.fatherId && !newMember.fatherId.equals(relatedMember.fatherId)) {
+        if (
+          newMember.fatherId &&
+          relatedMember.fatherId &&
+          !newMember.fatherId.equals(relatedMember.fatherId)
+        ) {
           throw new Error(`${newMember.fullName} already has a different father linked`);
         }
 
-        if (newMember.motherId && relatedMember.motherId && !newMember.motherId.equals(relatedMember.motherId)) {
+        if (
+          newMember.motherId &&
+          relatedMember.motherId &&
+          !newMember.motherId.equals(relatedMember.motherId)
+        ) {
           throw new Error(`${newMember.fullName} already has a different mother linked`);
         }
 
         if (relatedMember.fatherId) {
-          const fatherCreatesCycle = await FamilyTreeService.wouldCreateAncestorCycle(context.ownerId, newMember._id, relatedMember.fatherId, session);
+          const fatherCreatesCycle = await FamilyTreeService.wouldCreateAncestorCycle(
+            context.ownerId,
+            newMember._id,
+            relatedMember.fatherId,
+            session,
+          );
           if (fatherCreatesCycle) {
             throw new Error("Sibling relationship would create a cycle through the father");
           }
         }
 
         if (relatedMember.motherId) {
-          const motherCreatesCycle = await FamilyTreeService.wouldCreateAncestorCycle(context.ownerId, newMember._id, relatedMember.motherId, session);
+          const motherCreatesCycle = await FamilyTreeService.wouldCreateAncestorCycle(
+            context.ownerId,
+            newMember._id,
+            relatedMember.motherId,
+            session,
+          );
           if (motherCreatesCycle) {
             throw new Error("Sibling relationship would create a cycle through the mother");
           }
@@ -733,20 +797,33 @@ class FamilyTreeService {
       }
 
       default: {
-        throw new Error(`Unsupported family relationship: ${relationship}`)
+        throw new Error(`Unsupported family relationship: ${relationship}`);
       }
     }
   }
 
-  private static async unlinkFamilyRelationship(context: FamilyTreeActorContext, familyMember: IFamilyMember, relatedMember: IFamilyMember, relationship: FamilyLinkRelation, session: ClientSession): Promise<void> {
+  private static async unlinkFamilyRelationship(
+    context: FamilyTreeActorContext,
+    familyMember: IFamilyMember,
+    relatedMember: IFamilyMember,
+    relationship: FamilyLinkRelation,
+    session: ClientSession,
+  ): Promise<void> {
     const actorId = new Types.ObjectId(context.actorId);
     switch (relationship) {
       case FamilyLinkRelation.FATHER: {
-        if (!relatedMember.fatherId || relatedMember.fatherId.toString() !== familyMember._id.toString()) {
-          throw new Error("The specified father relationship does not exist")
+        if (
+          !relatedMember.fatherId ||
+          relatedMember.fatherId.toString() !== familyMember._id.toString()
+        ) {
+          throw new Error("The specified father relationship does not exist");
         }
 
-        await FamilyTreeService.assertFullSiblingParentProtection(context.ownerId, relatedMember, session);
+        await FamilyTreeService.assertFullSiblingParentProtection(
+          context.ownerId,
+          relatedMember,
+          session,
+        );
         relatedMember.fatherId = null;
         relatedMember.updatedBy = actorId;
         await relatedMember.save({ session });
@@ -754,11 +831,18 @@ class FamilyTreeService {
       }
 
       case FamilyLinkRelation.MOTHER: {
-        if (!relatedMember.motherId || relatedMember.motherId.toString() !== familyMember._id.toString()) {
-          throw new Error("The specified mother relationship does not exist")
+        if (
+          !relatedMember.motherId ||
+          relatedMember.motherId.toString() !== familyMember._id.toString()
+        ) {
+          throw new Error("The specified mother relationship does not exist");
         }
 
-        await FamilyTreeService.assertFullSiblingParentProtection(context.ownerId, relatedMember, session);
+        await FamilyTreeService.assertFullSiblingParentProtection(
+          context.ownerId,
+          relatedMember,
+          session,
+        );
         relatedMember.motherId = null;
         relatedMember.updatedBy = actorId;
         await relatedMember.save({ session });
@@ -771,7 +855,11 @@ class FamilyTreeService {
 
         let relationshipRemoved = false;
 
-        await FamilyTreeService.assertFullSiblingParentProtection(context.ownerId, familyMember, session);
+        await FamilyTreeService.assertFullSiblingParentProtection(
+          context.ownerId,
+          familyMember,
+          session,
+        );
         if (familyMember.fatherId?.toString() === relatedMemberId) {
           familyMember.fatherId = null;
           relationshipRemoved = true;
@@ -793,14 +881,22 @@ class FamilyTreeService {
       case FamilyLinkRelation.WIFE: {
         const familyMemberId = familyMember._id.toString();
         const relatedMemberId = relatedMember._id.toString();
-        const familyMemberHasSpouse = familyMember.spouseIds.some((id) => id.toString() === relatedMemberId);
-        const relatedMemberHasSpouse = relatedMember.spouseIds.some((id) => id.toString() === familyMemberId);
+        const familyMemberHasSpouse = familyMember.spouseIds.some(
+          (id) => id.toString() === relatedMemberId,
+        );
+        const relatedMemberHasSpouse = relatedMember.spouseIds.some(
+          (id) => id.toString() === familyMemberId,
+        );
         if (!familyMemberHasSpouse && !relatedMemberHasSpouse) {
-          throw new Error("The specified spouse relationship does not exist")
+          throw new Error("The specified spouse relationship does not exist");
         }
 
-        familyMember.spouseIds = familyMember.spouseIds.filter((id) => id.toString() !== relatedMemberId)
-        relatedMember.spouseIds = relatedMember.spouseIds.filter((id) => id.toString() !== familyMemberId);
+        familyMember.spouseIds = familyMember.spouseIds.filter(
+          (id) => id.toString() !== relatedMemberId,
+        );
+        relatedMember.spouseIds = relatedMember.spouseIds.filter(
+          (id) => id.toString() !== familyMemberId,
+        );
         familyMember.updatedBy = actorId;
         relatedMember.updatedBy = actorId;
         await familyMember.save({ session });
@@ -810,11 +906,13 @@ class FamilyTreeService {
 
       case FamilyLinkRelation.BROTHER:
       case FamilyLinkRelation.SISTER: {
-        throw new Error("Sibling relationships cannot be directly unlinked. Update the underlying parent relationship instead")
+        throw new Error(
+          "Sibling relationships cannot be directly unlinked. Update the underlying parent relationship instead",
+        );
       }
 
       default:
-        throw new Error(`Unsupported family relationship: ${relationship}`)
+        throw new Error(`Unsupported family relationship: ${relationship}`);
     }
   }
 
@@ -826,7 +924,11 @@ class FamilyTreeService {
     ]);
   }
 
-  private static async assertFullSiblingParentProtection(ownerId: string, child: IFamilyMember, session: ClientSession): Promise<void> {
+  private static async assertFullSiblingParentProtection(
+    ownerId: string,
+    child: IFamilyMember,
+    session: ClientSession,
+  ): Promise<void> {
     if (!child.fatherId || !child.motherId) {
       return;
     }
@@ -845,19 +947,33 @@ class FamilyTreeService {
   }
 
   private static validateContext(context: FamilyTreeActorContext): void {
-    if (!Types.ObjectId.isValid(context.ownerId)) { throw new Error("Invalid family tree owner ID"); }
-    if (!Types.ObjectId.isValid(context.actorId)) { throw new Error("Invalid authenticated user ID"); }
+    if (!Types.ObjectId.isValid(context.ownerId)) {
+      throw new Error("Invalid family tree owner ID");
+    }
+    if (!Types.ObjectId.isValid(context.actorId)) {
+      throw new Error("Invalid authenticated user ID");
+    }
     const role = context.actorRole.trim().toUpperCase();
-    if ((role === "COORDINATOR" && context.source !== "COORDINATOR_BOOKING") ||
+    if (
+      (role === "COORDINATOR" && context.source !== "COORDINATOR_BOOKING") ||
       (context.source === "COORDINATOR_BOOKING" && role !== "COORDINATOR") ||
       (context.source === "ADMIN_MANUAL" && role !== "ADMIN") ||
-      (context.source === "CUSTOMER_SELF" && role !== "USER")) {
+      (context.source === "CUSTOMER_SELF" && role !== "USER")
+    ) {
       throw new Error("Not authorized: inconsistent family tree actor context");
     }
-    if (context.delegatedCustomerId && (!Types.ObjectId.isValid(context.delegatedCustomerId) || context.source !== "COORDINATOR_BOOKING" || context.actorRole !== "COORDINATOR" || !context.bookingId)) {
+    if (
+      context.delegatedCustomerId &&
+      (!Types.ObjectId.isValid(context.delegatedCustomerId) ||
+        context.source !== "COORDINATOR_BOOKING" ||
+        context.actorRole !== "COORDINATOR" ||
+        !context.bookingId)
+    ) {
       throw new Error("Not authorized to delegate family tree operations");
     }
-    if (context.bookingId && !Types.ObjectId.isValid(context.bookingId)) { throw new Error("Invalid booking ID"); }
+    if (context.bookingId && !Types.ObjectId.isValid(context.bookingId)) {
+      throw new Error("Invalid booking ID");
+    }
   }
 
   // Revalidate delegation immediately before a write, independently of cached reads.
@@ -866,7 +982,12 @@ class FamilyTreeService {
     if (!context.bookingId || !context.delegatedCustomerId) {
       throw new Error("Not authorized to modify family tree without delegated booking access");
     }
-    const actor = await User.exists({ _id: new Types.ObjectId(context.actorId), role: "COORDINATOR", isActive: true, isOtpVerified: true });
+    const actor = await User.exists({
+      _id: new Types.ObjectId(context.actorId),
+      role: "COORDINATOR",
+      isActive: true,
+      isOtpVerified: true,
+    });
     if (!actor) throw new Error("Not authorized: Coordinator account is no longer active");
     const booking = await Booking.exists({
       _id: new Types.ObjectId(context.bookingId),
@@ -884,15 +1005,26 @@ class FamilyTreeService {
   }
 
   private static shouldNotifyOwner(context: FamilyTreeActorContext): boolean {
-    return (context.actorId !== context.ownerId && (context.source === "COORDINATOR_BOOKING" || context.source === "ADMIN_MANUAL"));
+    return (
+      context.actorId !== context.ownerId &&
+      (context.source === "COORDINATOR_BOOKING" || context.source === "ADMIN_MANUAL")
+    );
   }
 
-  private static escapeRegex(value: string): string { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+  private static escapeRegex(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
 
   private static normalizeAuditValue(value: unknown): unknown {
-    if (value instanceof Types.ObjectId) { return value.toString(); }
-    if (value instanceof Date) { return value.toISOString(); }
-    if (Array.isArray(value)) { return value.map((item) => FamilyTreeService.normalizeAuditValue(item)); }
+    if (value instanceof Types.ObjectId) {
+      return value.toString();
+    }
+    if (value instanceof Date) {
+      return value.toISOString();
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => FamilyTreeService.normalizeAuditValue(item));
+    }
     if (value && typeof value === "object") {
       const normalized: Record<string, unknown> = {};
 
@@ -907,28 +1039,49 @@ class FamilyTreeService {
   }
 
   private static valuesAreEqual(firstValue: unknown, secondValue: unknown): boolean {
-    return (JSON.stringify(FamilyTreeService.normalizeAuditValue(firstValue)) === JSON.stringify(FamilyTreeService.normalizeAuditValue(secondValue)));
+    return (
+      JSON.stringify(FamilyTreeService.normalizeAuditValue(firstValue)) ===
+      JSON.stringify(FamilyTreeService.normalizeAuditValue(secondValue))
+    );
   }
 
-  private static buildChanges(existingMember: IFamilyMember, updateData: Record<string, unknown>): AuditChange[] {
+  private static buildChanges(
+    existingMember: IFamilyMember,
+    updateData: Record<string, unknown>,
+  ): AuditChange[] {
     const existingObject = existingMember.toObject() as Record<string, unknown>;
     const changes: AuditChange[] = [];
 
     for (const field of AUDITABLE_FIELDS) {
-      if (!(field in updateData)) { continue; }
+      if (!(field in updateData)) {
+        continue;
+      }
 
       const oldValue = existingObject[field];
       const newValue = updateData[field];
 
-      if (FamilyTreeService.valuesAreEqual(oldValue, newValue)) { continue; }
+      if (FamilyTreeService.valuesAreEqual(oldValue, newValue)) {
+        continue;
+      }
 
-      changes.push({ field, oldValue: FamilyTreeService.normalizeAuditValue(oldValue), newValue: FamilyTreeService.normalizeAuditValue(newValue) });
+      changes.push({
+        field,
+        oldValue: FamilyTreeService.normalizeAuditValue(oldValue),
+        newValue: FamilyTreeService.normalizeAuditValue(newValue),
+      });
     }
 
     return changes;
   }
 
-  private static async createActivity(context: FamilyTreeActorContext, familyMemberId: Types.ObjectId, action: FamilyTreeActivityAction, changes: AuditChange[], session: ClientSession, options?: { reason?: string; metadata?: Record<string, unknown>; }): Promise<void> {
+  private static async createActivity(
+    context: FamilyTreeActorContext,
+    familyMemberId: Types.ObjectId,
+    action: FamilyTreeActivityAction,
+    changes: AuditChange[],
+    session: ClientSession,
+    options?: { reason?: string; metadata?: Record<string, unknown> },
+  ): Promise<void> {
     await FamilyTreeActivity.create(
       [
         {
@@ -945,8 +1098,10 @@ class FamilyTreeService {
           ...((options?.metadata || context.delegatedCustomerId) && {
             metadata: {
               ...options?.metadata,
-              ...(context.delegatedCustomerId && { delegatedCustomerId: context.delegatedCustomerId }),
-            }
+              ...(context.delegatedCustomerId && {
+                delegatedCustomerId: context.delegatedCustomerId,
+              }),
+            },
           }),
         },
       ],
@@ -954,7 +1109,11 @@ class FamilyTreeService {
     );
   }
 
-  private static validateLifeStatus(lifeStatus: MemberLifeStatus, dateOfDeath?: Date | null, dob?: Date | null): void {
+  private static validateLifeStatus(
+    lifeStatus: MemberLifeStatus,
+    dateOfDeath?: Date | null,
+    dob?: Date | null,
+  ): void {
     if (lifeStatus === MemberLifeStatus.ALIVE && dateOfDeath) {
       throw new Error("Date of death cannot be provided for an alive member");
     }
@@ -973,16 +1132,36 @@ class FamilyTreeService {
   }
 
   private static async populateMember(ownerId: string, familyMemberId: string | Types.ObjectId) {
-    return FamilyMember.findOne({ _id: familyMemberId, ownerId: new Types.ObjectId(ownerId), isDeleted: false })
-      .populate({ path: "fatherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-      .populate({ path: "motherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-      .populate({ path: "spouseIds", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+    return FamilyMember.findOne({
+      _id: familyMemberId,
+      ownerId: new Types.ObjectId(ownerId),
+      isDeleted: false,
+    })
+      .populate({
+        path: "fatherId",
+        select: FAMILY_MEMBER_POPULATE_SELECT,
+        match: { isDeleted: false },
+      })
+      .populate({
+        path: "motherId",
+        select: FAMILY_MEMBER_POPULATE_SELECT,
+        match: { isDeleted: false },
+      })
+      .populate({
+        path: "spouseIds",
+        select: FAMILY_MEMBER_POPULATE_SELECT,
+        match: { isDeleted: false },
+      })
       .populate("createdBy", "fullName role userReference")
       .populate("updatedBy", "fullName role userReference")
       .lean();
   }
 
-  static async linkRelationship(context: FamilyTreeActorContext, familyMemberId: string, payload: LinkFamilyRelationshipPayload) {
+  static async linkRelationship(
+    context: FamilyTreeActorContext,
+    familyMemberId: string,
+    payload: LinkFamilyRelationshipPayload,
+  ) {
     FamilyTreeService.validateContext(context);
     await FamilyTreeService.assertCurrentDelegation(context);
 
@@ -990,15 +1169,11 @@ class FamilyTreeService {
       throw new Error("Invalid family member ID");
     }
 
-    if (!Types.ObjectId.isValid(payload.relatedToMemberId,)) {
+    if (!Types.ObjectId.isValid(payload.relatedToMemberId)) {
       throw new Error("Invalid related family member ID");
     }
 
-    if (
-      new Types.ObjectId(familyMemberId).equals(
-        new Types.ObjectId(payload.relatedToMemberId),
-      )
-    ) {
+    if (new Types.ObjectId(familyMemberId).equals(new Types.ObjectId(payload.relatedToMemberId))) {
       throw new Error("A family member cannot be related to themselves");
     }
 
@@ -1030,13 +1205,32 @@ class FamilyTreeService {
       }
 
       // Unified relationship authorization.
-      await FamilyTreeMemberAccessService.assertCanManageRelationship(context, familyMember, relatedMember, payload.relationshipToMember, "LINK", session);
+      await FamilyTreeMemberAccessService.assertCanManageRelationship(
+        context,
+        familyMember,
+        relatedMember,
+        payload.relationshipToMember,
+        "LINK",
+        session,
+      );
 
       // Existing relationship business logic.
-      await FamilyTreeService.linkFamilyRelationship(context, familyMember, relatedMember, payload.relationshipToMember, session);
+      await FamilyTreeService.linkFamilyRelationship(
+        context,
+        familyMember,
+        relatedMember,
+        payload.relationshipToMember,
+        session,
+      );
 
       // Existing activity logging.
-      await FamilyTreeService.createRelationshipLinkedActivity(context, familyMember, relatedMember, payload.relationshipToMember, session);
+      await FamilyTreeService.createRelationshipLinkedActivity(
+        context,
+        familyMember,
+        relatedMember,
+        payload.relationshipToMember,
+        session,
+      );
 
       await FamilyTreeService.assertCurrentDelegation(context);
       await session.commitTransaction();
@@ -1053,7 +1247,12 @@ class FamilyTreeService {
     }
   }
 
-  static async unlinkRelationship(context: FamilyTreeActorContext, familyMemberId: string, relatedMemberId: string, payload: UnlinkFamilyRelationshipPayload,) {
+  static async unlinkRelationship(
+    context: FamilyTreeActorContext,
+    familyMemberId: string,
+    relatedMemberId: string,
+    payload: UnlinkFamilyRelationshipPayload,
+  ) {
     FamilyTreeService.validateContext(context);
     await FamilyTreeService.assertCurrentDelegation(context);
 
@@ -1097,10 +1296,23 @@ class FamilyTreeService {
       }
 
       // Unified relationship authorization.
-      await FamilyTreeMemberAccessService.assertCanManageRelationship(context, familyMember, relatedMember, payload.relationshipToMember, "UNLINK", session);
+      await FamilyTreeMemberAccessService.assertCanManageRelationship(
+        context,
+        familyMember,
+        relatedMember,
+        payload.relationshipToMember,
+        "UNLINK",
+        session,
+      );
 
       // Existing unlink business logic.
-      await FamilyTreeService.unlinkFamilyRelationship(context, familyMember, relatedMember, payload.relationshipToMember, session);
+      await FamilyTreeService.unlinkFamilyRelationship(
+        context,
+        familyMember,
+        relatedMember,
+        payload.relationshipToMember,
+        session,
+      );
 
       // Existing activity logging.
       await FamilyTreeService.createActivity(
@@ -1144,20 +1356,58 @@ class FamilyTreeService {
     session.startTransaction();
 
     try {
-      const { fullName, relation, relatedToMemberId, relationshipToMember, gender, dob, lifeStatus = MemberLifeStatus.ALIVE, dateOfDeath, nativeVillage, state, district, caste, gotra, designatedPandit, visitors = [], profileImage, notes } = payload;
+      const {
+        fullName,
+        relation,
+        relatedToMemberId,
+        relationshipToMember,
+        gender,
+        dob,
+        lifeStatus = MemberLifeStatus.ALIVE,
+        dateOfDeath,
+        nativeVillage,
+        state,
+        district,
+        caste,
+        gotra,
+        designatedPandit,
+        visitors = [],
+        profileImage,
+        notes,
+      } = payload;
 
       const researchId = payload.researchRequestId;
       if (researchId) {
-        if (context.actorRole !== "ADMIN" || context.source !== "ADMIN_MANUAL" || !Types.ObjectId.isValid(researchId)) throw new HttpError(403, "Invalid research creation access");
-        const research = await FamilyResearchRequest.findOne({ _id: researchId, treeOwnerId: context.ownerId }).session(session);
+        if (
+          context.actorRole !== "ADMIN" ||
+          context.source !== "ADMIN_MANUAL" ||
+          !Types.ObjectId.isValid(researchId)
+        )
+          throw new HttpError(403, "Invalid research creation access");
+        const research = await FamilyResearchRequest.findOne({
+          _id: researchId,
+          treeOwnerId: context.ownerId,
+        }).session(session);
         if (!research) throw new HttpError(404, "Research request not found");
         if (research.status === "COMPLETED" && research.resultMemberId) {
           await session.abortTransaction();
           return FamilyTreeService.populateMember(context.ownerId, research.resultMemberId);
         }
-        if (research.status !== "IN_PROGRESS" || research.payment.status !== "PAID" || !research.payment.providerPaymentId || !research.payment.paidAt || research.refund != null || research.resultMemberId || relation === FamilyRelation.SELF || research.relatedToMemberId.toString() !== relatedToMemberId || research.relationshipToMember !== relationshipToMember) throw new HttpError(409, "Research request is not eligible for member creation");
+        if (
+          research.status !== "IN_PROGRESS" ||
+          research.payment.status !== "PAID" ||
+          !research.payment.providerPaymentId ||
+          !research.payment.paidAt ||
+          research.refund != null ||
+          research.resultMemberId ||
+          relation === FamilyRelation.SELF ||
+          research.relatedToMemberId.toString() !== relatedToMemberId ||
+          research.relationshipToMember !== relationshipToMember
+        )
+          throw new HttpError(409, "Research request is not eligible for member creation");
         const access = await resolveCustomerFamilyTreeAccess(research.customerId.toString());
-        if (!access.hasFamilyTree || access.ownerId !== context.ownerId) throw new HttpError(409, "Customer no longer has access to the research family tree");
+        if (!access.hasFamilyTree || access.ownerId !== context.ownerId)
+          throw new HttpError(409, "Customer no longer has access to the research family tree");
         if (!gender) throw new HttpError(400, "Research member gender is required");
       }
       const hasRelatedMember = Boolean(relatedToMemberId);
@@ -1173,7 +1423,12 @@ class FamilyTreeService {
           throw new Error("Invalid related family member ID");
         }
 
-        await FamilyTreeMemberAccessService.assertCanAddRelative(context, relatedToMemberId, relationshipToMember, session);
+        await FamilyTreeMemberAccessService.assertCanAddRelative(
+          context,
+          relatedToMemberId,
+          relationshipToMember,
+          session,
+        );
         if (String(relation) !== String(relationshipToMember)) {
           throw new Error("Family relation must match the relationship to your member");
         }
@@ -1185,10 +1440,10 @@ class FamilyTreeService {
 
       if (relation === FamilyRelation.SELF) {
         if (hasRelatedMember || hasRelationship) {
-          throw new Error("SELF member cannot have a relationship link during creation")
+          throw new Error("SELF member cannot have a relationship link during creation");
         }
       } else if (hasRelatedMember !== hasRelationship) {
-        throw new Error("relatedToMemberId and relationshipToMember must be provided together")
+        throw new Error("relatedToMemberId and relationshipToMember must be provided together");
       }
 
       FamilyTreeService.validateLifeStatus(lifeStatus, dateOfDeath, dob);
@@ -1202,7 +1457,7 @@ class FamilyTreeService {
         }).session(session);
 
         if (!relatedMember) {
-          throw new Error("Related family member not found or does not belong to this family tree")
+          throw new Error("Related family member not found or does not belong to this family tree");
         }
       }
 
@@ -1236,7 +1491,8 @@ class FamilyTreeService {
         isDeleted: false,
         ...(gender !== undefined && { gender }),
         ...(dob !== undefined && { dob }),
-        ...(lifeStatus === MemberLifeStatus.DECEASED && dateOfDeath !== undefined && { dateOfDeath }),
+        ...(lifeStatus === MemberLifeStatus.DECEASED &&
+          dateOfDeath !== undefined && { dateOfDeath }),
         ...(nativeVillage !== undefined && { nativeVillage }),
         ...(state !== undefined && { state }),
         ...(district !== undefined && { district }),
@@ -1249,21 +1505,38 @@ class FamilyTreeService {
 
       const createdMembers = await FamilyMember.create([memberData], { session });
       const familyMember = createdMembers[0];
-      if (!familyMember) { throw new Error("Failed to create family member"); }
-
-      if (relatedMember && relationshipToMember) {
-        await FamilyTreeService.linkFamilyRelationship(context, familyMember, relatedMember, relationshipToMember, session);
-        await FamilyTreeService.createRelationshipLinkedActivity(context, familyMember, relatedMember, relationshipToMember, session);
+      if (!familyMember) {
+        throw new Error("Failed to create family member");
       }
 
-      await FamilyTreeService.createActivity(context, familyMember._id, "MEMBER_ADDED",
+      if (relatedMember && relationshipToMember) {
+        await FamilyTreeService.linkFamilyRelationship(
+          context,
+          familyMember,
+          relatedMember,
+          relationshipToMember,
+          session,
+        );
+        await FamilyTreeService.createRelationshipLinkedActivity(
+          context,
+          familyMember,
+          relatedMember,
+          relationshipToMember,
+          session,
+        );
+      }
+
+      await FamilyTreeService.createActivity(
+        context,
+        familyMember._id,
+        "MEMBER_ADDED",
         [
           {
             field: "member",
             newValue: {
               fullName,
               relation,
-              lifeStatus
+              lifeStatus,
             },
           },
         ],
@@ -1290,13 +1563,42 @@ class FamilyTreeService {
       }
 
       if (researchId) {
-        const completed = await FamilyResearchRequest.findOneAndUpdate({ _id: researchId, status: "IN_PROGRESS", "payment.status": "PAID", resultMemberId: null, refund: null }, { $set: { status: "COMPLETED", resultMemberId: familyMember._id, completedBy: new Types.ObjectId(context.actorId), completedAt: new Date(), adminNotes: payload.researchAdminNotes?.trim() || null } }, { session, new: true, runValidators: true });
-        if (!completed) throw new HttpError(409, "Research request is no longer eligible for completion");
-        await OutboxService.createEvent({ eventId: DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED + ":" + researchId, eventType: DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED, aggregateType: "FAMILY_RESEARCH_REQUEST", aggregateId: researchId, payload: { requestId: researchId }, session });
+        const completed = await FamilyResearchRequest.findOneAndUpdate(
+          {
+            _id: researchId,
+            status: "IN_PROGRESS",
+            "payment.status": "PAID",
+            resultMemberId: null,
+            refund: null,
+          },
+          {
+            $set: {
+              status: "COMPLETED",
+              resultMemberId: familyMember._id,
+              completedBy: new Types.ObjectId(context.actorId),
+              completedAt: new Date(),
+              adminNotes: payload.researchAdminNotes?.trim() || null,
+            },
+          },
+          { session, new: true, runValidators: true },
+        );
+        if (!completed)
+          throw new HttpError(409, "Research request is no longer eligible for completion");
+        await OutboxService.createEvent({
+          eventId: DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED + ":" + researchId,
+          eventType: DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED,
+          aggregateType: "FAMILY_RESEARCH_REQUEST",
+          aggregateId: researchId,
+          payload: { requestId: researchId },
+          session,
+        });
       }
       await FamilyTreeService.assertCurrentDelegation(context);
       await session.commitTransaction();
-      if (researchId) await FamilyResearchNotificationService.syncNotifications(researchId).catch(error => console.error("Research notification sync failed", error));
+      if (researchId)
+        await FamilyResearchNotificationService.syncNotifications(researchId).catch((error) =>
+          console.error("Research notification sync failed", error),
+        );
       await this.invalidateFamilyTreeCache(context.ownerId);
       return FamilyTreeService.populateMember(context.ownerId, familyMember._id);
     } catch (error) {
@@ -1308,9 +1610,11 @@ class FamilyTreeService {
   }
 
   static async getUnifiedFamilyTree(actorId: string) {
-
     const access = await resolveCustomerFamilyTreeAccess(actorId);
-    const familyTree = access.type === "MEMBER" ? await this.getSharedFamilyTree(access.actorId) : await this.getFamilyTree(access.ownerId, true);
+    const familyTree =
+      access.type === "MEMBER"
+        ? await this.getSharedFamilyTree(access.actorId)
+        : await this.getFamilyTree(access.ownerId, true);
     const permissionsMap = await FamilyTreePermissionsService.getNodePermissions({
       type: access.type,
       actorId: access.actorId,
@@ -1328,14 +1632,26 @@ class FamilyTreeService {
       for (const node of familyTree.nodes) {
         if (node.hidden || node.id === selfId) continue;
         const gender = node.data.gender?.toLowerCase();
-        const spouse = familyTree.edges.some(edge => edge.relationType === "MARRIAGE" && ((edge.source === selfId && edge.target === node.id) || (edge.target === selfId && edge.source === node.id)));
+        const spouse = familyTree.edges.some(
+          (edge) =>
+            edge.relationType === "MARRIAGE" &&
+            ((edge.source === selfId && edge.target === node.id) ||
+              (edge.target === selfId && edge.source === node.id)),
+        );
         const child = node.data.fatherId === selfId || node.data.motherId === selfId;
-        if (spouse) perspective.set(node.id, gender === "male" ? "HUSBAND" : gender === "female" ? "WIFE" : "SPOUSE");
-        else if (child) perspective.set(node.id, gender === "male" ? "SON" : gender === "female" ? "DAUGHTER" : "CHILD");
+        if (spouse)
+          perspective.set(
+            node.id,
+            gender === "male" ? "HUSBAND" : gender === "female" ? "WIFE" : "SPOUSE",
+          );
+        else if (child)
+          perspective.set(
+            node.id,
+            gender === "male" ? "SON" : gender === "female" ? "DAUGHTER" : "CHILD",
+          );
       }
     }
     const nodes = familyTree.nodes.map((node) => {
-
       // Preserve hidden structural connectors. Do not expose their profile or permissions.
       if (node.hidden) {
         return node;
@@ -1345,8 +1661,11 @@ class FamilyTreeService {
         ...node,
         data: {
           ...node.data,
-          displayRelation: perspective.get(node.id) ?? (access.type === "MEMBER" ? "RELATIVE" : node.data.relation),
-          permissions: permissionsMap.get(node.id) ?? FamilyTreePermissionsService.emptyPermissions(),
+          displayRelation:
+            perspective.get(node.id) ??
+            (access.type === "MEMBER" ? "RELATIVE" : node.data.relation),
+          permissions:
+            permissionsMap.get(node.id) ?? FamilyTreePermissionsService.emptyPermissions(),
         },
       };
     });
@@ -1364,13 +1683,43 @@ class FamilyTreeService {
   }
 
   static async getFamilyTree(ownerId: string, bypassCache = false) {
-    if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
+    if (!Types.ObjectId.isValid(ownerId)) {
+      throw new Error("Invalid family tree owner ID");
+    }
 
     const loader = async () => {
       const allMembers = await FamilyMember.find({ ...FamilyTreeService.treeMemberFilter(ownerId) })
         .select(
-          ["fullName", "relation", "gender", "dob", "lifeStatus", "dateOfDeath", "fatherId", "motherId", "spouseIds", "nativeVillage", "state", "district", "caste", "gotra", "designatedPandit", "visitors", "profileImage", "notes", "createdBy", "updatedBy", "source", "sourceBookingId", "sourceBookingReference", "createdAt", "updatedAt", "isDeleted"].join(" "),
-        ).populate("createdBy", "fullName role userReference")
+          [
+            "fullName",
+            "relation",
+            "gender",
+            "dob",
+            "lifeStatus",
+            "dateOfDeath",
+            "fatherId",
+            "motherId",
+            "spouseIds",
+            "nativeVillage",
+            "state",
+            "district",
+            "caste",
+            "gotra",
+            "designatedPandit",
+            "visitors",
+            "profileImage",
+            "notes",
+            "createdBy",
+            "updatedBy",
+            "source",
+            "sourceBookingId",
+            "sourceBookingReference",
+            "createdAt",
+            "updatedAt",
+            "isDeleted",
+          ].join(" "),
+        )
+        .populate("createdBy", "fullName role userReference")
         .populate("updatedBy", "fullName role userReference")
         .sort({ createdAt: 1 })
         .lean();
@@ -1383,8 +1732,12 @@ class FamilyTreeService {
       const adjacency = new Map<string, Set<string>>();
       const connect = (first: string, second: string) => {
         if (!allMemberMap.has(second)) return;
-        if (!adjacency.has(first)) { adjacency.set(first, new Set()); }
-        if (!adjacency.has(second)) { adjacency.set(second, new Set()); }
+        if (!adjacency.has(first)) {
+          adjacency.set(first, new Set());
+        }
+        if (!adjacency.has(second)) {
+          adjacency.set(second, new Set());
+        }
         adjacency.get(first)!.add(second);
         adjacency.get(second)!.add(first);
       };
@@ -1392,8 +1745,12 @@ class FamilyTreeService {
       for (const member of allMembers) {
         const memberId = member._id.toString();
 
-        if (member.fatherId) { connect(memberId, member.fatherId.toString()); }
-        if (member.motherId) { connect(memberId, member.motherId.toString()); }
+        if (member.fatherId) {
+          connect(memberId, member.fatherId.toString());
+        }
+        if (member.motherId) {
+          connect(memberId, member.motherId.toString());
+        }
 
         for (const spouseId of member.spouseIds ?? []) {
           connect(memberId, spouseId.toString());
@@ -1415,7 +1772,9 @@ class FamilyTreeService {
         }
       }
 
-      const hiddenMembers = allMembers.filter((member) => member.isDeleted && reachable.has(member._id.toString()));
+      const hiddenMembers = allMembers.filter(
+        (member) => member.isDeleted && reachable.has(member._id.toString()),
+      );
       const graphMembers = [...members, ...hiddenMembers];
       const memberIdSet = new Set(graphMembers.map((member) => member._id.toString()));
       const memberMap = new Map(graphMembers.map((member) => [member._id.toString(), member]));
@@ -1424,8 +1783,7 @@ class FamilyTreeService {
 
       for (const member of graphMembers) {
         const memberId = member._id.toString();
-        if (member.fatherId && memberIdSet.has(member.fatherId.toString())
-        ) {
+        if (member.fatherId && memberIdSet.has(member.fatherId.toString())) {
           const fatherId = member.fatherId.toString();
           const fatherMember = memberMap.get(fatherId);
 
@@ -1434,7 +1792,8 @@ class FamilyTreeService {
             source: fatherId,
             target: memberId,
             relationType: FamilyEdgeType.PARENT,
-            parentType: "FATHER", ...(fatherMember && { sourceRelation: fatherMember.relation }),
+            parentType: "FATHER",
+            ...(fatherMember && { sourceRelation: fatherMember.relation }),
             targetRelation: member.relation,
           });
         }
@@ -1456,12 +1815,17 @@ class FamilyTreeService {
 
         for (const spouseObjectId of member.spouseIds ?? []) {
           const spouseId = spouseObjectId.toString();
-          if (!memberIdSet.has(spouseId)) { continue; }
+          if (!memberIdSet.has(spouseId)) {
+            continue;
+          }
 
-          const [source, target,]: [string, string,] = memberId < spouseId ? [memberId, spouseId,] : [spouseId, memberId,];
+          const [source, target]: [string, string] =
+            memberId < spouseId ? [memberId, spouseId] : [spouseId, memberId];
           const marriageKey = `${source}-${target}`;
 
-          if (marriageEdgeSet.has(marriageKey)) { continue; }
+          if (marriageEdgeSet.has(marriageKey)) {
+            continue;
+          }
 
           marriageEdgeSet.add(marriageKey);
           const sourceMember = memberMap.get(source);
@@ -1500,15 +1864,15 @@ class FamilyTreeService {
             lifeStatus: member.lifeStatus,
             dateOfDeath: member.dateOfDeath,
 
-            fatherId: member.fatherId?.toString() &&
-              memberIdSet.has(member.fatherId.toString())
-              ? member.fatherId.toString()
-              : null,
+            fatherId:
+              member.fatherId?.toString() && memberIdSet.has(member.fatherId.toString())
+                ? member.fatherId.toString()
+                : null,
 
-            motherId: member.motherId?.toString() &&
-              memberIdSet.has(member.motherId.toString())
-              ? member.motherId.toString()
-              : null,
+            motherId:
+              member.motherId?.toString() && memberIdSet.has(member.motherId.toString())
+                ? member.motherId.toString()
+                : null,
 
             spouseIds: (member.spouseIds ?? [])
               .map((spouseId) => spouseId.toString())
@@ -1539,15 +1903,17 @@ class FamilyTreeService {
 
       const selfMember = members.find((member) => member.relation === FamilyRelation.SELF);
 
-      const derivedRelationships = selfMember ? deriveRelationships(
-        allMembers.map((member) => ({
-          id: member._id.toString(),
-          fatherId: member.fatherId?.toString() ?? null,
-          motherId: member.motherId?.toString() ?? null,
-          gender: member.gender ?? null,
-        })),
-        selfMember._id.toString()
-      ).filter((relationship) => visibleMemberIds.has(relationship.memberId)) : [];
+      const derivedRelationships = selfMember
+        ? deriveRelationships(
+            allMembers.map((member) => ({
+              id: member._id.toString(),
+              fatherId: member.fatherId?.toString() ?? null,
+              motherId: member.motherId?.toString() ?? null,
+              gender: member.gender ?? null,
+            })),
+            selfMember._id.toString(),
+          ).filter((relationship) => visibleMemberIds.has(relationship.memberId))
+        : [];
 
       const integrityIssues = checkFamilyTreeIntegrity(
         members.map((member) => ({
@@ -1561,31 +1927,38 @@ class FamilyTreeService {
       );
 
       const integrity = {
-        isValid: !integrityIssues.some((issue) => issue.severity === "ERROR",),
-        errorCount: integrityIssues.filter((issue) => issue.severity === "ERROR",).length,
-        warningCount: integrityIssues.filter((issue) => issue.severity === "WARNING",).length,
+        isValid: !integrityIssues.some((issue) => issue.severity === "ERROR"),
+        errorCount: integrityIssues.filter((issue) => issue.severity === "ERROR").length,
+        warningCount: integrityIssues.filter((issue) => issue.severity === "WARNING").length,
         issues: integrityIssues,
       };
 
-      const rootMembers = members.filter((member) => {
-        const hasValidFather = Boolean(member.fatherId && memberIdSet.has(member.fatherId.toString()));
-        const hasValidMother = Boolean(member.motherId && memberIdSet.has(member.motherId.toString()));
-        return !hasValidFather && !hasValidMother;
-      }).map((member) => ({
-        id: member._id.toString(),
-        fullName: member.fullName,
-        relation: member.relation,
-      }));
+      const rootMembers = members
+        .filter((member) => {
+          const hasValidFather = Boolean(
+            member.fatherId && memberIdSet.has(member.fatherId.toString()),
+          );
+          const hasValidMother = Boolean(
+            member.motherId && memberIdSet.has(member.motherId.toString()),
+          );
+          return !hasValidFather && !hasValidMother;
+        })
+        .map((member) => ({
+          id: member._id.toString(),
+          fullName: member.fullName,
+          relation: member.relation,
+        }));
 
       return {
         nodes,
         edges,
         selfMember: selfMember
           ? {
-            id: selfMember._id.toString(),
-            fullName: selfMember.fullName,
-            relation: selfMember.relation,
-          } : null,
+              id: selfMember._id.toString(),
+              fullName: selfMember.fullName,
+              relation: selfMember.relation,
+            }
+          : null,
         rootMembers,
         totalMembers: members.length,
         derivedRelationships,
@@ -1702,7 +2075,9 @@ class FamilyTreeService {
       }
     }
 
-    const graphMembers = allMembers.filter((member) => !member.isDeleted || reachable.has(member._id.toString()));
+    const graphMembers = allMembers.filter(
+      (member) => !member.isDeleted || reachable.has(member._id.toString()),
+    );
     const graphIds = new Set(graphMembers.map((member) => member._id.toString()));
 
     const nodes = graphMembers.map((member) => {
@@ -1731,9 +2106,17 @@ class FamilyTreeService {
           dob: member.dob ?? null,
           lifeStatus: member.lifeStatus,
           dateOfDeath: member.dateOfDeath ?? null,
-          fatherId: member.fatherId && graphIds.has(member.fatherId.toString()) ? member.fatherId.toString() : null,
-          motherId: member.motherId && graphIds.has(member.motherId.toString()) ? member.motherId.toString() : null,
-          spouseIds: (member.spouseIds ?? []).map((id) => id.toString()).filter((id) => graphIds.has(id)),
+          fatherId:
+            member.fatherId && graphIds.has(member.fatherId.toString())
+              ? member.fatherId.toString()
+              : null,
+          motherId:
+            member.motherId && graphIds.has(member.motherId.toString())
+              ? member.motherId.toString()
+              : null,
+          spouseIds: (member.spouseIds ?? [])
+            .map((id) => id.toString())
+            .filter((id) => graphIds.has(id)),
           nativeVillage: member.nativeVillage ?? null,
           state: member.state ?? null,
           district: member.district ?? null,
@@ -1794,24 +2177,27 @@ class FamilyTreeService {
       }
     }
 
-    const rootMembers = visibleMembers.filter((member) => {
-      const hasValidFather = Boolean(member.fatherId && graphIds.has(member.fatherId.toString()),);
-      const hasValidMother = Boolean(member.motherId && graphIds.has(member.motherId.toString()),);
-      return !hasValidFather && !hasValidMother;
-    })
+    const rootMembers = visibleMembers
+      .filter((member) => {
+        const hasValidFather = Boolean(member.fatherId && graphIds.has(member.fatherId.toString()));
+        const hasValidMother = Boolean(member.motherId && graphIds.has(member.motherId.toString()));
+        return !hasValidFather && !hasValidMother;
+      })
       .map((member) => ({
         id: member._id.toString(),
         fullName: member.fullName,
         relation: member.relation,
       }));
 
-    const derivedRelationships = deriveRelationships(allMembers.map((member) => ({
-      id: member._id.toString(),
-      fatherId: member.fatherId?.toString() ?? null,
-      motherId: member.motherId?.toString() ?? null,
-      gender: member.gender ?? null,
-    })),
-      self._id.toString()).filter((relationship) => visibleIds.has(relationship.memberId));
+    const derivedRelationships = deriveRelationships(
+      allMembers.map((member) => ({
+        id: member._id.toString(),
+        fatherId: member.fatherId?.toString() ?? null,
+        motherId: member.motherId?.toString() ?? null,
+        gender: member.gender ?? null,
+      })),
+      self._id.toString(),
+    ).filter((relationship) => visibleIds.has(relationship.memberId));
 
     const integrityIssues = checkFamilyTreeIntegrity(
       visibleMembers.map((member) => ({
@@ -1820,7 +2206,7 @@ class FamilyTreeService {
         gender: member.gender ?? null,
         fatherId: member.fatherId?.toString() ?? null,
         motherId: member.motherId?.toString() ?? null,
-        spouseIds: (member.spouseIds ?? []).map((id) => id.toString())
+        spouseIds: (member.spouseIds ?? []).map((id) => id.toString()),
       })),
     );
 
@@ -1845,29 +2231,89 @@ class FamilyTreeService {
     };
   }
 
-  static async getFamilyMembers(ownerId: string, query: GetFamilyMembersQuery, bypassCache = false) {
-    if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
+  static async getFamilyMembers(
+    ownerId: string,
+    query: GetFamilyMembersQuery,
+    bypassCache = false,
+  ) {
+    if (!Types.ObjectId.isValid(ownerId)) {
+      throw new Error("Invalid family tree owner ID");
+    }
 
     const { search, relation, gender, lifeStatus, page = 1, limit = 20 } = query;
     const pageNumber = Number.isInteger(page) && page > 0 ? page : 1;
     const limitNumber = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 20;
     const skip = (pageNumber - 1) * limitNumber;
 
-    const filter: QueryFilter<IFamilyMember> = { ...FamilyTreeService.treeMemberFilter(ownerId), isDeleted: false };
+    const filter: QueryFilter<IFamilyMember> = {
+      ...FamilyTreeService.treeMemberFilter(ownerId),
+      isDeleted: false,
+    };
 
-    if (search?.trim()) { filter.fullName = { $regex: FamilyTreeService.escapeRegex(search.trim()), $options: "i" }; }
-    if (relation) { filter.relation = relation; }
-    if (gender) { filter.gender = gender; }
-    if (lifeStatus) { filter.lifeStatus = lifeStatus; }
+    if (search?.trim()) {
+      filter.fullName = { $regex: FamilyTreeService.escapeRegex(search.trim()), $options: "i" };
+    }
+    if (relation) {
+      filter.relation = relation;
+    }
+    if (gender) {
+      filter.gender = gender;
+    }
+    if (lifeStatus) {
+      filter.lifeStatus = lifeStatus;
+    }
 
-    const cacheKey = CacheKeys.familyMemberList(ownerId, { search, relation, gender, lifeStatus, page: pageNumber, limit: limitNumber });
+    const cacheKey = CacheKeys.familyMemberList(ownerId, {
+      search,
+      relation,
+      gender,
+      lifeStatus,
+      page: pageNumber,
+      limit: limitNumber,
+    });
 
     const loader = async () => {
       const [familyMembers, totalMembers] = await Promise.all([
-        FamilyMember.find(filter).select(["fullName", "relation", "gender", "dob", "lifeStatus", "dateOfDeath", "fatherId", "motherId", "spouseIds", "nativeVillage", "state", "district", "profileImage", "createdBy", "updatedBy", "source", "sourceBookingId", "sourceBookingReference", "createdAt", "updatedAt",].join(" "))
-          .populate({ path: "fatherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-          .populate({ path: "motherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-          .populate({ path: "spouseIds", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+        FamilyMember.find(filter)
+          .select(
+            [
+              "fullName",
+              "relation",
+              "gender",
+              "dob",
+              "lifeStatus",
+              "dateOfDeath",
+              "fatherId",
+              "motherId",
+              "spouseIds",
+              "nativeVillage",
+              "state",
+              "district",
+              "profileImage",
+              "createdBy",
+              "updatedBy",
+              "source",
+              "sourceBookingId",
+              "sourceBookingReference",
+              "createdAt",
+              "updatedAt",
+            ].join(" "),
+          )
+          .populate({
+            path: "fatherId",
+            select: FAMILY_MEMBER_POPULATE_SELECT,
+            match: { isDeleted: false },
+          })
+          .populate({
+            path: "motherId",
+            select: FAMILY_MEMBER_POPULATE_SELECT,
+            match: { isDeleted: false },
+          })
+          .populate({
+            path: "spouseIds",
+            select: FAMILY_MEMBER_POPULATE_SELECT,
+            match: { isDeleted: false },
+          })
           .sort({ createdAt: -1 })
           .skip(skip)
           .limit(limitNumber)
@@ -1891,10 +2337,18 @@ class FamilyTreeService {
       };
     };
     if (bypassCache) return loader();
-    return RedisCacheService.getOrSet({ key: cacheKey, ttlSeconds: CACHE_TTL_SECONDS.FAMILY_MEMBER_LIST, loader });
+    return RedisCacheService.getOrSet({
+      key: cacheKey,
+      ttlSeconds: CACHE_TTL_SECONDS.FAMILY_MEMBER_LIST,
+      loader,
+    });
   }
 
-  static async getDeletedFamilyMembers(ownerId: string, query: GetFamilyMembersQuery, context?: FamilyTreeActorContext) {
+  static async getDeletedFamilyMembers(
+    ownerId: string,
+    query: GetFamilyMembersQuery,
+    context?: FamilyTreeActorContext,
+  ) {
     if (!Types.ObjectId.isValid(ownerId)) {
       throw new Error("Invalid family tree owner ID");
     }
@@ -1905,7 +2359,10 @@ class FamilyTreeService {
     const limitNumber = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 20;
     const skip = (pageNumber - 1) * limitNumber;
 
-    const filter: QueryFilter<IFamilyMember> = { ownerId: new Types.ObjectId(ownerId), isDeleted: true };
+    const filter: QueryFilter<IFamilyMember> = {
+      ownerId: new Types.ObjectId(ownerId),
+      isDeleted: true,
+    };
 
     if (search?.trim()) {
       filter.fullName = { $regex: FamilyTreeService.escapeRegex(search.trim()), $options: "i" };
@@ -2011,8 +2468,12 @@ class FamilyTreeService {
   }
 
   static async getFamilyMemberById(ownerId: string, familyMemberId: string, bypassCache = false) {
-    if (!Types.ObjectId.isValid(ownerId)) { throw new Error("Invalid family tree owner ID"); }
-    if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
+    if (!Types.ObjectId.isValid(ownerId)) {
+      throw new Error("Invalid family tree owner ID");
+    }
+    if (!Types.ObjectId.isValid(familyMemberId)) {
+      throw new Error("Invalid family member ID");
+    }
 
     const loader = async () => {
       const familyMember = await FamilyMember.findOne({
@@ -2020,9 +2481,21 @@ class FamilyTreeService {
         ownerId: new Types.ObjectId(ownerId),
         isDeleted: false,
       })
-        .populate({ path: "fatherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-        .populate({ path: "motherId", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
-        .populate({ path: "spouseIds", select: FAMILY_MEMBER_POPULATE_SELECT, match: { isDeleted: false } })
+        .populate({
+          path: "fatherId",
+          select: FAMILY_MEMBER_POPULATE_SELECT,
+          match: { isDeleted: false },
+        })
+        .populate({
+          path: "motherId",
+          select: FAMILY_MEMBER_POPULATE_SELECT,
+          match: { isDeleted: false },
+        })
+        .populate({
+          path: "spouseIds",
+          select: FAMILY_MEMBER_POPULATE_SELECT,
+          match: { isDeleted: false },
+        })
         .populate("createdBy", "fullName role userReference")
         .populate("updatedBy", "fullName role userReference")
         .lean();
@@ -2034,12 +2507,11 @@ class FamilyTreeService {
       const children = await FamilyMember.find({
         ownerId: new Types.ObjectId(ownerId),
         isDeleted: false,
-        $or: [
-          { fatherId: familyMember._id },
-          { motherId: familyMember._id },
-        ],
+        $or: [{ fatherId: familyMember._id }, { motherId: familyMember._id }],
       })
-        .select("fullName relation gender dob lifeStatus dateOfDeath profileImage fatherId motherId")
+        .select(
+          "fullName relation gender dob lifeStatus dateOfDeath profileImage fatherId motherId",
+        )
         .sort({ dob: 1, createdAt: 1 })
         .lean();
 
@@ -2058,21 +2530,37 @@ class FamilyTreeService {
       };
     };
     if (bypassCache) return loader();
-    return RedisCacheService.getOrSet({ key: CacheKeys.familyMemberDetail(ownerId, familyMemberId), ttlSeconds: CACHE_TTL_SECONDS.FAMILY_MEMBER_DETAIL, loader });
+    return RedisCacheService.getOrSet({
+      key: CacheKeys.familyMemberDetail(ownerId, familyMemberId),
+      ttlSeconds: CACHE_TTL_SECONDS.FAMILY_MEMBER_DETAIL,
+      loader,
+    });
   }
 
-  static async updateFamilyMember(context: FamilyTreeActorContext, familyMemberId: string, payload: UpdateFamilyMemberPayload) {
+  static async updateFamilyMember(
+    context: FamilyTreeActorContext,
+    familyMemberId: string,
+    payload: UpdateFamilyMemberPayload,
+  ) {
     FamilyTreeService.validateContext(context);
     await FamilyTreeService.assertCurrentDelegation(context);
 
-    if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
+    if (!Types.ObjectId.isValid(familyMemberId)) {
+      throw new Error("Invalid family member ID");
+    }
 
     const session = await mongoose.startSession();
     session.startTransaction();
 
     try {
-      const existingMember = await FamilyMember.findOne({ _id: new Types.ObjectId(familyMemberId), ownerId: new Types.ObjectId(context.ownerId), isDeleted: false }).session(session);
-      if (!existingMember) { throw new Error("Family member not found"); }
+      const existingMember = await FamilyMember.findOne({
+        _id: new Types.ObjectId(familyMemberId),
+        ownerId: new Types.ObjectId(context.ownerId),
+        isDeleted: false,
+      }).session(session);
+      if (!existingMember) {
+        throw new Error("Family member not found");
+      }
 
       await FamilyTreeMemberAccessService.assertCanEditMember(context, existingMember, session);
 
@@ -2091,16 +2579,41 @@ class FamilyTreeService {
       FamilyTreeService.validateLifeStatus(finalLifeStatus, finalDateOfDeath, finalDob);
 
       const updateData: Record<string, unknown> = {};
-      const normalFields: Array<keyof UpdateFamilyMemberPayload> = ["fullName", "gender", "nativeVillage", "state", "district", "designatedPandit", "visitors", "profileImage", "notes",];
+      const normalFields: Array<keyof UpdateFamilyMemberPayload> = [
+        "fullName",
+        "gender",
+        "nativeVillage",
+        "state",
+        "district",
+        "designatedPandit",
+        "visitors",
+        "profileImage",
+        "notes",
+      ];
 
-      for (const field of normalFields) { if (payload[field] !== undefined) { updateData[field] = payload[field]; } }
+      for (const field of normalFields) {
+        if (payload[field] !== undefined) {
+          updateData[field] = payload[field];
+        }
+      }
 
-      if (payload.dob !== undefined) { updateData.dob = payload.dob ?? null; }
-      if (payload.lifeStatus !== undefined) { updateData.lifeStatus = payload.lifeStatus; }
-      if (payload.lifeStatus === MemberLifeStatus.ALIVE) { updateData.dateOfDeath = null; }
-      else if (payload.dateOfDeath !== undefined) { updateData.dateOfDeath = payload.dateOfDeath ?? null; }
-      if (payload.caste !== undefined) { updateData.caste = payload.caste ?? null; }
-      if (payload.gotra !== undefined) { updateData.gotra = payload.gotra ?? null; }
+      if (payload.dob !== undefined) {
+        updateData.dob = payload.dob ?? null;
+      }
+      if (payload.lifeStatus !== undefined) {
+        updateData.lifeStatus = payload.lifeStatus;
+      }
+      if (payload.lifeStatus === MemberLifeStatus.ALIVE) {
+        updateData.dateOfDeath = null;
+      } else if (payload.dateOfDeath !== undefined) {
+        updateData.dateOfDeath = payload.dateOfDeath ?? null;
+      }
+      if (payload.caste !== undefined) {
+        updateData.caste = payload.caste ?? null;
+      }
+      if (payload.gotra !== undefined) {
+        updateData.gotra = payload.gotra ?? null;
+      }
 
       const changes = FamilyTreeService.buildChanges(existingMember, updateData);
       if (changes.length === 0) {
@@ -2117,7 +2630,13 @@ class FamilyTreeService {
         { session, runValidators: true },
       );
 
-      await FamilyTreeService.createActivity(context, existingMember._id, "MEMBER_UPDATED", changes, session);
+      await FamilyTreeService.createActivity(
+        context,
+        existingMember._id,
+        "MEMBER_UPDATED",
+        changes,
+        session,
+      );
 
       if (FamilyTreeService.shouldNotifyOwner(context)) {
         await OutboxService.createEvent({
@@ -2127,10 +2646,14 @@ class FamilyTreeService {
           payload: {
             ownerId: context.ownerId,
             familyMemberId: existingMember._id.toString(),
-            fullName: typeof updateData.fullName === "string" ? updateData.fullName : existingMember.fullName,
+            fullName:
+              typeof updateData.fullName === "string"
+                ? updateData.fullName
+                : existingMember.fullName,
             changedFields: changes.map((change) => change.field),
             performedByRole: context.actorRole,
-            source: context.source, ...(context.bookingId && { bookingId: context.bookingId }),
+            source: context.source,
+            ...(context.bookingId && { bookingId: context.bookingId }),
             ...(context.bookingReference && { bookingReference: context.bookingReference }),
           },
           session,
@@ -2149,7 +2672,11 @@ class FamilyTreeService {
     }
   }
 
-  static async deleteFamilyMember(context: FamilyTreeActorContext, familyMemberId: string, reason: string) {
+  static async deleteFamilyMember(
+    context: FamilyTreeActorContext,
+    familyMemberId: string,
+    reason: string,
+  ) {
     FamilyTreeService.validateContext(context);
     await FamilyTreeService.assertCurrentDelegation(context);
 
@@ -2158,31 +2685,43 @@ class FamilyTreeService {
       await FamilyTreeMemberAccessService.assertOwnerOnly(context);
     }
 
-    if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
-    if (!reason || reason.trim().length < 3) { throw new Error("Deletion reason is required"); }
+    if (!Types.ObjectId.isValid(familyMemberId)) {
+      throw new Error("Invalid family member ID");
+    }
+    if (!reason || reason.trim().length < 3) {
+      throw new Error("Deletion reason is required");
+    }
 
     const session = await mongoose.startSession();
     session.startTransaction();
 
     try {
-      const familyMember = await FamilyMember.findOne({ _id: new Types.ObjectId(familyMemberId), ownerId: new Types.ObjectId(context.ownerId), isDeleted: false }).session(session);
-      if (!familyMember) { throw new Error("Family member not found"); }
+      const familyMember = await FamilyMember.findOne({
+        _id: new Types.ObjectId(familyMemberId),
+        ownerId: new Types.ObjectId(context.ownerId),
+        isDeleted: false,
+      }).session(session);
+      if (!familyMember) {
+        throw new Error("Family member not found");
+      }
 
       if (isJoinedUser) {
-        await FamilyTreeMemberAccessService.assertCanDeleteBranchMember(context.delegatedCustomerId ?? context.actorId, context.ownerId, familyMember, session);
+        await FamilyTreeMemberAccessService.assertCanDeleteBranchMember(
+          context.delegatedCustomerId ?? context.actorId,
+          context.ownerId,
+          familyMember,
+          session,
+        );
       }
 
       if (familyMember.relation === FamilyRelation.SELF) {
-        throw new Error("The SELF family member cannot be deleted")
+        throw new Error("The SELF family member cannot be deleted");
       }
 
       const children = await FamilyMember.find({
         ownerId: new Types.ObjectId(context.ownerId),
         isDeleted: false,
-        $or: [
-          { fatherId: familyMember._id },
-          { motherId: familyMember._id },
-        ],
+        $or: [{ fatherId: familyMember._id }, { motherId: familyMember._id }],
       })
         .select("_id fatherId motherId")
         .session(session);
@@ -2214,7 +2753,7 @@ class FamilyTreeService {
         context,
         familyMember._id,
         "MEMBER_DELETED",
-        [{ field: "isDeleted", oldValue: false, newValue: true },],
+        [{ field: "isDeleted", oldValue: false, newValue: true }],
         session,
         {
           reason: reason.trim(),
@@ -2247,7 +2786,11 @@ class FamilyTreeService {
       await this.invalidateFamilyTreeCache(context.ownerId);
 
       return {
-        id: familyMember._id, fullName: familyMember.fullName, deletedAt: familyMember.deletedAt, deletedBy: familyMember.deletedBy, reason: familyMember.deletionReason,
+        id: familyMember._id,
+        fullName: familyMember.fullName,
+        deletedAt: familyMember.deletedAt,
+        deletedBy: familyMember.deletedBy,
+        reason: familyMember.deletionReason,
       };
     } catch (error) {
       await session.abortTransaction();
@@ -2257,11 +2800,7 @@ class FamilyTreeService {
     }
   }
 
-  static async getFamilyTreeActivities(
-    ownerId: string,
-    query: GetFamilyTreeActivitiesQuery
-  ) {
-
+  static async getFamilyTreeActivities(ownerId: string, query: GetFamilyTreeActivitiesQuery) {
     if (!Types.ObjectId.isValid(ownerId)) {
       throw new Error("Invalid family tree owner ID");
     }
@@ -2276,24 +2815,14 @@ class FamilyTreeService {
       limit = 20,
     } = query;
 
-    const pageNumber =
-      Number.isInteger(page) && page > 0
-        ? page
-        : 1;
+    const pageNumber = Number.isInteger(page) && page > 0 ? page : 1;
 
-    const limitNumber =
-      Number.isInteger(limit) && limit > 0
-        ? Math.min(100, limit)
-        : 20;
+    const limitNumber = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 20;
 
-    const skip =
-      (pageNumber - 1) * limitNumber;
+    const skip = (pageNumber - 1) * limitNumber;
 
     if (!Number.isSafeInteger(skip)) {
-      throw new HttpError(
-        400,
-        "Invalid pagination"
-      );
+      throw new HttpError(400, "Invalid pagination");
     }
 
     // Mandatory owner scope.
@@ -2312,8 +2841,7 @@ class FamilyTreeService {
         throw new Error("Invalid family member ID");
       }
 
-      filter.familyMemberId =
-        new Types.ObjectId(familyMemberId);
+      filter.familyMemberId = new Types.ObjectId(familyMemberId);
     }
 
     // Existing performed-by filter.
@@ -2322,8 +2850,7 @@ class FamilyTreeService {
         throw new Error("Invalid performed-by user ID");
       }
 
-      filter.performedBy =
-        new Types.ObjectId(performedBy);
+      filter.performedBy = new Types.ObjectId(performedBy);
     }
 
     // Existing booking filter.
@@ -2332,53 +2859,33 @@ class FamilyTreeService {
         throw new Error("Invalid booking ID");
       }
 
-      filter.bookingId =
-        new Types.ObjectId(bookingId);
+      filter.bookingId = new Types.ObjectId(bookingId);
     }
 
     // Apply search without replacing existing filters.
-    const searchFilter =
-      await this.buildActivitySearchFilter(
-        filter,
-        searchTerm
-      );
+    const searchFilter = await this.buildActivitySearchFilter(filter, searchTerm);
 
     if (searchFilter) {
-      filter.$and = [
-        searchFilter,
-      ];
+      filter.$and = [searchFilter];
     }
 
-    const [activities, totalActivities] =
-      await Promise.all([
+    const [activities, totalActivities] = await Promise.all([
+      FamilyTreeActivity.find(filter)
+        .populate("familyMemberId", "fullName relation gender lifeStatus profileImage isDeleted")
+        .populate("performedBy", "fullName role userReference profileImage")
+        .populate("bookingId", "bookingReference status")
+        .sort({
+          createdAt: -1,
+          _id: -1,
+        })
+        .skip(skip)
+        .limit(limitNumber)
+        .lean(),
 
-        FamilyTreeActivity.find(filter)
-          .populate(
-            "familyMemberId",
-            "fullName relation gender lifeStatus profileImage isDeleted"
-          )
-          .populate(
-            "performedBy",
-            "fullName role userReference profileImage"
-          )
-          .populate(
-            "bookingId",
-            "bookingReference status"
-          )
-          .sort({
-            createdAt: -1,
-            _id: -1,
-          })
-          .skip(skip)
-          .limit(limitNumber)
-          .lean(),
+      FamilyTreeActivity.countDocuments(filter),
+    ]);
 
-        FamilyTreeActivity.countDocuments(filter),
-
-      ]);
-
-    const totalPages =
-      Math.ceil(totalActivities / limitNumber);
+    const totalPages = Math.ceil(totalActivities / limitNumber);
 
     return {
       activities,
@@ -2397,9 +2904,8 @@ class FamilyTreeService {
   static async getFamilyMemberActivities(
     ownerId: string,
     familyMemberId: string,
-    query: GetFamilyMemberActivitiesQuery
+    query: GetFamilyMemberActivitiesQuery,
   ) {
-
     if (!Types.ObjectId.isValid(ownerId)) {
       throw new Error("Invalid family tree owner ID");
     }
@@ -2408,37 +2914,21 @@ class FamilyTreeService {
       throw new Error("Invalid family member ID");
     }
 
-    const {
-      searchTerm,
-      page = 1,
-      limit = 20,
-    } = query;
+    const { searchTerm, page = 1, limit = 20 } = query;
 
-    const pageNumber =
-      Number.isInteger(page) && page > 0
-        ? page
-        : 1;
+    const pageNumber = Number.isInteger(page) && page > 0 ? page : 1;
 
-    const limitNumber =
-      Number.isInteger(limit) && limit > 0
-        ? Math.min(100, limit)
-        : 20;
+    const limitNumber = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 20;
 
-    const skip =
-      (pageNumber - 1) * limitNumber;
+    const skip = (pageNumber - 1) * limitNumber;
 
     if (!Number.isSafeInteger(skip)) {
-      throw new HttpError(
-        400,
-        "Invalid pagination"
-      );
+      throw new HttpError(400, "Invalid pagination");
     }
 
-    const ownerObjectId =
-      new Types.ObjectId(ownerId);
+    const ownerObjectId = new Types.ObjectId(ownerId);
 
-    const familyMemberObjectId =
-      new Types.ObjectId(familyMemberId);
+    const familyMemberObjectId = new Types.ObjectId(familyMemberId);
 
     // IMPORTANT:
     // Deleted members must retain their audit history.
@@ -2447,9 +2937,7 @@ class FamilyTreeService {
       _id: familyMemberObjectId,
       ownerId: ownerObjectId,
     })
-      .select(
-        "fullName relation gender lifeStatus profileImage isDeleted deletedAt deletionReason"
-      )
+      .select("fullName relation gender lifeStatus profileImage isDeleted deletedAt deletionReason")
       .lean();
 
     if (!familyMember) {
@@ -2463,44 +2951,28 @@ class FamilyTreeService {
     };
 
     // Apply search only within this member's history.
-    const searchFilter =
-      await this.buildActivitySearchFilter(
-        filter,
-        searchTerm
-      );
+    const searchFilter = await this.buildActivitySearchFilter(filter, searchTerm);
 
     if (searchFilter) {
-      filter.$and = [
-        searchFilter,
-      ];
+      filter.$and = [searchFilter];
     }
 
-    const [activities, totalActivities] =
-      await Promise.all([
+    const [activities, totalActivities] = await Promise.all([
+      FamilyTreeActivity.find(filter)
+        .populate("performedBy", "fullName role userReference profileImage")
+        .populate("bookingId", "bookingReference status")
+        .sort({
+          createdAt: -1,
+          _id: -1,
+        })
+        .skip(skip)
+        .limit(limitNumber)
+        .lean(),
 
-        FamilyTreeActivity.find(filter)
-          .populate(
-            "performedBy",
-            "fullName role userReference profileImage"
-          )
-          .populate(
-            "bookingId",
-            "bookingReference status"
-          )
-          .sort({
-            createdAt: -1,
-            _id: -1,
-          })
-          .skip(skip)
-          .limit(limitNumber)
-          .lean(),
+      FamilyTreeActivity.countDocuments(filter),
+    ]);
 
-        FamilyTreeActivity.countDocuments(filter),
-
-      ]);
-
-    const totalPages =
-      Math.ceil(totalActivities / limitNumber);
+    const totalPages = Math.ceil(totalActivities / limitNumber);
 
     return {
       familyMember,
@@ -2517,7 +2989,11 @@ class FamilyTreeService {
     };
   }
 
-  private static async assertParentWasNotReplaced(context: FamilyTreeActorContext, member: IFamilyMember, session: ClientSession): Promise<void> {
+  private static async assertParentWasNotReplaced(
+    context: FamilyTreeActorContext,
+    member: IFamilyMember,
+    session: ClientSession,
+  ): Promise<void> {
     const ownerId = new Types.ObjectId(context.ownerId);
     const memberId = member._id.toString();
 
@@ -2533,7 +3009,7 @@ class FamilyTreeService {
       .lean();
 
     for (const replacement of replacements) {
-      const metadata = replacement.metadata as { relationship?: string; } | undefined;
+      const metadata = replacement.metadata as { relationship?: string } | undefined;
       const relationship = metadata?.relationship;
 
       if (relationship !== "FATHER" && relationship !== "MOTHER") {
@@ -2551,12 +3027,18 @@ class FamilyTreeService {
 
       const currentParentId = relationship === "FATHER" ? child.fatherId : child.motherId;
       if (currentParentId?.toString() !== memberId) {
-        throw new Error(`Cannot restore ${member.fullName} because the original parent relationship has been replaced`);
+        throw new Error(
+          `Cannot restore ${member.fullName} because the original parent relationship has been replaced`,
+        );
       }
     }
   }
 
-  private static async assertCanRestoreFamilyMember(context: FamilyTreeActorContext, member: IFamilyMember, session: ClientSession): Promise<void> {
+  private static async assertCanRestoreFamilyMember(
+    context: FamilyTreeActorContext,
+    member: IFamilyMember,
+    session: ClientSession,
+  ): Promise<void> {
     if (!member.isDeleted) {
       throw new Error("Family member is not deleted");
     }
@@ -2567,9 +3049,7 @@ class FamilyTreeService {
 
     // Include deleted members because they may still represent structural connections in the tree.
     const members = await FamilyMember.find({ ownerId })
-      .select(
-        "_id relation gender fatherId motherId spouseIds isDeleted",
-      )
+      .select("_id relation gender fatherId motherId spouseIds isDeleted")
       .session(session)
       .lean();
 
@@ -2621,7 +3101,9 @@ class FamilyTreeService {
       const parent = memberMap.get(parentId);
 
       if (!parent) {
-        throw new Error(`Cannot restore member because the ${reference.label} reference is invalid`);
+        throw new Error(
+          `Cannot restore member because the ${reference.label} reference is invalid`,
+        );
       }
 
       if (parent.gender && parent.gender !== reference.gender) {
@@ -2679,11 +3161,14 @@ class FamilyTreeService {
         continue;
       }
 
-      const hasIncomingSpouseLink =
-        relatedMember.spouseIds.some((id) => id.toString() === memberId);
+      const hasIncomingSpouseLink = relatedMember.spouseIds.some(
+        (id) => id.toString() === memberId,
+      );
 
       if (hasIncomingSpouseLink && !spouseIds.has(relatedMemberId)) {
-        throw new Error("Cannot restore member because an incoming spouse relationship is inconsistent");
+        throw new Error(
+          "Cannot restore member because an incoming spouse relationship is inconsistent",
+        );
       }
     }
 
@@ -2723,18 +3208,25 @@ class FamilyTreeService {
     visitAncestor(memberId);
   }
 
-  static async restoreFamilyMember(context: FamilyTreeActorContext, familyMemberId: string, reason?: string) {
+  static async restoreFamilyMember(
+    context: FamilyTreeActorContext,
+    familyMemberId: string,
+    reason?: string,
+  ) {
     const { ownerId, actorId } = context;
     FamilyTreeService.validateContext(context);
     await FamilyTreeService.assertCurrentDelegation(context);
-    if (context.delegatedCustomerId) throw new Error("Not authorized to restore through delegated access");
+    if (context.delegatedCustomerId)
+      throw new Error("Not authorized to restore through delegated access");
 
     const isJoinedUser = FamilyTreeMemberAccessService.isJoinedUser(context);
     if (!isJoinedUser) {
       await FamilyTreeMemberAccessService.assertOwnerOnly(context);
     }
 
-    if (!Types.ObjectId.isValid(familyMemberId)) { throw new Error("Invalid family member ID"); }
+    if (!Types.ObjectId.isValid(familyMemberId)) {
+      throw new Error("Invalid family member ID");
+    }
 
     const session = await mongoose.startSession();
 
@@ -2742,15 +3234,29 @@ class FamilyTreeService {
       let restoredMember: Awaited<ReturnType<typeof FamilyMember.findOne>> | null = null;
 
       await session.withTransaction(async () => {
-        const member = await FamilyMember.findOne({ _id: new Types.ObjectId(familyMemberId), ownerId: new Types.ObjectId(ownerId) }).session(session);
-        if (!member) { throw new Error("Family member not found"); }
+        const member = await FamilyMember.findOne({
+          _id: new Types.ObjectId(familyMemberId),
+          ownerId: new Types.ObjectId(ownerId),
+        }).session(session);
+        if (!member) {
+          throw new Error("Family member not found");
+        }
 
         if (isJoinedUser) {
-          await FamilyTreeMemberAccessService.assertCanRestoreBranchMember(context, member, session);
+          await FamilyTreeMemberAccessService.assertCanRestoreBranchMember(
+            context,
+            member,
+            session,
+          );
         }
 
         await FamilyTreeService.assertCanRestoreFamilyMember(context, member, session);
-        const previousDeletionState = { isDeleted: member.isDeleted, deletedAt: member.deletedAt ?? null, deletedBy: member.deletedBy ?? null, deletionReason: member.deletionReason ?? null };
+        const previousDeletionState = {
+          isDeleted: member.isDeleted,
+          deletedAt: member.deletedAt ?? null,
+          deletedBy: member.deletedBy ?? null,
+          deletionReason: member.deletionReason ?? null,
+        };
 
         member.isDeleted = false;
         member.deletedAt = null;
@@ -2768,7 +3274,11 @@ class FamilyTreeService {
             { field: "isDeleted", oldValue: previousDeletionState.isDeleted, newValue: false },
             { field: "deletedAt", oldValue: previousDeletionState.deletedAt, newValue: null },
             { field: "deletedBy", oldValue: previousDeletionState.deletedBy, newValue: null },
-            { field: "deletionReason", oldValue: previousDeletionState.deletionReason, newValue: null },
+            {
+              field: "deletionReason",
+              oldValue: previousDeletionState.deletionReason,
+              newValue: null,
+            },
           ],
           session,
           {
@@ -2800,18 +3310,26 @@ class FamilyTreeService {
           .populate("createdBy", "fullName role profileImage")
           .populate("updatedBy", "fullName role profileImage")
           .populate({
-            path: "fatherId", select: "fullName relation gender lifeStatus profileImage", match: { isDeleted: false },
+            path: "fatherId",
+            select: "fullName relation gender lifeStatus profileImage",
+            match: { isDeleted: false },
           })
           .populate({
-            path: "motherId", select: "fullName relation gender lifeStatus profileImage", match: { isDeleted: false },
+            path: "motherId",
+            select: "fullName relation gender lifeStatus profileImage",
+            match: { isDeleted: false },
           })
           .populate({
-            path: "spouseIds", select: "fullName relation gender lifeStatus profileImage", match: { isDeleted: false },
+            path: "spouseIds",
+            select: "fullName relation gender lifeStatus profileImage",
+            match: { isDeleted: false },
           })
           .session(session);
       });
 
-      if (!restoredMember) { throw new Error("Failed to restore family member"); }
+      if (!restoredMember) {
+        throw new Error("Failed to restore family member");
+      }
 
       await this.invalidateFamilyTreeCache(ownerId);
       return restoredMember;
@@ -2821,115 +3339,173 @@ class FamilyTreeService {
   }
 
   static async exportFamilyMembersToCsv(ownerId: string, memberIds: string[]) {
-    if (
-      typeof ownerId !== "string" ||
-      !/^[a-fA-F0-9]{24}$/.test(ownerId)
-    ) {
-      throw new Error(
-        "Invalid family tree owner ID"
-      );
+    if (typeof ownerId !== "string" || !/^[a-fA-F0-9]{24}$/.test(ownerId)) {
+      throw new Error("Invalid family tree owner ID");
     }
 
-    if (
-      !Array.isArray(memberIds) ||
-      memberIds.length === 0
-    ) {
-      throw new Error(
-        "At least one family member ID is required"
-      );
+    if (!Array.isArray(memberIds) || memberIds.length === 0) {
+      throw new Error("At least one family member ID is required");
     }
 
     if (memberIds.length > 1000) {
-      throw new Error(
-        "A maximum of 1000 family members can be exported at once"
-      );
+      throw new Error("A maximum of 1000 family members can be exported at once");
     }
 
     if (
       memberIds.some(
-        memberId =>
-          typeof memberId !== "string" ||
-          !/^[a-fA-F0-9]{24}$/.test(memberId)
+        (memberId) => typeof memberId !== "string" || !/^[a-fA-F0-9]{24}$/.test(memberId),
       )
     ) {
-      throw new Error(
-        "Invalid family member ID"
-      );
+      throw new Error("Invalid family member ID");
     }
 
-    const uniqueMemberIds = [
-      ...new Set(
-        memberIds.map(
-          memberId => memberId.toLowerCase()
-        )
-      ),
-    ];
+    const uniqueMemberIds = [...new Set(memberIds.map((memberId) => memberId.toLowerCase()))];
 
     const ownerObjectId = new Types.ObjectId(ownerId);
     const memberObjectIds = uniqueMemberIds.map((memberId) => new Types.ObjectId(memberId));
 
     // IMPORTANT: ownerId is included in the query. Therefore even if a caller somehow provides another user's valid family-member ObjectId, that member cannot be exported.
-    const members = await FamilyMember.find({ _id: { $in: memberObjectIds }, ownerId: ownerObjectId, isDeleted: false })
-      .select(["fullName", "relation", "gender", "dob", "lifeStatus", "dateOfDeath", "fatherId", "motherId", "spouseIds", "nativeVillage", "state", "district", "caste", "gotra", "designatedPandit", "visitors", "profileImage", "notes", "source", "sourceBookingId", "sourceBookingReference", "createdBy", "updatedBy", "createdAt", "updatedAt",]
-        .join(" "),
+    const members = await FamilyMember.find({
+      _id: { $in: memberObjectIds },
+      ownerId: ownerObjectId,
+      isDeleted: false,
+    })
+      .select(
+        [
+          "fullName",
+          "relation",
+          "gender",
+          "dob",
+          "lifeStatus",
+          "dateOfDeath",
+          "fatherId",
+          "motherId",
+          "spouseIds",
+          "nativeVillage",
+          "state",
+          "district",
+          "caste",
+          "gotra",
+          "designatedPandit",
+          "visitors",
+          "profileImage",
+          "notes",
+          "source",
+          "sourceBookingId",
+          "sourceBookingReference",
+          "createdBy",
+          "updatedBy",
+          "createdAt",
+          "updatedAt",
+        ].join(" "),
       )
-      .populate({ path: "fatherId", select: "fullName relation", match: { isDeleted: false, ownerId: ownerObjectId } })
-      .populate({ path: "motherId", select: "fullName relation", match: { isDeleted: false, ownerId: ownerObjectId } })
-      .populate({ path: "spouseIds", select: "fullName relation", match: { isDeleted: false, ownerId: ownerObjectId } })
+      .populate({
+        path: "fatherId",
+        select: "fullName relation",
+        match: { isDeleted: false, ownerId: ownerObjectId },
+      })
+      .populate({
+        path: "motherId",
+        select: "fullName relation",
+        match: { isDeleted: false, ownerId: ownerObjectId },
+      })
+      .populate({
+        path: "spouseIds",
+        select: "fullName relation",
+        match: { isDeleted: false, ownerId: ownerObjectId },
+      })
       .populate({ path: "createdBy", select: "fullName role userReference" })
       .populate({ path: "updatedBy", select: "fullName role userReference" })
       .lean();
 
-    if (members.length !== uniqueMemberIds.length) { throw new Error("One or more family members not found for export"); }
+    if (members.length !== uniqueMemberIds.length) {
+      throw new Error("One or more family members not found for export");
+    }
 
     // Keep CSV rows in the same order as IDs received from frontend.
-    const memberMap = new Map(
-      members.map(member => [
-        member._id.toString(),
-        member,
-      ])
-    );
+    const memberMap = new Map(members.map((member) => [member._id.toString(), member]));
 
-    const orderedMembers = uniqueMemberIds.map(
-      memberId => {
-        const member = memberMap.get(memberId);
+    const orderedMembers = uniqueMemberIds.map((memberId) => {
+      const member = memberMap.get(memberId);
 
-        if (!member) {
-          throw new Error(
-            "One or more family members not found for export"
-          );
-        }
-
-        return member;
+      if (!member) {
+        throw new Error("One or more family members not found for export");
       }
-    );
+
+      return member;
+    });
 
     const formatDate = (value: Date | string | null | undefined): string => {
-      if (!value) { return ""; }
+      if (!value) {
+        return "";
+      }
 
       const date = new Date(value);
-      if (Number.isNaN(date.getTime())) { return ""; }
+      if (Number.isNaN(date.getTime())) {
+        return "";
+      }
 
       return date.toISOString();
     };
 
     const getPopulatedName = (value: unknown): string => {
-      if (!value || typeof value !== "object") { return ""; }
-      if ("fullName" in value && typeof value.fullName === "string") { return value.fullName; }
+      if (!value || typeof value !== "object") {
+        return "";
+      }
+      if ("fullName" in value && typeof value.fullName === "string") {
+        return value.fullName;
+      }
       return "";
     };
 
     const getActorName = (value: unknown): string => {
-      if (!value || typeof value !== "object") { return ""; }
-      if ("fullName" in value && typeof value.fullName === "string") { return value.fullName; }
+      if (!value || typeof value !== "object") {
+        return "";
+      }
+      if ("fullName" in value && typeof value.fullName === "string") {
+        return value.fullName;
+      }
       return "";
     };
 
-    const headers = ["Member ID", "Full Name", "Relation", "Gender", "Date Of Birth", "Life Status", "Date Of Death", "Father", "Mother", "Spouses", "Native Village", "State", "District", "Caste", "Gotra", "Designated Pandit", "Visitors", "Profile Image", "Notes", "Source", "Booking Reference", "Created By", "Updated By", "Created At", "Updated At",];
+    const headers = [
+      "Member ID",
+      "Full Name",
+      "Relation",
+      "Gender",
+      "Date Of Birth",
+      "Life Status",
+      "Date Of Death",
+      "Father",
+      "Mother",
+      "Spouses",
+      "Native Village",
+      "State",
+      "District",
+      "Caste",
+      "Gotra",
+      "Designated Pandit",
+      "Visitors",
+      "Profile Image",
+      "Notes",
+      "Source",
+      "Booking Reference",
+      "Created By",
+      "Updated By",
+      "Created At",
+      "Updated At",
+    ];
 
     const rows = orderedMembers.map((member) => {
-      const spouseNames = Array.isArray(member.spouseIds) ? member.spouseIds.map((spouse) => getPopulatedName(spouse)).filter(Boolean).join(" | ") : "";
-      const visitors = Array.isArray(member.visitors) ? member.visitors.filter(Boolean).join(" | ") : "";
+      const spouseNames = Array.isArray(member.spouseIds)
+        ? member.spouseIds
+            .map((spouse) => getPopulatedName(spouse))
+            .filter(Boolean)
+            .join(" | ")
+        : "";
+      const visitors = Array.isArray(member.visitors)
+        ? member.visitors.filter(Boolean).join(" | ")
+        : "";
 
       return [
         member._id.toString(),
@@ -2958,15 +3534,12 @@ class FamilyTreeService {
         formatDate(member.createdAt),
         formatDate(member.updatedAt),
       ];
-    },
-    );
+    });
 
     const csv = [
       headers.map(escapeCsv).join(","),
 
-      ...rows.map(
-        row => row.map(escapeCsv).join(",")
-      ),
+      ...rows.map((row) => row.map(escapeCsv).join(",")),
     ].join("\r\n");
 
     return {

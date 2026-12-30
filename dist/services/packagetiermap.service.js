@@ -31,7 +31,7 @@ export class PackageTierMapService {
             return [];
         }
         const normalizedServiceIds = services.map((service) => service.serviceId?.toString());
-        const uniqueServiceIds = [...new Set(normalizedServiceIds),];
+        const uniqueServiceIds = [...new Set(normalizedServiceIds)];
         if (uniqueServiceIds.length !== normalizedServiceIds.length) {
             throw new Error("Duplicate serviceId is not allowed");
         }
@@ -41,7 +41,12 @@ export class PackageTierMapService {
             }
             return new Types.ObjectId(serviceId);
         });
-        let serviceQuery = Service.find({ _id: { $in: objectIds }, isActive: true, isComplete: true, "tiers.tierId": new Types.ObjectId(tierId) }).select("_id name");
+        let serviceQuery = Service.find({
+            _id: { $in: objectIds },
+            isActive: true,
+            isComplete: true,
+            "tiers.tierId": new Types.ObjectId(tierId),
+        }).select("_id name");
         if (session) {
             serviceQuery = serviceQuery.session(session);
         }
@@ -49,7 +54,7 @@ export class PackageTierMapService {
         if (dbServices.length !== objectIds.length) {
             throw new Error("One or more services are invalid, inactive, incomplete, or do not support this tier");
         }
-        const serviceMap = new Map(dbServices.map((service) => [service._id.toString(), service,]));
+        const serviceMap = new Map(dbServices.map((service) => [service._id.toString(), service]));
         return services.map((service) => {
             const serviceId = service.serviceId.toString();
             const dbService = serviceMap.get(serviceId);
@@ -61,7 +66,12 @@ export class PackageTierMapService {
             if (isRequired && isRelated) {
                 throw new Error(`${dbService.name} cannot be both required and related`);
             }
-            return { serviceId: new Types.ObjectId(serviceId), name: dbService.name, isRequired, isRelated };
+            return {
+                serviceId: new Types.ObjectId(serviceId),
+                name: dbService.name,
+                isRequired,
+                isRelated,
+            };
         });
     }
     static async validatePackageTier(packageId, tierId, session) {
@@ -79,7 +89,9 @@ export class PackageTierMapService {
         if (!pkg) {
             throw new Error("Package not found");
         }
-        const tierExists = pkg.tiers.filter((tier) => tier?.tierId).some((tier) => tier.tierId.toString() === tierId);
+        const tierExists = pkg.tiers
+            .filter((tier) => tier?.tierId)
+            .some((tier) => tier.tierId.toString() === tierId);
         if (!tierExists) {
             throw new Error("Tier does not belong to package");
         }
@@ -93,7 +105,10 @@ export class PackageTierMapService {
             await session.withTransaction(async () => {
                 await this.validatePackageTier(packageId, tierId, session);
                 const formattedServices = await this.validateAndFormatServices(services, tierId, session);
-                const existing = await PackageTierMap.findOne({ packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) }).session(session);
+                const existing = await PackageTierMap.findOne({
+                    packageId: new Types.ObjectId(packageId),
+                    tierId: new Types.ObjectId(tierId),
+                }).session(session);
                 // Mapping doesn't exist yet.
                 if (!existing) {
                     const created = await PackageTierMap.create([
@@ -132,7 +147,7 @@ export class PackageTierMapService {
                     for (const service of formattedServices) {
                         mergedServices.set(service.serviceId.toString(), service);
                     }
-                    existing.services = [...mergedServices.values(),];
+                    existing.services = [...mergedServices.values()];
                     const saved = await existing.save({ session });
                     result = {
                         packageId: saved.packageId,
@@ -156,7 +171,9 @@ export class PackageTierMapService {
         await this.invalidatePackageTierMapCache(packageId);
         return {
             success: true,
-            message: services.length === 0 ? "No package tier services required updating" : "Package tier services updated successfully",
+            message: services.length === 0
+                ? "No package tier services required updating"
+                : "Package tier services updated successfully",
             data: result,
         };
     }
@@ -171,9 +188,16 @@ export class PackageTierMapService {
                 const formattedServices = await this.validateAndFormatServices(services, tierId, session);
                 const mapping = await PackageTierMap.findOneAndUpdate({ packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) }, {
                     $set: { services: formattedServices },
-                    $setOnInsert: { packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) },
+                    $setOnInsert: {
+                        packageId: new Types.ObjectId(packageId),
+                        tierId: new Types.ObjectId(tierId),
+                    },
                 }, {
-                    upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true, session,
+                    upsert: true,
+                    new: true,
+                    runValidators: true,
+                    setDefaultsOnInsert: true,
+                    session,
                 });
                 if (!mapping) {
                     throw new Error("Unable to replace package tier mapping");
@@ -198,7 +222,9 @@ export class PackageTierMapService {
         await this.invalidatePackageTierMapCache(packageId);
         return {
             success: true,
-            message: services.length === 0 ? "Package tier services cleared successfully" : "Package tier services replaced successfully",
+            message: services.length === 0
+                ? "Package tier services cleared successfully"
+                : "Package tier services replaced successfully",
             data: result,
         };
     }
@@ -242,11 +268,20 @@ export class PackageTierMapService {
             await session.withTransaction(async () => {
                 await this.validatePackageTier(packageId, tierId, session);
                 // The mapped service must still be globally available.
-                const service = await Service.findOne({ _id: new Types.ObjectId(serviceId), isActive: true, isComplete: true }).session(session).select("_id name");
+                const service = await Service.findOne({
+                    _id: new Types.ObjectId(serviceId),
+                    isActive: true,
+                    isComplete: true,
+                })
+                    .session(session)
+                    .select("_id name");
                 if (!service) {
                     throw new Error("Service is invalid, inactive, or incomplete");
                 }
-                const mapping = await PackageTierMap.findOne({ packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) }).session(session);
+                const mapping = await PackageTierMap.findOne({
+                    packageId: new Types.ObjectId(packageId),
+                    tierId: new Types.ObjectId(tierId),
+                }).session(session);
                 if (!mapping) {
                     throw new Error("Service mapping not found");
                 }

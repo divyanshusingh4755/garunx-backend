@@ -56,7 +56,8 @@ app.use(
  * The webhook must remain before express.json().
  * Cashfree signature verification requires the original raw body.
  */
-app.post("/api/booking/webhooks/cashfree",
+app.post(
+  "/api/booking/webhooks/cashfree",
   express.raw({ type: "application/json" }),
   paymentWebhooks,
 );
@@ -126,18 +127,20 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction): voi
   }
 
   if (error instanceof Error) {
-    console.error(error.stack ?? error.message,);
+    console.error(error.stack ?? error.message);
   } else {
     console.error(error);
   }
 
-  const message = process.env.NODE_ENV === "production" && status === 500 ? "Internal server error" : errorMessage;
+  const message =
+    process.env.NODE_ENV === "production" && status === 500
+      ? "Internal server error"
+      : errorMessage;
 
   res.status(status).json({
     success: false,
     message,
   });
-},
-);
+});
 
 export default app;

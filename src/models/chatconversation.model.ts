@@ -37,14 +37,14 @@ const participantSchema = new Schema<IChatParticipant>(
     },
     lastDeliveredMessageId: {
       type: Schema.Types.ObjectId,
-      ref: "ChatMessage"
+      ref: "ChatMessage",
     },
     lastDeliveredAt: {
-      type: Date
+      type: Date,
     },
     lastReadMessageId: {
       type: Schema.Types.ObjectId,
-      ref: "ChatMessage"
+      ref: "ChatMessage",
     },
     lastReadAt: {
       type: Date,
@@ -84,4 +84,7 @@ const chatConversationSchema = new Schema<IChatConversation>(
 
 chatConversationSchema.index({ "participants.userId": 1 });
 
-export const ChatConversation = model<IChatConversation>("ChatConversation", chatConversationSchema);
+export const ChatConversation = model<IChatConversation>(
+  "ChatConversation",
+  chatConversationSchema,
+);

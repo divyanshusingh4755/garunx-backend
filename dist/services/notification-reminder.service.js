@@ -9,7 +9,7 @@ export class NotificationReminderService {
         const windowEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
         const bookings = await Booking.find({
             isDeleted: false,
-            status: { $in: ["CONFIRMED", "ASSIGNED",] },
+            status: { $in: ["CONFIRMED", "ASSIGNED"] },
             scheduledAt: { $gte: windowStart, $lte: windowEnd },
             userId: { $exists: true, $ne: null },
         }).select("_id userId bookingReference scheduledAt assignment.assignedCoordinatorId");
@@ -37,9 +37,13 @@ export class NotificationReminderService {
                 const coordinatorId = booking.assignment?.assignedCoordinatorId;
                 if (coordinatorId) {
                     const coordinatorResult = await NotificationService.createFromTemplate({
-                        recipientId: coordinatorId, recipientRole: Role.COORDINATOR,
+                        recipientId: coordinatorId,
+                        recipientRole: Role.COORDINATOR,
                         templateCode: "COORDINATOR_BOOKING_24_HOUR_REMINDER",
-                        variables: { bookingReference: booking.bookingReference, scheduledAt: booking.scheduledAt },
+                        variables: {
+                            bookingReference: booking.bookingReference,
+                            scheduledAt: booking.scheduledAt,
+                        },
                         referenceId: booking._id,
                         dedupeKey: `BOOKING:${booking._id}:COORDINATOR_24_HOUR_REMINDER:${coordinatorId}:${booking.scheduledAt.getTime()}`,
                         channels: { email: true, push: true },

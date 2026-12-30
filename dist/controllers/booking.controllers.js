@@ -5,7 +5,7 @@ import { HttpError } from "../utils/httpError.js";
 export const paymentWebhooks = async (req, res) => {
     try {
         await BookingService.process(req);
-        return res.status(200).json({ success: true, });
+        return res.status(200).json({ success: true });
     }
     catch (error) {
         console.error("Cashfree webhook error:", error);
@@ -22,7 +22,7 @@ export const retryPayment = async (req, res) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Unauthorized"
+                message: "Unauthorized",
             });
         }
         if (!bookingId) {
@@ -73,7 +73,7 @@ export const paymentStatus = async (req, res) => {
 };
 export const getAllBookings = async (req, res) => {
     try {
-        const { searchTerm, status, paymentStatus, userId, bookingReference, fromDate, toDate, limit, page, sortBy, sortOrder } = req.query;
+        const { searchTerm, status, paymentStatus, userId, bookingReference, fromDate, toDate, limit, page, sortBy, sortOrder, } = req.query;
         const result = await BookingService.findBookings({
             searchTerm: searchTerm,
             status: status,
@@ -236,7 +236,13 @@ export const rescheduleBooking = async (req, res) => {
                 message: "Reschedule reason is required",
             });
         }
-        const result = await BookingService.rescheduleBooking({ bookingId, scheduledAt, reason: reason.trim(), userId, role });
+        const result = await BookingService.rescheduleBooking({
+            bookingId,
+            scheduledAt,
+            reason: reason.trim(),
+            userId,
+            role,
+        });
         return res.status(200).json({
             success: true,
             message: result.message,
@@ -279,7 +285,7 @@ export const refundBooking = async (req, res) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Unauthorized"
+                message: "Unauthorized",
             });
         }
         const result = await BookingService.refundBooking(bookingId, Number(amount), reason, userId, req.get("Idempotency-Key") ?? "");
@@ -321,10 +327,8 @@ export const getMyBookings = async (req, res) => {
                 message: "Unauthorized",
             });
         }
-        const { status, page, limit, sortBy, sortOrder, searchTerm, } = req.query;
-        const normalizedSearchTerm = typeof searchTerm === "string"
-            ? searchTerm.trim()
-            : "";
+        const { status, page, limit, sortBy, sortOrder, searchTerm } = req.query;
+        const normalizedSearchTerm = typeof searchTerm === "string" ? searchTerm.trim() : "";
         const result = await BookingService.getMyBookings({
             userId,
             status: status,
@@ -369,7 +373,11 @@ export const getMyBookingById = async (req, res) => {
         });
     }
     catch (error) {
-        const status = error.message === "Booking not found" ? 404 : error.message === "You are not authorized to view this booking" ? 403 : 400;
+        const status = error.message === "Booking not found"
+            ? 404
+            : error.message === "You are not authorized to view this booking"
+                ? 403
+                : 400;
         return res.status(status).json({
             success: false,
             message: error.message,
@@ -420,14 +428,12 @@ export const getAvailableCoordinators = async (req, res) => {
             });
         }
         const result = await BookingService.getAvailableCoordinators(bookingId, userId, {
-            ...(typeof scheduledAt === "string" &&
-                scheduledAt.trim()
+            ...(typeof scheduledAt === "string" && scheduledAt.trim()
                 ? {
                     scheduledAt: scheduledAt.trim(),
                 }
                 : {}),
-            ...(typeof searchTerm === "string" &&
-                searchTerm.trim()
+            ...(typeof searchTerm === "string" && searchTerm.trim()
                 ? {
                     searchTerm: searchTerm.trim(),
                 }
@@ -579,7 +585,12 @@ export const requestReassignment = async (req, res) => {
             });
         }
         const requestedByRole = mapRoleToReassignmentRole(authenticatedRole);
-        const result = await BookingService.requestReassignment({ bookingId, requestedBy, requestedByRole, reason: reason.trim() });
+        const result = await BookingService.requestReassignment({
+            bookingId,
+            requestedBy,
+            requestedByRole,
+            reason: reason.trim(),
+        });
         return res.status(200).json({
             success: true,
             message: "Reassignment requested successfully",
@@ -603,7 +614,7 @@ export const getCoordinatorBookingList = async (req, res) => {
                 message: "Unauthorized",
             });
         }
-        const { view, status, page, limit, sortBy, sortOrder, searchTerm, } = req.query;
+        const { view, status, page, limit, sortBy, sortOrder, searchTerm } = req.query;
         const normalizedView = String(view ?? "")
             .trim()
             .toUpperCase();
@@ -613,9 +624,7 @@ export const getCoordinatorBookingList = async (req, res) => {
                 message: "Invalid view. Allowed values are REQUESTS and BOOKINGS",
             });
         }
-        const normalizedSearchTerm = typeof searchTerm === "string"
-            ? searchTerm.trim()
-            : "";
+        const normalizedSearchTerm = typeof searchTerm === "string" ? searchTerm.trim() : "";
         const normalizedSortOrder = sortOrder === "asc" || sortOrder === "desc"
             ? sortOrder
             : normalizedView === "REQUESTS"
@@ -631,12 +640,8 @@ export const getCoordinatorBookingList = async (req, res) => {
                 status.trim() && {
                 status: status.trim(),
             }),
-            page: typeof page === "string"
-                ? Number(page)
-                : 1,
-            limit: typeof limit === "string"
-                ? Number(limit)
-                : 20,
+            page: typeof page === "string" ? Number(page) : 1,
+            limit: typeof limit === "string" ? Number(limit) : 20,
             ...(typeof sortBy === "string" &&
                 sortBy.trim() && {
                 sortBy: sortBy.trim(),
@@ -658,8 +663,7 @@ export const getCoordinatorBookingList = async (req, res) => {
     catch (error) {
         return res.status(400).json({
             success: false,
-            message: error.message ||
-                "Failed to fetch coordinator booking list",
+            message: error.message || "Failed to fetch coordinator booking list",
         });
     }
 };
@@ -784,7 +788,11 @@ export const verifyBookingOtp = async (req, res) => {
                 message: "Valid booking ID is required",
             });
         }
-        const result = await BookingService.verifyBookingOtp({ bookingId, otp: String(otp), verifiedBy });
+        const result = await BookingService.verifyBookingOtp({
+            bookingId,
+            otp: String(otp),
+            verifiedBy,
+        });
         return res.status(200).json({
             success: true,
             message: "Booking OTP verified successfully",
@@ -871,7 +879,12 @@ export const completeBookingService = async (req, res) => {
                 message: "Valid execution ID is required",
             });
         }
-        const result = await BookingService.completeBookingService({ bookingId, executionId, completedBy, notes });
+        const result = await BookingService.completeBookingService({
+            bookingId,
+            executionId,
+            completedBy,
+            notes,
+        });
         return res.status(200).json({
             success: true,
             message: "Service execution completed",
@@ -922,7 +935,12 @@ export const skipBookingService = async (req, res) => {
                 message: "Skip reason is required",
             });
         }
-        const result = await BookingService.skipBookingService({ bookingId, executionId, skippedBy, reason: reason.trim() });
+        const result = await BookingService.skipBookingService({
+            bookingId,
+            executionId,
+            skippedBy,
+            reason: reason.trim(),
+        });
         return res.status(200).json({
             success: true,
             message: "Service execution skipped",
@@ -966,7 +984,12 @@ export const addBookingMilestone = async (req, res) => {
                 message: "Valid booking ID is required",
             });
         }
-        const result = await BookingService.addBookingMilestone({ bookingId, code, notes, completedBy });
+        const result = await BookingService.addBookingMilestone({
+            bookingId,
+            code,
+            notes,
+            completedBy,
+        });
         return res.status(200).json({
             success: true,
             message: "Booking milestone completed",
@@ -1004,7 +1027,12 @@ export const completeBookingExecution = async (req, res) => {
                 message: "At least one completion proof is required",
             });
         }
-        const result = await BookingService.completeBookingExecution({ bookingId, completedBy, notes, proofUrls });
+        const result = await BookingService.completeBookingExecution({
+            bookingId,
+            completedBy,
+            notes,
+            proofUrls,
+        });
         return res.status(200).json({
             success: true,
             message: "Booking completed successfully",
@@ -1065,7 +1093,11 @@ export const getBookingInvoice = async (req, res) => {
                 message: "Booking ID is required",
             });
         }
-        const result = await BookingService.getBookingInvoice({ bookingId: String(bookingId), requestedBy: userId, requestedByRole: role });
+        const result = await BookingService.getBookingInvoice({
+            bookingId: String(bookingId),
+            requestedBy: userId,
+            requestedByRole: role,
+        });
         return res.status(200).json({
             success: true,
             data: result,
@@ -1106,30 +1138,31 @@ export const exportBookingsCsv = async (req, res) => {
         return res.status(200).send(`\uFEFF${result.csv}`);
     }
     catch (error) {
-        const status = typeof error?.statusCode === "number" ? error.statusCode : error?.message === "No bookings found for export" ? 404 : 400;
-        return res.status(status).json({ success: false, message: error.message || "Failed to export bookings" });
+        const status = typeof error?.statusCode === "number"
+            ? error.statusCode
+            : error?.message === "No bookings found for export"
+                ? 404
+                : 400;
+        return res
+            .status(status)
+            .json({ success: false, message: error.message || "Failed to export bookings" });
     }
 };
 export const exportBookingPaymentsCsv = async (req, res) => {
     try {
         const { bookingIds } = req.body;
-        const result = await BookingService
-            .exportBookingPaymentsToCsv(bookingIds);
+        const result = await BookingService.exportBookingPaymentsToCsv(bookingIds);
         const date = new Date().toISOString().slice(0, 10);
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="booking-payments-${date}.csv"`);
         res.setHeader("Cache-Control", "private, no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("X-Export-Count", String(result.total));
-        return res
-            .status(200)
-            .send("\uFEFF" + result.csv);
+        return res.status(200).send("\uFEFF" + result.csv);
     }
     catch (error) {
         if (error instanceof HttpError) {
-            return res
-                .status(error.statusCode)
-                .json({
+            return res.status(error.statusCode).json({
                 success: false,
                 message: error.message,
             });
@@ -1150,7 +1183,9 @@ export const getCoordinatorSelectionConfig = async (req, res) => {
         });
     }
     catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to fetch coordinator selection configuration";
+        const message = error instanceof Error
+            ? error.message
+            : "Failed to fetch coordinator selection configuration";
         return res.status(500).json({
             success: false,
             message,
@@ -1166,8 +1201,18 @@ export const updateCoordinatorSelectionConfig = async (req, res) => {
                 message: "Unauthorized",
             });
         }
-        const { matchCaste, matchGotra, minRating, minCompletedBookings, autoAssignmentEnabled, sortBy, sortOrder, isActive } = req.body;
-        const result = await CoordinatorSelectionConfigService.updateConfig({ matchCaste, matchGotra, minRating, minCompletedBookings, autoAssignmentEnabled, sortBy, sortOrder, isActive, updatedBy: adminId });
+        const { matchCaste, matchGotra, minRating, minCompletedBookings, autoAssignmentEnabled, sortBy, sortOrder, isActive, } = req.body;
+        const result = await CoordinatorSelectionConfigService.updateConfig({
+            matchCaste,
+            matchGotra,
+            minRating,
+            minCompletedBookings,
+            autoAssignmentEnabled,
+            sortBy,
+            sortOrder,
+            isActive,
+            updatedBy: adminId,
+        });
         return res.status(200).json({
             success: true,
             message: "Coordinator selection configuration updated successfully",
@@ -1175,7 +1220,9 @@ export const updateCoordinatorSelectionConfig = async (req, res) => {
         });
     }
     catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to update coordinator selection configuration";
+        const message = error instanceof Error
+            ? error.message
+            : "Failed to update coordinator selection configuration";
         return res.status(400).json({
             success: false,
             message,

@@ -24,12 +24,14 @@ export const WITHDRAWAL_EVENT_CODES = {
     "WITHDRAWAL.CANCELLED": "WITHDRAWAL_CANCELLED",
 };
 export const FINANCIAL_EMAIL_CODES = new Set([
-    ...Object.values(WALLET_CODES), ...Object.keys(WITHDRAWAL_STATES),
+    ...Object.values(WALLET_CODES),
+    ...Object.keys(WITHDRAWAL_STATES),
 ]);
 export function walletTemplate(type, direction) {
     // Booking refunds already have PAYMENT_REFUNDED email. A withdrawal debit is handled
     // by WITHDRAWAL_PAID, not by a second wallet debit notification.
-    if (type === "BOOKING_REFUND" && direction === "CREDIT" || type === "WITHDRAWAL" && direction === "DEBIT")
+    if ((type === "BOOKING_REFUND" && direction === "CREDIT") ||
+        (type === "WITHDRAWAL" && direction === "DEBIT"))
         return null;
     if (!Object.hasOwn(WALLET_CODES, type))
         throw new Error("Unsupported wallet transaction type");
@@ -39,7 +41,9 @@ export function walletTemplate(type, direction) {
     return WALLET_CODES[type];
 }
 export function withdrawalState(code) {
-    return Object.hasOwn(WITHDRAWAL_STATES, code) ? WITHDRAWAL_STATES[code] : undefined;
+    return Object.hasOwn(WITHDRAWAL_STATES, code)
+        ? WITHDRAWAL_STATES[code]
+        : undefined;
 }
 export function formatWalletAmount(amount) {
     if (!Number.isFinite(amount) || amount <= 0)
@@ -49,8 +53,9 @@ export function formatWalletAmount(amount) {
 export function hasWithdrawalApproval(roles) {
     if (!Array.isArray(roles))
         return false;
-    return roles.some(role => role?.isActive === true &&
+    return roles.some((role) => role?.isActive === true &&
         ((role.isSystem === true && role.key === "SUPER_ADMIN") ||
-            (Array.isArray(role.permissions) && role.permissions.some((p) => p?.isActive === true && p.key === "wallet.withdrawal.approve"))));
+            (Array.isArray(role.permissions) &&
+                role.permissions.some((p) => p?.isActive === true && p.key === "wallet.withdrawal.approve"))));
 }
 //# sourceMappingURL=walletNotificationPolicy.js.map

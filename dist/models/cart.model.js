@@ -113,7 +113,7 @@ const selectedServiceSchema = new Schema({
     },
     components: {
         type: [selectedComponentSchema],
-        default: []
+        default: [],
     },
     name: {
         type: String,
@@ -330,7 +330,15 @@ const cartSchema = new Schema({
     },
     status: {
         type: String,
-        enum: ["ACTIVE", "SCHEDULED", "CHECKOUT_PENDING", "CHECKED_OUT", "EXPIRED", "CANCELLED", "DELETED"],
+        enum: [
+            "ACTIVE",
+            "SCHEDULED",
+            "CHECKOUT_PENDING",
+            "CHECKED_OUT",
+            "EXPIRED",
+            "CANCELLED",
+            "DELETED",
+        ],
         default: "ACTIVE",
         index: true,
     },
@@ -364,8 +372,11 @@ cartSchema.index({ userId: 1, status: 1 });
 cartSchema.index({ guestId: 1, status: 1 });
 cartSchema.index({ status: 1, checkoutExpiresAt: 1 });
 cartSchema.index({ createdAt: 1 }, {
-    expireAfterSeconds: 86400, partialFilterExpression: {
-        status: "ACTIVE", guestId: { $exists: true }, userId: { $exists: false },
+    expireAfterSeconds: 86400,
+    partialFilterExpression: {
+        status: "ACTIVE",
+        guestId: { $exists: true },
+        userId: { $exists: false },
     },
 });
 export const Cart = mongoose.model("Cart", cartSchema);

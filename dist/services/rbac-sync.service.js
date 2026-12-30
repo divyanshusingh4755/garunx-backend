@@ -8,8 +8,7 @@ const humanize = (value) => value
     .replace(/[_.-]/g, " ")
     .split(" ")
     .filter(Boolean)
-    .map(word => word.charAt(0).toUpperCase() +
-    word.slice(1))
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
 export class RbacSyncService {
     static async synchronize() {
@@ -17,7 +16,7 @@ export class RbacSyncService {
         if (capabilities.length !== CAPABILITIES.length) {
             throw new Error("Duplicate capabilities found in RBAC registry");
         }
-        if (capabilities.some(key => !/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/.test(key))) {
+        if (capabilities.some((key) => !/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/.test(key))) {
             throw new Error("Invalid capability key in RBAC registry");
         }
         const superAdminRole = await RbacRole.findOne({
@@ -56,11 +55,11 @@ export class RbacSyncService {
             .select("_id key isActive")
             .lean();
         const activePermissionIds = registeredPermissions
-            .filter(permission => permission.isActive)
-            .map(permission => permission._id);
+            .filter((permission) => permission.isActive)
+            .map((permission) => permission._id);
         const inactiveCapabilities = registeredPermissions
-            .filter(permission => !permission.isActive)
-            .map(permission => permission.key);
+            .filter((permission) => !permission.isActive)
+            .map((permission) => permission.key);
         const roleResult = await RbacRole.updateOne({
             _id: superAdminRole._id,
             key: "SUPER_ADMIN",
@@ -98,7 +97,7 @@ export class RbacSyncService {
             activePermissions: activePermissionIds.length,
             inactiveCapabilities,
             superAdminUpdated: roleResult.modifiedCount > 0,
-            customPermissions: customPermissions.map(permission => permission.key),
+            customPermissions: customPermissions.map((permission) => permission.key),
         };
     }
 }

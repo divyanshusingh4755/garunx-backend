@@ -7,10 +7,14 @@ type FaqUpdateData = Partial<
   Pick<IFAQ, "name" | "question" | "answer" | "faqType" | "displayOrder">
 >;
 
-const getErrorMessage = (error: unknown, fallback: string): string => { return error instanceof Error ? error.message : fallback; };
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  return error instanceof Error ? error.message : fallback;
+};
 
 const getErrorStatus = (error: unknown): number => {
-  if (error instanceof Error && error.message === "FAQ not found") { return 404; }
+  if (error instanceof Error && error.message === "FAQ not found") {
+    return 404;
+  }
   return 400;
 };
 
@@ -45,7 +49,14 @@ export const updateFaq = async (req: Request, res: Response) => {
     const { id } = req.params;
     const updateData: FaqUpdateData = {};
 
-    const allowedFields = ["name", "question", "answer", "faqType", "displayOrder", "isActive"] as const;
+    const allowedFields = [
+      "name",
+      "question",
+      "answer",
+      "faqType",
+      "displayOrder",
+      "isActive",
+    ] as const;
 
     for (const field of allowedFields) {
       if (Object.prototype.hasOwnProperty.call(req.body, field)) {

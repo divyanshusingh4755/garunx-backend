@@ -2,7 +2,7 @@ import { auditAdmin } from "../middleware/admin-audit.js";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
-import { createComponentItem, exportComponentItemsCsv, getAllComponentItems, getAllComponentItemsAdmin, getComponentItemById, getComponentItemByIdAdmin, updateComponentItem, updateComponentItemStatus } from "../controllers/componentItem.controllers.js";
+import { createComponentItem, exportComponentItemsCsv, getAllComponentItems, getAllComponentItemsAdmin, getComponentItemById, getComponentItemByIdAdmin, updateComponentItem, updateComponentItemStatus, } from "../controllers/componentItem.controllers.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { Role } from "../types/rbac.js";
 import { requirePermission } from "../middleware/rbac.js";
@@ -10,8 +10,17 @@ import { validate } from "../utils/validate.js";
 import { optionalSearchValidation } from "../utils/searchValidation.js";
 const router = Router();
 export const componentItemValidation = [
-    body("name").isString().withMessage("name must be a string").trim().notEmpty().withMessage("name is required"),
-    body("price").optional().isFloat({ min: 0 }).withMessage("price must be a non-negative number").toFloat(),
+    body("name")
+        .isString()
+        .withMessage("name must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("name is required"),
+    body("price")
+        .optional()
+        .isFloat({ min: 0 })
+        .withMessage("price must be a non-negative number")
+        .toFloat(),
     body("isActive").optional().isBoolean().withMessage("isActive must be boolean").toBoolean(),
     validate,
 ];
@@ -29,8 +38,18 @@ export const updateComponentItemValidation = [
         }
         return true;
     }),
-    body("name").optional().isString().withMessage("name must be a string").trim().notEmpty().withMessage("name cannot be empty"),
-    body("price").optional().isFloat({ min: 0 }).withMessage("price must be a non-negative number").toFloat(),
+    body("name")
+        .optional()
+        .isString()
+        .withMessage("name must be a string")
+        .trim()
+        .notEmpty()
+        .withMessage("name cannot be empty"),
+    body("price")
+        .optional()
+        .isFloat({ min: 0 })
+        .withMessage("price must be a non-negative number")
+        .toFloat(),
     validate,
 ];
 const componentItemIdValidation = [
@@ -39,26 +58,44 @@ const componentItemIdValidation = [
 ];
 const componentItemStatusValidation = [
     param("componentItemId").isMongoId().withMessage("Invalid component item ID"),
-    body("isActive").exists({ checkNull: true }).withMessage("isActive is required").isBoolean().withMessage("isActive must be boolean").toBoolean(),
+    body("isActive")
+        .exists({ checkNull: true })
+        .withMessage("isActive is required")
+        .isBoolean()
+        .withMessage("isActive must be boolean")
+        .toBoolean(),
     body("confirmed").optional().isBoolean().withMessage("confirmed must be boolean").toBoolean(),
     validate,
 ];
 const publicListValidation = [
     optionalSearchValidation("searchTerm", 100),
-    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100"),
+    query("limit")
+        .optional()
+        .isInt({ min: 1, max: 100 })
+        .withMessage("limit must be between 1 and 100"),
     query("page").optional().isInt({ min: 1 }).withMessage("page must be at least 1"),
-    query("sortBy").optional().isIn(["name", "price", "createdAt", "updatedAt", "relevance"]).withMessage("Invalid sortBy value"),
+    query("sortBy")
+        .optional()
+        .isIn(["name", "price", "createdAt", "updatedAt", "relevance"])
+        .withMessage("Invalid sortBy value"),
     query("sortOrder").optional().isIn(["asc", "desc"]).withMessage("sortOrder must be asc or desc"),
     validate,
 ];
 const adminListValidation = [
     ...publicListValidation.slice(0, -1),
-    query("isActive").optional().isIn(["true", "false"]).withMessage("isActive must be true or false"),
+    query("isActive")
+        .optional()
+        .isIn(["true", "false"])
+        .withMessage("isActive must be true or false"),
     validate,
 ];
 const exportComponentItemsValidation = [
-    body("componentItemIds").isArray({ min: 1, max: 1000 }).withMessage("componentItemIds must contain between 1 and 1000 component item IDs"),
-    body("componentItemIds.*").isMongoId().withMessage("Each componentItemId must be a valid MongoDB ID"),
+    body("componentItemIds")
+        .isArray({ min: 1, max: 1000 })
+        .withMessage("componentItemIds must contain between 1 and 1000 component item IDs"),
+    body("componentItemIds.*")
+        .isMongoId()
+        .withMessage("Each componentItemId must be a valid MongoDB ID"),
     validate,
 ];
 // PUBLIC

@@ -1,6 +1,9 @@
 import { NotificationTemplateService } from "../services/notification-template.service.js";
 const getStatusCode = (error) => {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+    if (typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === 11000) {
         return 409;
     }
     if (!(error instanceof Error)) {
@@ -23,7 +26,9 @@ export const createNotificationTemplate = async (req, res) => {
             ...req.body,
             type: req.body.type,
             category: req.body.category,
-            ...(req.body.preferenceMode && { preferenceMode: req.body.preferenceMode }),
+            ...(req.body.preferenceMode && {
+                preferenceMode: req.body.preferenceMode,
+            }),
         });
         return res.status(201).json({
             success: true,
@@ -44,7 +49,9 @@ export const getNotificationTemplates = async (req, res) => {
             ...(req.query.page && { page: Number(req.query.page) }),
             ...(req.query.limit && { limit: Number(req.query.limit) }),
             ...(typeof req.query.type === "string" && { type: req.query.type }),
-            ...(typeof req.query.category === "string" && { category: req.query.category }),
+            ...(typeof req.query.category === "string" && {
+                category: req.query.category,
+            }),
             ...(req.query.isActive !== undefined && { isActive: req.query.isActive === "true" }),
         });
         return res.status(200).json({

@@ -49,16 +49,25 @@ export class ServiceService {
         const serviceTierIds = (service.tiers ?? []).map((tier) => tier.tierId);
         let validTierIds = serviceTierIds;
         if (publicView) {
-            const activeTierDocs = await Tier.find({ _id: { $in: serviceTierIds }, isActive: true }).select("_id").lean();
+            const activeTierDocs = await Tier.find({ _id: { $in: serviceTierIds }, isActive: true })
+                .select("_id")
+                .lean();
             validTierIds = activeTierDocs.map((tier) => tier._id);
         }
         const validTierIdSet = new Set(validTierIds.map((id) => id.toString()));
         // Determine Location IDs. PUBLIC: embedded location must be active AND global Location must be active. ADMIN: every attached location.
-        const candidateLocations = publicView ? (service.locations ?? []).filter((location) => location.isActive) : (service.locations ?? []);
+        const candidateLocations = publicView
+            ? (service.locations ?? []).filter((location) => location.isActive)
+            : (service.locations ?? []);
         const serviceLocationIds = candidateLocations.map((location) => location.locationId);
         let validLocationIds = serviceLocationIds;
         if (publicView) {
-            const activeLocationDocs = await Location.find({ _id: { $in: serviceLocationIds }, isActive: true }).select("_id").lean();
+            const activeLocationDocs = await Location.find({
+                _id: { $in: serviceLocationIds },
+                isActive: true,
+            })
+                .select("_id")
+                .lean();
             validLocationIds = activeLocationDocs.map((location) => location._id);
         }
         const validLocationIdSet = new Set(validLocationIds.map((id) => id.toString()));
@@ -71,10 +80,19 @@ export class ServiceService {
             pricingQuery.locationId = { $in: validLocationIds };
             pricingQuery.isActive = true;
         }
-        const pricingBuilder = ServicePricing.find(pricingQuery).select(["tierId", "componentId", "locationId", "price", "taxProfileId", "taxPriceMode", "isActive"].join(" "));
+        const pricingBuilder = ServicePricing.find(pricingQuery).select([
+            "tierId",
+            "componentId",
+            "locationId",
+            "price",
+            "taxProfileId",
+            "taxPriceMode",
+            "isActive",
+        ].join(" "));
         // PUBLIC: only currently active TaxProfile. ADMIN: populate even inactive TaxProfile so configuration can be diagnosed.
         pricingBuilder.populate({
-            path: "taxProfileId", ...(publicView ? { match: { isActive: true } } : {}),
+            path: "taxProfileId",
+            ...(publicView ? { match: { isActive: true } } : {}),
             select: "name code treatment totalRate isActive",
         });
         const [serviceComponents, pricing, serviceCategory] = await Promise.all([
@@ -83,17 +101,25 @@ export class ServiceService {
             Category.findById(service.categoryId).select("label value image").lean(),
         ]);
         // Component IDs.
-        const componentIds = [...new Set(serviceComponents.map((component) => component.componentId.toString()))];
+        const componentIds = [
+            ...new Set(serviceComponents.map((component) => component.componentId.toString())),
+        ];
         // PUBLIC: active Components only. ADMIN: include inactive Components.
-        const componentQuery = { _id: { $in: componentIds.map((id) => new Types.ObjectId(id)) } };
+        const componentQuery = {
+            _id: { $in: componentIds.map((id) => new Types.ObjectId(id)) },
+        };
         if (publicView) {
             componentQuery.isActive = true;
         }
         const componentDocs = componentIds.length > 0 ? await Component.find(componentQuery).lean() : [];
         const componentMap = new Map(componentDocs.map((component) => [component._id.toString(), component]));
         // Component Item IDs.
-        const itemIds = [...new Set(serviceComponents.flatMap((component) => (component.items ?? []).map((item) => item.itemId.toString())))];
-        const itemQuery = { _id: { $in: itemIds.map((id) => new Types.ObjectId(id)) } };
+        const itemIds = [
+            ...new Set(serviceComponents.flatMap((component) => (component.items ?? []).map((item) => item.itemId.toString()))),
+        ];
+        const itemQuery = {
+            _id: { $in: itemIds.map((id) => new Types.ObjectId(id)) },
+        };
         if (publicView) {
             itemQuery.isActive = true;
         }
@@ -105,7 +131,8 @@ export class ServiceService {
             const tierId = price.tierId.toString();
             const locationId = price.locationId.toString();
             // Public defensive filtering.
-            if (publicView && (!validTierIdSet.has(tierId) || !validLocationIdSet.has(locationId) || !price.isActive)) {
+            if (publicView &&
+                (!validTierIdSet.has(tierId) || !validLocationIdSet.has(locationId) || !price.isActive)) {
                 continue;
             }
             const key = `${tierId}_${price.componentId.toString()}`;
@@ -150,7 +177,9 @@ export class ServiceService {
                 continue;
             }
             // Hydrate component items.
-            const hydratedItems = (serviceComponent.items ?? []).filter((item) => !publicView || itemMap.has(item.itemId.toString())).map((item) => {
+            const hydratedItems = (serviceComponent.items ?? [])
+                .filter((item) => !publicView || itemMap.has(item.itemId.toString()))
+                .map((item) => {
                 const itemDetails = itemMap.get(item.itemId.toString());
                 return {
                     ...item,
@@ -171,14 +200,16 @@ export class ServiceService {
                 description: serviceComponent.description,
                 isRequired: serviceComponent.isRequired,
                 // Canonical Component details.
-                component: componentDetails ? {
-                    id: componentDetails._id,
-                    name: componentDetails.name,
-                    image: componentDetails.imageUrl,
-                    isRemovable: componentDetails.isRemovable,
-                    isBundled: componentDetails.isBundled,
-                    isActive: componentDetails.isActive,
-                } : null,
+                component: componentDetails
+                    ? {
+                        id: componentDetails._id,
+                        name: componentDetails.name,
+                        image: componentDetails.imageUrl,
+                        isRemovable: componentDetails.isRemovable,
+                        isBundled: componentDetails.isBundled,
+                        isActive: componentDetails.isActive,
+                    }
+                    : null,
                 // Indicates orphaned/missing Component.
                 componentAvailable: Boolean(componentDetails),
                 items: hydratedItems,
@@ -186,14 +217,16 @@ export class ServiceService {
             });
         }
         // Locations.
-        const filteredLocations = publicView ? (service.locations ?? []).filter((location) => location.isActive && validLocationIdSet.has(location.locationId.toString())) : (service.locations ?? []);
+        const filteredLocations = publicView
+            ? (service.locations ?? []).filter((location) => location.isActive && validLocationIdSet.has(location.locationId.toString()))
+            : (service.locations ?? []);
         // Tiers. PUBLIC: active global Tier AND must contain usable components. ADMIN: all configured tiers.
         const filteredTiers = (service.tiers ?? []).filter((tier) => {
             if (!publicView) {
                 return true;
             }
             const tierId = tier.tierId.toString();
-            return (validTierIdSet.has(tierId) && Boolean(grouped[tierId]));
+            return validTierIdSet.has(tierId) && Boolean(grouped[tierId]);
         });
         // Final response.
         return {
@@ -206,14 +239,25 @@ export class ServiceService {
                 bannerImage: service.bannerImage,
                 startingPrice: service.startingPrice,
                 ...(!publicView && { commissionPercentage: service.commissionPercentage }),
-                category: serviceCategory ? { id: serviceCategory._id, label: serviceCategory.label, value: serviceCategory.value, image: serviceCategory.image } : null,
+                category: serviceCategory
+                    ? {
+                        id: serviceCategory._id,
+                        label: serviceCategory.label,
+                        value: serviceCategory.value,
+                        image: serviceCategory.image,
+                    }
+                    : null,
                 isActive: service.isActive,
                 isComplete: service.isComplete,
                 serviceReference: service.serviceReference,
             },
             subServiceComponents: service.subServiceComponents ?? [],
             locations: filteredLocations,
-            tiers: filteredTiers.map((tier) => ({ tierId: tier.tierId, name: tier.name, components: grouped[tier.tierId.toString()]?.components ?? [] })),
+            tiers: filteredTiers.map((tier) => ({
+                tierId: tier.tierId,
+                name: tier.name,
+                components: grouped[tier.tierId.toString()]?.components ?? [],
+            })),
             components: grouped,
         };
     }
@@ -230,7 +274,21 @@ export class ServiceService {
         const slug = generateSlug(name);
         const sequence = await getNextSequence(`service_${slug}`);
         const serviceReference = `${slug}_${String(sequence).padStart(4, "0")}`;
-        const service = await Service.create({ name, shortDescription, fullDescription, categoryId, thumbnailImage, locations: [], tiers: [], serviceReference, isActive: false, isComplete: false, startingPrice: 0, commissionPercentage: payload.commissionPercentage ?? 0, ...(payload.bannerImage !== undefined && { bannerImage: payload.bannerImage }) });
+        const service = await Service.create({
+            name,
+            shortDescription,
+            fullDescription,
+            categoryId,
+            thumbnailImage,
+            locations: [],
+            tiers: [],
+            serviceReference,
+            isActive: false,
+            isComplete: false,
+            startingPrice: 0,
+            commissionPercentage: payload.commissionPercentage ?? 0,
+            ...(payload.bannerImage !== undefined && { bannerImage: payload.bannerImage }),
+        });
         await this.invalidateServiceCache();
         return service;
     }
@@ -288,7 +346,14 @@ export class ServiceService {
             PackageTierPricing.find({ serviceId: serviceObjectId }, { _id: 1 }).lean(),
             ServicePricing.find({ serviceId: serviceObjectId }, { _id: 1 }).lean(),
         ]);
-        return { packageUsageCount: packageMappings.length, packagePricingCount: packagePricing.length, servicePricingCount: servicePricing.length, packageMappings, packagePricing, servicePricing };
+        return {
+            packageUsageCount: packageMappings.length,
+            packagePricingCount: packagePricing.length,
+            servicePricingCount: servicePricing.length,
+            packageMappings,
+            packagePricing,
+            servicePricing,
+        };
     }
     static async toggleServiceStatus(serviceId, isActive, confirmed = false) {
         const service = await Service.findById(serviceId).select("_id isActive").lean();
@@ -300,7 +365,9 @@ export class ServiceService {
         }
         if (!isActive && !confirmed) {
             const impact = await this.getDeactivationImpact(serviceId);
-            if (impact.packageUsageCount > 0 || impact.packagePricingCount > 0 || impact.servicePricingCount > 0) {
+            if (impact.packageUsageCount > 0 ||
+                impact.packagePricingCount > 0 ||
+                impact.servicePricingCount > 0) {
                 return { requiresConfirmation: true, impact };
             }
         }
@@ -344,21 +411,43 @@ export class ServiceService {
         }
     }
     static async getServicesByLocation(params) {
-        const { cityIds, categoryIds, searchTerm, limit = 20, page = 1, isActive, isComplete, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { cityIds, categoryIds, searchTerm, limit = 20, page = 1, isActive, isComplete, sortBy = "createdAt", sortOrder = "desc", } = params;
         const term = searchTerm?.trim() ?? "";
         const safeLimit = Math.min(Math.max(limit, 1), 100);
         const safePage = Math.max(page, 1);
         const skip = (safePage - 1) * safeLimit;
-        const allowedSortFields = new Set(["name", "createdAt", "updatedAt", "startingPrice", "isActive", "isComplete"]);
+        const allowedSortFields = new Set([
+            "name",
+            "createdAt",
+            "updatedAt",
+            "startingPrice",
+            "isActive",
+            "isComplete",
+        ]);
         const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.serviceByLocationList({ cityIds, categoryIds, searchTerm: term, limit: safeLimit, page: safePage, isActive, isComplete, sortBy: safeSortBy, sortOrder });
+        const cacheKey = CacheKeys.serviceByLocationList({
+            cityIds,
+            categoryIds,
+            searchTerm: term,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            isComplete,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.SERVICE_BY_LOCATION,
             loader: async () => {
                 const matchQuery = {};
                 if (cityIds?.length) {
-                    const locations = await Location.find({ cityId: { $in: cityIds.map((id) => new Types.ObjectId(id)) }, isActive: true }).select("_id").lean();
+                    const locations = await Location.find({
+                        cityId: { $in: cityIds.map((id) => new Types.ObjectId(id)) },
+                        isActive: true,
+                    })
+                        .select("_id")
+                        .lean();
                     matchQuery["locations.locationId"] = { $in: locations.map((location) => location._id) };
                 }
                 if (typeof isActive === "boolean") {
@@ -378,33 +467,75 @@ export class ServiceService {
                         { serviceReference: pattern },
                     ];
                 }
-                const sortCriteria = { [safeSortBy]: sortOrder === "asc" ? 1 : -1 };
+                const sortCriteria = {
+                    [safeSortBy]: sortOrder === "asc" ? 1 : -1,
+                };
                 const [services, total] = await Promise.all([
-                    Service.find(matchQuery).
-                        populate({
-                        path: "subServiceComponents", match: { isActive: true },
+                    Service.find(matchQuery)
+                        .populate({
+                        path: "subServiceComponents",
+                        match: { isActive: true },
                         select: "name description image isActive",
                     })
-                        .select({ name: 1, shortDescription: 1, thumbnailImage: 1, categoryId: 1, isActive: 1, serviceReference: 1, createdAt: 1, isComplete: 1, startingPrice: 1, locations: 1, tiers: 1 })
-                        .sort(sortCriteria).skip(skip).limit(safeLimit).lean({ virtuals: true }),
+                        .select({
+                        name: 1,
+                        shortDescription: 1,
+                        thumbnailImage: 1,
+                        categoryId: 1,
+                        isActive: 1,
+                        serviceReference: 1,
+                        createdAt: 1,
+                        isComplete: 1,
+                        startingPrice: 1,
+                        locations: 1,
+                        tiers: 1,
+                    })
+                        .sort(sortCriteria)
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean({ virtuals: true }),
                     Service.countDocuments(matchQuery),
                 ]);
                 return {
-                    data: services, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data: services,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
     }
     static async findServices(params) {
-        const { searchTerm, categoryId, locationId, limit = 20, page = 1, isActive, isComplete, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { searchTerm, categoryId, locationId, limit = 20, page = 1, isActive, isComplete, sortBy = "createdAt", sortOrder = "desc", } = params;
         const safeLimit = Math.min(Math.max(limit, 1), 100);
         const safePage = Math.max(page, 1);
         const skip = (safePage - 1) * safeLimit;
         const term = searchTerm?.trim();
         const useTextSearch = Boolean(term && term.length > 4);
-        const allowedSortFields = new Set(["name", "createdAt", "updatedAt", "startingPrice", "isActive", "isComplete"]);
-        const safeSortBy = useTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.serviceList({ searchTerm, categoryId, locationId, limit: safeLimit, page: safePage, isActive, isComplete, sortBy: safeSortBy, sortOrder });
+        const allowedSortFields = new Set([
+            "name",
+            "createdAt",
+            "updatedAt",
+            "startingPrice",
+            "isActive",
+            "isComplete",
+        ]);
+        const safeSortBy = useTextSearch && sortBy === "relevance"
+            ? "relevance"
+            : allowedSortFields.has(sortBy)
+                ? sortBy
+                : "createdAt";
+        const cacheKey = CacheKeys.serviceList({
+            searchTerm,
+            categoryId,
+            locationId,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            isComplete,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.SERVICE_LIST,
@@ -445,15 +576,34 @@ export class ServiceService {
                 const [data, total] = await Promise.all([
                     Service.find(matchQuery, projection)
                         .populate({
-                        path: "subServiceComponents", match: { isActive: true },
+                        path: "subServiceComponents",
+                        match: { isActive: true },
                         select: "name description image isActive",
                     })
-                        .select({ name: 1, shortDescription: 1, thumbnailImage: 1, categoryId: 1, isActive: 1, serviceReference: 1, createdAt: 1, isComplete: 1, startingPrice: 1, locations: 1, tiers: 1 })
-                        .sort(sortCriteria).skip(skip).limit(safeLimit).lean({ virtuals: true }),
+                        .select({
+                        name: 1,
+                        shortDescription: 1,
+                        thumbnailImage: 1,
+                        categoryId: 1,
+                        isActive: 1,
+                        serviceReference: 1,
+                        createdAt: 1,
+                        isComplete: 1,
+                        startingPrice: 1,
+                        locations: 1,
+                        tiers: 1,
+                    })
+                        .sort(sortCriteria)
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean({ virtuals: true }),
                     Service.countDocuments(matchQuery),
                 ]);
                 return {
-                    data, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -465,11 +615,17 @@ export class ServiceService {
         }
         const uniqueIds = [...new Set(locations.map((location) => location.locationId))];
         const objectIds = uniqueIds.map((id) => new Types.ObjectId(id));
-        const validLocations = await Location.find({ _id: { $in: objectIds }, isActive: true }).select("_id name").lean();
+        const validLocations = await Location.find({ _id: { $in: objectIds }, isActive: true })
+            .select("_id name")
+            .lean();
         if (validLocations.length !== objectIds.length) {
             throw createHttpError("One or more locations are invalid or inactive", 400);
         }
-        const formattedLocations = validLocations.map((location) => ({ locationId: location._id, name: location.name, isActive: true }));
+        const formattedLocations = validLocations.map((location) => ({
+            locationId: location._id,
+            name: location.name,
+            isActive: true,
+        }));
         service.locations = formattedLocations;
         await service.save();
         await ServiceCascadingEngine.run(serviceId);
@@ -487,7 +643,12 @@ export class ServiceService {
         }
         const exists = service.locations.some((location) => location.locationId.toString() === locationId);
         if (!exists) {
-            return { success: true, unchanged: true, message: "Location already not present", locations: service.locations };
+            return {
+                success: true,
+                unchanged: true,
+                message: "Location already not present",
+                locations: service.locations,
+            };
         }
         service.locations = service.locations.filter((location) => location.locationId.toString() !== locationId);
         await service.save();
@@ -506,7 +667,9 @@ export class ServiceService {
         }
         const uniqueIds = [...new Set(tiers.map((tier) => tier.tierId))];
         const objectIds = uniqueIds.map((id) => new Types.ObjectId(id));
-        const validTiers = await Tier.find({ _id: { $in: objectIds }, isActive: true }).select("_id name").lean();
+        const validTiers = await Tier.find({ _id: { $in: objectIds }, isActive: true })
+            .select("_id name")
+            .lean();
         if (validTiers.length !== objectIds.length) {
             throw createHttpError("One or more tiers are invalid or inactive", 400);
         }
@@ -514,7 +677,12 @@ export class ServiceService {
         const newIds = objectIds.map((id) => id.toString());
         const isSame = currentIds.length === newIds.length && currentIds.every((id) => newIds.includes(id));
         if (isSame) {
-            return { success: true, unchanged: true, message: "No changes in tiers", tiers: service.tiers };
+            return {
+                success: true,
+                unchanged: true,
+                message: "No changes in tiers",
+                tiers: service.tiers,
+            };
         }
         service.tiers = validTiers.map((tier) => ({ tierId: tier._id, name: tier.name }));
         await service.save();
@@ -533,7 +701,12 @@ export class ServiceService {
         }
         const exists = service.tiers.some((tier) => tier.tierId.toString() === tierId);
         if (!exists) {
-            return { success: true, unchanged: true, message: "Tier already not present", tiers: service.tiers };
+            return {
+                success: true,
+                unchanged: true,
+                message: "Tier already not present",
+                tiers: service.tiers,
+            };
         }
         service.tiers = service.tiers.filter((tier) => tier.tierId.toString() !== tierId);
         await service.save();
@@ -554,12 +727,18 @@ export class ServiceService {
             ttlSeconds: CACHE_TTL_SECONDS.SERVICE_FULL,
             loader: async () => {
                 // PUBLIC endpoint. Only active + complete Service.
-                const service = await Service.findOne({ _id: new Types.ObjectId(serviceId), isActive: true, isComplete: true })
+                const service = await Service.findOne({
+                    _id: new Types.ObjectId(serviceId),
+                    isActive: true,
+                    isComplete: true,
+                })
                     .populate({
-                    path: "subServiceComponents", match: { isActive: true },
+                    path: "subServiceComponents",
+                    match: { isActive: true },
                     select: "name description image isActive",
                     options: { sort: { createdAt: -1 } },
-                }).lean({ virtuals: true });
+                })
+                    .lean({ virtuals: true });
                 if (!service) {
                     throw createHttpError("Service not available", 404);
                 }
@@ -578,7 +757,8 @@ export class ServiceService {
             // No isActive filter. Admin should be able to inspect inactive sub-services as configuration data.
             select: "name description image isActive",
             options: { sort: { createdAt: -1 } },
-        }).lean({ virtuals: true });
+        })
+            .lean({ virtuals: true });
         if (!service) {
             throw createHttpError("Service not found", 404);
         }
@@ -591,11 +771,18 @@ export class ServiceService {
             ttlSeconds: CACHE_TTL_SECONDS.SERVICE_FULL_BY_CITIES,
             loader: async () => {
                 // Get only active locations belonging to the requested cities.
-                const locations = await Location.find({ cityId: { $in: cityIds.map((id) => new Types.ObjectId(id)) }, isActive: true })
+                const locations = await Location.find({
+                    cityId: { $in: cityIds.map((id) => new Types.ObjectId(id)) },
+                    isActive: true,
+                })
                     .populate({ path: "cityId", select: "name" })
-                    .select("_id name cityId").lean();
+                    .select("_id name cityId")
+                    .lean();
                 const locationIds = locations.map((location) => location._id);
-                const locationMap = new Map(locations.map((location) => [location._id.toString(), { locationId: location._id, locationName: location.name, city: location.cityId }]));
+                const locationMap = new Map(locations.map((location) => [
+                    location._id.toString(),
+                    { locationId: location._id, locationName: location.name, city: location.cityId },
+                ]));
                 // Fetch the service.
                 const service = await Service.findById(serviceId)
                     .populate({
@@ -603,7 +790,8 @@ export class ServiceService {
                     match: { isActive: true },
                     select: "name description image isActive",
                     options: { sort: { createdAt: -1 } },
-                }).lean({ virtuals: true });
+                })
+                    .lean({ virtuals: true });
                 if (!service) {
                     throw createHttpError("Service not found", 404);
                 }
@@ -613,18 +801,31 @@ export class ServiceService {
                 }
                 // Find globally active tiers that are currently attached to this service.
                 const serviceTierIds = service.tiers.map((tier) => tier.tierId);
-                const activeTierDocs = await Tier.find({ _id: { $in: serviceTierIds }, isActive: true }).select("_id").lean();
+                const activeTierDocs = await Tier.find({ _id: { $in: serviceTierIds }, isActive: true })
+                    .select("_id")
+                    .lean();
                 const activeTierIds = activeTierDocs.map((tier) => tier._id);
                 const activeTierIdSet = new Set(activeTierDocs.map((tier) => tier._id.toString()));
                 // Keep only service locations that correspond to active locations from the requested cities.
                 const filteredLocations = service.locations
-                    .filter((location) => location.isActive && locationIds.some((id) => id.toString() === location.locationId.toString()))
-                    .map((location) => ({ ...location, locationDetails: locationMap.get(location.locationId.toString()) ?? null }));
+                    .filter((location) => location.isActive &&
+                    locationIds.some((id) => id.toString() === location.locationId.toString()))
+                    .map((location) => ({
+                    ...location,
+                    locationDetails: locationMap.get(location.locationId.toString()) ?? null,
+                }));
                 // Load service configuration, active pricing and active components.
                 const [components, pricing, componentDetails] = await Promise.all([
                     ServiceComponent.find({ serviceId, tierId: { $in: activeTierIds } }).lean(),
-                    ServicePricing.find({ serviceId, locationId: { $in: locationIds }, tierId: { $in: activeTierIds }, isActive: true }).lean(),
-                    Component.find({ isActive: true }).select("name imageUrl isRemovable isBundled isActive").lean(),
+                    ServicePricing.find({
+                        serviceId,
+                        locationId: { $in: locationIds },
+                        tierId: { $in: activeTierIds },
+                        isActive: true,
+                    }).lean(),
+                    Component.find({ isActive: true })
+                        .select("name imageUrl isRemovable isBundled isActive")
+                        .lean(),
                 ]);
                 // Collect all component-item IDs used by the selected service components.
                 const itemIds = components.flatMap((component) => component.items?.map((item) => item.itemId) ?? []);
@@ -632,13 +833,27 @@ export class ServiceService {
                 const itemDocs = await ComponentItem.find({ _id: { $in: itemIds }, isActive: true }).lean();
                 const itemMap = new Map(itemDocs.map((item) => [item._id.toString(), item]));
                 // Active Component lookup.
-                const componentMap = new Map(componentDetails.map((component) => [component._id.toString(), { id: component._id, imageUrl: component.imageUrl ?? null, name: component.name, isRemovable: component.isRemovable, isBundled: component.isBundled, isActive: component.isActive }]));
+                const componentMap = new Map(componentDetails.map((component) => [
+                    component._id.toString(),
+                    {
+                        id: component._id,
+                        imageUrl: component.imageUrl ?? null,
+                        name: component.name,
+                        isRemovable: component.isRemovable,
+                        isBundled: component.isBundled,
+                        isActive: component.isActive,
+                    },
+                ]));
                 // Group active pricing by tier + component.
                 const pricingMap = new Map();
                 for (const price of pricing) {
                     const key = `${price.tierId.toString()}_${price.componentId.toString()}`;
                     const existing = pricingMap.get(key) ?? [];
-                    existing.push({ locationId: price.locationId, locationDetails: locationMap.get(price.locationId.toString()) ?? null, price: price.price });
+                    existing.push({
+                        locationId: price.locationId,
+                        locationDetails: locationMap.get(price.locationId.toString()) ?? null,
+                        price: price.price,
+                    });
                     pricingMap.set(key, existing);
                 }
                 // Build response grouped by tier.
@@ -684,7 +899,10 @@ export class ServiceService {
                     });
                 }
                 // Return only active tiers that actually contain usable components/pricing.
-                const filteredTiers = service.tiers.filter((tier) => { const tierId = tier.tierId.toString(); return (activeTierIdSet.has(tierId) && Boolean(grouped[tierId])); });
+                const filteredTiers = service.tiers.filter((tier) => {
+                    const tierId = tier.tierId.toString();
+                    return activeTierIdSet.has(tierId) && Boolean(grouped[tierId]);
+                });
                 return {
                     service: {
                         id: service._id,
@@ -728,7 +946,11 @@ export class ServiceService {
         }
         let minimumPrice = Infinity;
         for (const [tierId, componentIds] of tierComponentMap.entries()) {
-            const locationIds = [...new Set(pricing.filter((price) => price.tierId.toString() === tierId).map((price) => price.locationId.toString()))];
+            const locationIds = [
+                ...new Set(pricing
+                    .filter((price) => price.tierId.toString() === tierId)
+                    .map((price) => price.locationId.toString())),
+            ];
             for (const locationId of locationIds) {
                 let total = 0;
                 let valid = true;
@@ -746,7 +968,9 @@ export class ServiceService {
                 }
             }
         }
-        await Service.findByIdAndUpdate(serviceId, { $set: { startingPrice: minimumPrice === Infinity ? 0 : minimumPrice } });
+        await Service.findByIdAndUpdate(serviceId, {
+            $set: { startingPrice: minimumPrice === Infinity ? 0 : minimumPrice },
+        });
         await this.invalidateServiceCache(serviceId);
     }
     static async validateServiceConfiguration(serviceId) {
@@ -767,7 +991,19 @@ export class ServiceService {
     static async exportServicesToCsv(serviceIds) {
         const uniqueServiceIds = [...new Set(serviceIds)];
         const services = await Service.find({ _id: { $in: uniqueServiceIds } })
-            .select(["serviceReference", "name", "shortDescription", "categoryId", "locations", "tiers", "startingPrice", "isActive", "isComplete", "createdAt", "updatedAt"].join(" "))
+            .select([
+            "serviceReference",
+            "name",
+            "shortDescription",
+            "categoryId",
+            "locations",
+            "tiers",
+            "startingPrice",
+            "isActive",
+            "isComplete",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
             .populate({ path: "categoryId", select: "label value" })
             .lean();
         if (services.length === 0) {
@@ -775,7 +1011,9 @@ export class ServiceService {
         }
         // Preserve the order supplied by the admin/frontend.
         const serviceMap = new Map(services.map((service) => [service._id.toString(), service]));
-        const orderedServices = uniqueServiceIds.map((id) => serviceMap.get(id)).filter((service) => Boolean(service));
+        const orderedServices = uniqueServiceIds
+            .map((id) => serviceMap.get(id))
+            .filter((service) => Boolean(service));
         const formatDate = (value) => {
             if (!value) {
                 return "";
@@ -783,16 +1021,55 @@ export class ServiceService {
             const date = new Date(String(value));
             return Number.isNaN(date.getTime()) ? "" : date.toISOString();
         };
-        const headers = ["Service Reference", "Service Name", "Category", "Short Description", "Starting Price", "Commission Percentage", "Locations", "Location Count", "Tiers", "Tier Count", "Active", "Configuration Complete", "Created At", "Updated At"];
+        const headers = [
+            "Service Reference",
+            "Service Name",
+            "Category",
+            "Short Description",
+            "Starting Price",
+            "Commission Percentage",
+            "Locations",
+            "Location Count",
+            "Tiers",
+            "Tier Count",
+            "Active",
+            "Configuration Complete",
+            "Created At",
+            "Updated At",
+        ];
         const rows = orderedServices.map((service) => {
             const category = service.categoryId;
             const locations = service.locations ?? [];
             const tiers = service.tiers ?? [];
-            const locationNames = locations.map((location) => location.name).filter(Boolean).join(" | ");
-            const tierNames = tiers.map((tier) => tier.name).filter(Boolean).join(" | ");
-            return [service.serviceReference, service.name, category?.label ?? category?.value ?? "", service.shortDescription, service.startingPrice, service.commissionPercentage, locationNames, locations.length, tierNames, tiers.length, service.isActive ? "Yes" : "No", service.isComplete ? "Yes" : "No", formatDate(service.createdAt), formatDate(service.updatedAt)];
+            const locationNames = locations
+                .map((location) => location.name)
+                .filter(Boolean)
+                .join(" | ");
+            const tierNames = tiers
+                .map((tier) => tier.name)
+                .filter(Boolean)
+                .join(" | ");
+            return [
+                service.serviceReference,
+                service.name,
+                category?.label ?? category?.value ?? "",
+                service.shortDescription,
+                service.startingPrice,
+                service.commissionPercentage,
+                locationNames,
+                locations.length,
+                tierNames,
+                tiers.length,
+                service.isActive ? "Yes" : "No",
+                service.isComplete ? "Yes" : "No",
+                formatDate(service.createdAt),
+                formatDate(service.updatedAt),
+            ];
         });
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\r\n");
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\r\n");
         return { csv, total: orderedServices.length };
     }
 }

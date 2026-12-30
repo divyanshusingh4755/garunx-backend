@@ -1,10 +1,8 @@
 import { User } from "../models/user.model.js";
 import { Role } from "../types/rbac.js";
 import { AuthorizationService } from "../services/authorization.service.js";
-const isSupportedRole = (role) => role === Role.USER ||
-    role === Role.COORDINATOR;
-const isValidId = (id) => typeof id === "string" &&
-    /^[a-fA-F0-9]{24}$/.test(id);
+const isSupportedRole = (role) => role === Role.USER || role === Role.COORDINATOR;
+const isValidId = (id) => typeof id === "string" && /^[a-fA-F0-9]{24}$/.test(id);
 export const requireAccountPermission = (action, source) => {
     return async (req, res, next) => {
         try {
@@ -32,11 +30,9 @@ export const requireAccountPermission = (action, source) => {
             }
             const roles = new Set();
             // Listing and email/phone lookup.
-            if (source === "list" ||
-                source === "lookup") {
+            if (source === "list" || source === "lookup") {
                 const requestedRole = req.query.role;
-                if (source === "list" &&
-                    requestedRole === undefined) {
+                if (source === "list" && requestedRole === undefined) {
                     roles.add(Role.USER);
                     roles.add(Role.COORDINATOR);
                 }
@@ -52,11 +48,8 @@ export const requireAccountPermission = (action, source) => {
                 }
             }
             // Single-account operations.
-            else if (source === "id" ||
-                source === "bodyId") {
-                const id = source === "id"
-                    ? req.params.id
-                    : req.body?.userId;
+            else if (source === "id" || source === "bodyId") {
+                const id = source === "id" ? req.params.id : req.body?.userId;
                 if (!isValidId(id)) {
                     res.status(400).json({
                         success: false,
@@ -67,10 +60,7 @@ export const requireAccountPermission = (action, source) => {
                 const account = await User.findOne({
                     _id: id,
                     role: {
-                        $in: [
-                            Role.USER,
-                            Role.COORDINATOR,
-                        ],
+                        $in: [Role.USER, Role.COORDINATOR],
                     },
                 })
                     .select("role")
@@ -87,28 +77,20 @@ export const requireAccountPermission = (action, source) => {
             // Bulk account exports.
             else if (source === "exportIds") {
                 const ids = req.body?.userIds;
-                if (!Array.isArray(ids) ||
-                    ids.length === 0 ||
-                    ids.length > 1000 ||
-                    !ids.every(isValidId)) {
+                if (!Array.isArray(ids) || ids.length === 0 || ids.length > 1000 || !ids.every(isValidId)) {
                     res.status(400).json({
                         success: false,
                         message: "Invalid account IDs",
                     });
                     return;
                 }
-                const uniqueIds = [
-                    ...new Set(ids.map(id => id.toLowerCase())),
-                ];
+                const uniqueIds = [...new Set(ids.map((id) => id.toLowerCase()))];
                 const accounts = await User.find({
                     _id: {
                         $in: uniqueIds,
                     },
                     role: {
-                        $in: [
-                            Role.USER,
-                            Role.COORDINATOR,
-                        ],
+                        $in: [Role.USER, Role.COORDINATOR],
                     },
                 })
                     .select("role")
@@ -120,7 +102,7 @@ export const requireAccountPermission = (action, source) => {
                     });
                     return;
                 }
-                accounts.forEach(account => {
+                accounts.forEach((account) => {
                     roles.add(account.role);
                 });
                 req.body.userIds = uniqueIds;
@@ -133,17 +115,8 @@ export const requireAccountPermission = (action, source) => {
                 return;
             }
             for (const role of roles) {
-                const prefix = role === Role.COORDINATOR
-                    ? "coordinator"
-                    : "user";
-                const requiredCapabilities = action === "export"
-                    ? [
-                        `${prefix}.read`,
-                        `${prefix}.export`,
-                    ]
-                    : [
-                        `${prefix}.${action}`,
-                    ];
+                const prefix = role === Role.COORDINATOR ? "coordinator" : "user";
+                const requiredCapabilities = action === "export" ? [`${prefix}.read`, `${prefix}.export`] : [`${prefix}.${action}`];
                 for (const capability of requiredCapabilities) {
                     const allowed = await AuthorizationService.allows(access, capability);
                     if (!allowed) {
@@ -155,9 +128,7 @@ export const requireAccountPermission = (action, source) => {
                     }
                 }
             }
-            res.locals.authorizedAccountRoles = [
-                ...roles,
-            ];
+            res.locals.authorizedAccountRoles = [...roles];
             next();
         }
         catch (error) {

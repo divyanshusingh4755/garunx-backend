@@ -18,13 +18,20 @@ export class NotificationEventHandler {
     static async handle(params) {
         const { eventId, eventType, payload } = params;
         switch (eventType) {
-            case DOMAIN_EVENTS.BOOKING_CONFIRMED: return this.handleBookingConfirmed({ eventId, payload });
-            case DOMAIN_EVENTS.BOOKING_ASSIGNMENT_REQUESTED: return this.handleBookingAssignmentRequested({ eventId, payload });
-            case DOMAIN_EVENTS.BOOKING_ASSIGNED: return this.handleBookingAssigned({ eventId, payload });
-            case DOMAIN_EVENTS.BOOKING_RESCHEDULED: return this.handleBookingRescheduled({ eventId, payload });
-            case DOMAIN_EVENTS.BOOKING_CANCELLED: return this.handleBookingCancelled({ eventId, payload });
-            case DOMAIN_EVENTS.BOOKING_STARTED: return this.handleBookingStarted({ eventId, payload });
-            case DOMAIN_EVENTS.BOOKING_COMPLETED: return this.handleBookingCompleted({ eventId, payload });
+            case DOMAIN_EVENTS.BOOKING_CONFIRMED:
+                return this.handleBookingConfirmed({ eventId, payload });
+            case DOMAIN_EVENTS.BOOKING_ASSIGNMENT_REQUESTED:
+                return this.handleBookingAssignmentRequested({ eventId, payload });
+            case DOMAIN_EVENTS.BOOKING_ASSIGNED:
+                return this.handleBookingAssigned({ eventId, payload });
+            case DOMAIN_EVENTS.BOOKING_RESCHEDULED:
+                return this.handleBookingRescheduled({ eventId, payload });
+            case DOMAIN_EVENTS.BOOKING_CANCELLED:
+                return this.handleBookingCancelled({ eventId, payload });
+            case DOMAIN_EVENTS.BOOKING_STARTED:
+                return this.handleBookingStarted({ eventId, payload });
+            case DOMAIN_EVENTS.BOOKING_COMPLETED:
+                return this.handleBookingCompleted({ eventId, payload });
             case DOMAIN_EVENTS.FAMILY_RESEARCH_CREATED:
             case DOMAIN_EVENTS.FAMILY_RESEARCH_PAYMENT_CONFIRMED:
             case DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED:
@@ -38,10 +45,14 @@ export class NotificationEventHandler {
             case DOMAIN_EVENTS.FAMILY_TREE_JOIN_APPROVED:
             case DOMAIN_EVENTS.FAMILY_TREE_JOIN_REJECTED:
                 return (await import("../services/family-tree-notification.service.js")).FamilyTreeNotificationService.handle(params);
-            case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_ADDED: return this.handleFamilyTreeMemberAdded({ eventId, payload });
-            case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_UPDATED: return this.handleFamilyTreeMemberUpdated({ eventId, payload });
-            case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_DELETED: return this.handleFamilyTreeMemberDeleted({ eventId, payload });
-            case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_RESTORED: return this.handleFamilyTreeMemberRestored({ eventId, payload });
+            case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_ADDED:
+                return this.handleFamilyTreeMemberAdded({ eventId, payload });
+            case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_UPDATED:
+                return this.handleFamilyTreeMemberUpdated({ eventId, payload });
+            case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_DELETED:
+                return this.handleFamilyTreeMemberDeleted({ eventId, payload });
+            case DOMAIN_EVENTS.FAMILY_TREE_MEMBER_RESTORED:
+                return this.handleFamilyTreeMemberRestored({ eventId, payload });
             case DOMAIN_EVENTS.COUPON_ASSIGNED:
             case DOMAIN_EVENTS.REFERRAL_REWARD_AWARDED:
             case DOMAIN_EVENTS.COUPON_PROMOTION_REQUESTED:
@@ -51,20 +62,32 @@ export class NotificationEventHandler {
             case DOMAIN_EVENTS.QUERY_IN_PROGRESS:
             case DOMAIN_EVENTS.REVIEW_VISIBILITY_CHANGED:
                 return (await import("../services/support-email.service.js")).SupportEmailService.handle(params);
-            case DOMAIN_EVENTS.REVIEW_CREATED: return this.handleReviewCreated({ eventId, payload });
-            case DOMAIN_EVENTS.REVIEW_REMOVED_BY_ADMIN: return this.handleReviewRemovedByAdmin({ eventId, payload });
-            case DOMAIN_EVENTS.QUERY_ADMIN_REPLIED: return this.handleQueryAdminReplied({ eventId, payload });
-            case DOMAIN_EVENTS.QUERY_REQUESTER_REPLIED: return this.handleQueryRequesterReplied({ eventId, payload });
-            case DOMAIN_EVENTS.QUERY_ASSIGNED: return this.handleQueryAssigned({ eventId, payload });
-            case DOMAIN_EVENTS.QUERY_RESOLVED: return this.handleQueryResolved({ eventId, payload });
-            case DOMAIN_EVENTS.QUERY_REJECTED: return this.handleQueryRejected({ eventId, payload });
-            case DOMAIN_EVENTS.QUERY_REOPENED: return this.handleQueryReopened({ eventId, payload });
-            case DOMAIN_EVENTS.QUERY_DELETED: return this.handleQueryDeleted({ eventId, payload });
-            case DOMAIN_EVENTS.PAYMENT_FAILED: return this.handlePaymentFailed({ eventId, payload });
-            case DOMAIN_EVENTS.PAYMENT_REFUNDED: return this.handlePaymentRefunded({ eventId, payload });
+            case DOMAIN_EVENTS.REVIEW_CREATED:
+                return this.handleReviewCreated({ eventId, payload });
+            case DOMAIN_EVENTS.REVIEW_REMOVED_BY_ADMIN:
+                return this.handleReviewRemovedByAdmin({ eventId, payload });
+            case DOMAIN_EVENTS.QUERY_ADMIN_REPLIED:
+                return this.handleQueryAdminReplied({ eventId, payload });
+            case DOMAIN_EVENTS.QUERY_REQUESTER_REPLIED:
+                return this.handleQueryRequesterReplied({ eventId, payload });
+            case DOMAIN_EVENTS.QUERY_ASSIGNED:
+                return this.handleQueryAssigned({ eventId, payload });
+            case DOMAIN_EVENTS.QUERY_RESOLVED:
+                return this.handleQueryResolved({ eventId, payload });
+            case DOMAIN_EVENTS.QUERY_REJECTED:
+                return this.handleQueryRejected({ eventId, payload });
+            case DOMAIN_EVENTS.QUERY_REOPENED:
+                return this.handleQueryReopened({ eventId, payload });
+            case DOMAIN_EVENTS.QUERY_DELETED:
+                return this.handleQueryDeleted({ eventId, payload });
+            case DOMAIN_EVENTS.PAYMENT_FAILED:
+                return this.handlePaymentFailed({ eventId, payload });
+            case DOMAIN_EVENTS.PAYMENT_REFUNDED:
+                return this.handlePaymentRefunded({ eventId, payload });
             // PAYMENT_SUCCESS is intentionally not mapped to another end-user notification right now.
             //Successful payment already emits BOOKING_CONFIRMED, avoiding duplicate "payment successful" + "booking confirmed" notifications for the same action.
-            case DOMAIN_EVENTS.PAYMENT_SUCCESS: return { handled: true, notificationCreated: false };
+            case DOMAIN_EVENTS.PAYMENT_SUCCESS:
+                return { handled: true, notificationCreated: false };
             case DOMAIN_EVENTS.WALLET_CREDITED:
             case DOMAIN_EVENTS.WALLET_DEBITED:
                 return (await import("../services/wallet-notification.service.js")).WalletNotificationService.handleWallet(params);
@@ -167,9 +190,13 @@ export class NotificationEventHandler {
         });
         if (coordinatorId)
             await NotificationService.createFromTemplate({
-                recipientId: coordinatorId, recipientRole: Role.COORDINATOR, templateCode: "COORDINATOR_BOOKING_ASSIGNED",
-                variables: { bookingReference, scheduledAt }, referenceId: bookingId,
-                dedupeKey: `OUTBOX-${eventId}-COORDINATOR-${coordinatorId}`, channels: { email: true, push: true },
+                recipientId: coordinatorId,
+                recipientRole: Role.COORDINATOR,
+                templateCode: "COORDINATOR_BOOKING_ASSIGNED",
+                variables: { bookingReference, scheduledAt },
+                referenceId: bookingId,
+                dedupeKey: `OUTBOX-${eventId}-COORDINATOR-${coordinatorId}`,
+                channels: { email: true, push: true },
             });
         return result;
     }
@@ -266,7 +293,7 @@ export class NotificationEventHandler {
             templateCode: "BOOKING_STARTED",
             variables: {
                 bookingReference,
-                ...(startedAt ? { startedAt, } : {}),
+                ...(startedAt ? { startedAt } : {}),
             },
             referenceId: bookingId,
             dedupeKey: `OUTBOX-${eventId}-USER-${userId}`,
@@ -285,7 +312,7 @@ export class NotificationEventHandler {
             templateCode: "BOOKING_COMPLETED",
             variables: {
                 bookingReference,
-                ...(completedAt ? { completedAt, } : {}),
+                ...(completedAt ? { completedAt } : {}),
             },
             referenceId: bookingId,
             dedupeKey: `OUTBOX-${eventId}-USER-${userId}`,
@@ -336,7 +363,9 @@ export class NotificationEventHandler {
         const actorLabel = this.getActorLabel(payload);
         const bookingContext = this.getBookingContext(payload);
         const rawChangedFields = payload.changedFields;
-        const changedFields = Array.isArray(rawChangedFields) ? rawChangedFields.filter((value) => typeof value === "string").join(", ") : "";
+        const changedFields = Array.isArray(rawChangedFields)
+            ? rawChangedFields.filter((value) => typeof value === "string").join(", ")
+            : "";
         return NotificationService.createFromTemplate({
             recipientId: ownerId,
             recipientRole: Role.USER,
@@ -345,7 +374,7 @@ export class NotificationEventHandler {
                 fullName,
                 actorLabel,
                 bookingContext,
-                changedFields: changedFields || "family details"
+                changedFields: changedFields || "family details",
             },
             referenceId: familyMemberId,
             dedupeKey: `OUTBOX-${eventId}-USER-${ownerId}`,

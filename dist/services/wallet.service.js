@@ -3,7 +3,7 @@ import { Types } from "mongoose";
 import { Role } from "../types/rbac.js";
 import { Wallet } from "../models/wallet.model.js";
 import { User } from "../models/user.model.js";
-import { WalletTransaction } from "../models/wallet-transaction.model.js";
+import { WalletTransaction, } from "../models/wallet-transaction.model.js";
 import { OutboxService } from "./outbox.service.js";
 import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { Booking } from "../models/booking.model.js";
@@ -40,7 +40,10 @@ export class WalletService {
     static async getOrCreateWallet(params) {
         const ownerId = this.normalizedObjectId(params.ownerId, "owner ID");
         this.validateOwnerRole(params.ownerRole);
-        const user = await User.findOne({ _id: ownerId, role: params.ownerRole, isActive: true }).select("_id role").session(params.session).lean();
+        const user = await User.findOne({ _id: ownerId, role: params.ownerRole, isActive: true })
+            .select("_id role")
+            .session(params.session)
+            .lean();
         if (!user) {
             throw new Error(`${params.ownerRole} not found or inactive`);
         }
@@ -61,10 +64,10 @@ export class WalletService {
                     lifetimeCredits: 0,
                     lifetimeDebits: 0,
                     currency: "INR",
-                    isActive: true
-                }
+                    isActive: true,
+                },
             ], {
-                session: params.session
+                session: params.session,
             });
             if (!createdWallet) {
                 throw new Error("Failed to create wallet");
@@ -92,21 +95,36 @@ export class WalletService {
             throw new Error("Wallet idempotency key is required");
         }
         // Check idempotency before changing balance.
-        const existingTransaction = await WalletTransaction.findOne({ idempotencyKey: params.idempotencyKey.trim() }).session(params.session);
+        const existingTransaction = await WalletTransaction.findOne({
+            idempotencyKey: params.idempotencyKey.trim(),
+        }).session(params.session);
         if (existingTransaction) {
-            if (String(existingTransaction.ownerId) !== String(ownerId) || existingTransaction.ownerRole !== params.ownerRole || existingTransaction.amount !== amount || existingTransaction.type !== params.type)
+            if (String(existingTransaction.ownerId) !== String(ownerId) ||
+                existingTransaction.ownerRole !== params.ownerRole ||
+                existingTransaction.amount !== amount ||
+                existingTransaction.type !== params.type)
                 throw new Error("Wallet idempotency conflict");
             return existingTransaction;
         }
-        const wallet = await this.getOrCreateWallet({ ownerId, ownerRole: params.ownerRole, session: params.session });
+        const wallet = await this.getOrCreateWallet({
+            ownerId,
+            ownerRole: params.ownerRole,
+            session: params.session,
+        });
         const balanceBefore = this.round(wallet.availableBalance);
         const balanceAfter = this.round(balanceBefore + amount);
         wallet.availableBalance = balanceAfter;
         wallet.lifetimeCredits = this.round(wallet.lifetimeCredits + amount);
         await wallet.save({ session: params.session });
-        const bookingId = params.bookingId ? this.normalizedObjectId(params.bookingId, "booking ID") : undefined;
-        const familyResearchRequestId = params.familyResearchRequestId ? this.normalizedObjectId(params.familyResearchRequestId, "family research request ID") : undefined;
-        const createdBy = params.createdBy ? this.normalizedObjectId(params.createdBy, "created by") : undefined;
+        const bookingId = params.bookingId
+            ? this.normalizedObjectId(params.bookingId, "booking ID")
+            : undefined;
+        const familyResearchRequestId = params.familyResearchRequestId
+            ? this.normalizedObjectId(params.familyResearchRequestId, "family research request ID")
+            : undefined;
+        const createdBy = params.createdBy
+            ? this.normalizedObjectId(params.createdBy, "created by")
+            : undefined;
         const [transaction] = await WalletTransaction.create([
             {
                 walletId: wallet._id,
@@ -122,7 +140,7 @@ export class WalletService {
                 idempotencyKey: params.idempotencyKey.trim(),
                 ...(params.reference ? { reference: params.reference.trim() } : {}),
                 ...(params.description ? { description: params.description.trim() } : {}),
-                ...(createdBy ? { createdBy } : {})
+                ...(createdBy ? { createdBy } : {}),
             },
         ], { session: params.session });
         if (!transaction) {
@@ -140,11 +158,19 @@ export class WalletService {
                 ownerRole: params.ownerRole,
                 amount,
                 transactionType: params.type,
-                balanceAfter
+                balanceAfter,
             },
-            session: params.session
+            session: params.session,
         });
-        await AuditLogService.record({ ...(createdBy ? { actorId: createdBy.toString(), actorRole: "ADMIN" } : { actorRole: "SYSTEM" }), action: `finance.wallet.credit.${params.type.toLowerCase()}`, resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
+        await AuditLogService.record({
+            ...(createdBy
+                ? { actorId: createdBy.toString(), actorRole: "ADMIN" }
+                : { actorRole: "SYSTEM" }),
+            action: `finance.wallet.credit.${params.type.toLowerCase()}`,
+            resourceType: "wallet_transaction",
+            resourceId: transaction._id.toString(),
+            outcome: "SUCCESS",
+        }, params.session);
         return transaction;
     }
     // Reserve money for withdrawal. No ledger transaction is created because money has not left the wallet yet. availableBalance decreases reservedBalance increases
@@ -152,7 +178,11 @@ export class WalletService {
         const amount = this.validateAmount(params.amount);
         const ownerId = this.normalizedObjectId(params.ownerId, "owner ID");
         this.validateOwnerRole(params.ownerRole);
-        const wallet = await this.getOrCreateWallet({ ownerId, ownerRole: params.ownerRole, session: params.session });
+        const wallet = await this.getOrCreateWallet({
+            ownerId,
+            ownerRole: params.ownerRole,
+            session: params.session,
+        });
         // Atomic balance check.
         // Important: Do not simply read balance and then save. Two simultaneous withdrawal requests could otherwise reserve the same money.
         const updatedWallet = await Wallet.findOneAndUpdate({
@@ -162,7 +192,7 @@ export class WalletService {
             isActive: true,
             availableBalance: { $gte: amount },
         }, {
-            $inc: { availableBalance: -amount, reservedBalance: amount }
+            $inc: { availableBalance: -amount, reservedBalance: amount },
         }, { new: true, runValidators: true, session: params.session });
         if (!updatedWallet) {
             throw new Error("Insufficient available wallet balance");
@@ -178,16 +208,16 @@ export class WalletService {
             ownerId,
             ownerRole: params.ownerRole,
             isActive: true,
-            reservedBalance: { $gte: amount }
+            reservedBalance: { $gte: amount },
         }, {
             $inc: {
                 availableBalance: amount,
-                reservedBalance: -amount
-            }
+                reservedBalance: -amount,
+            },
         }, {
             new: true,
             runValidators: true,
-            session: params.session
+            session: params.session,
         });
         if (!updatedWallet) {
             throw new Error("Wallet reservation not found or insufficient reserver balance");
@@ -203,9 +233,16 @@ export class WalletService {
         if (!params.idempotencyKey?.trim()) {
             throw new Error("Wallet idempotency key is required");
         }
-        const existingTransaction = await WalletTransaction.findOne({ idempotencyKey: params.idempotencyKey.trim() }).session(params.session);
+        const existingTransaction = await WalletTransaction.findOne({
+            idempotencyKey: params.idempotencyKey.trim(),
+        }).session(params.session);
         if (existingTransaction) {
-            if (String(existingTransaction.ownerId) !== String(ownerId) || existingTransaction.ownerRole !== params.ownerRole || existingTransaction.amount !== amount || existingTransaction.type !== "WITHDRAWAL" || existingTransaction.direction !== "DEBIT" || String(existingTransaction.withdrawalRequestId) !== String(withdrawalRequestId))
+            if (String(existingTransaction.ownerId) !== String(ownerId) ||
+                existingTransaction.ownerRole !== params.ownerRole ||
+                existingTransaction.amount !== amount ||
+                existingTransaction.type !== "WITHDRAWAL" ||
+                existingTransaction.direction !== "DEBIT" ||
+                String(existingTransaction.withdrawalRequestId) !== String(withdrawalRequestId))
                 throw new Error("Withdrawal ledger idempotency conflict");
             return existingTransaction;
         }
@@ -217,8 +254,8 @@ export class WalletService {
         }, {
             $inc: {
                 reservedBalance: -amount,
-                lifetimeDebits: amount
-            }
+                lifetimeDebits: amount,
+            },
         }, { new: false, runValidators: true, session: params.session });
         if (!wallet) {
             throw new Error("Insufficient reserved wallet balance");
@@ -241,8 +278,8 @@ export class WalletService {
                 idempotencyKey: params.idempotencyKey.trim(),
                 ...(params.reference ? { reference: params.reference.trim() } : {}),
                 ...(params.description ? { description: params.description.trim() } : {}),
-                ...(createdBy ? { createdBy } : {})
-            }
+                ...(createdBy ? { createdBy } : {}),
+            },
         ], { session: params.session });
         if (!transaction) {
             throw new Error("Failed to create withdrawal wallet transaction");
@@ -259,11 +296,18 @@ export class WalletService {
                 ownerRole: params.ownerRole,
                 amount,
                 transactionType: "WITHDRAWAL",
-                withdrawalRequestId: withdrawalRequestId.toString()
+                withdrawalRequestId: withdrawalRequestId.toString(),
             },
-            session: params.session
+            session: params.session,
         });
-        await AuditLogService.record({ actorRole: "ADMIN", actorId: createdBy.toString(), action: "finance.wallet.withdrawal_debit", resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
+        await AuditLogService.record({
+            actorRole: "ADMIN",
+            actorId: createdBy.toString(),
+            action: "finance.wallet.withdrawal_debit",
+            resourceType: "wallet_transaction",
+            resourceId: transaction._id.toString(),
+            outcome: "SUCCESS",
+        }, params.session);
         return transaction;
     }
     // ADMIN DEBIT. Used only for controlled admin adjustments. This removes money directly from availableBalance.
@@ -278,7 +322,9 @@ export class WalletService {
         if (!params.description?.trim()) {
             throw new Error("Admin debit reason is required");
         }
-        const existringTransaction = await WalletTransaction.findOne({ idempotencyKey: params.idempotencyKey.trim() }).session(params.session);
+        const existringTransaction = await WalletTransaction.findOne({
+            idempotencyKey: params.idempotencyKey.trim(),
+        }).session(params.session);
         if (existringTransaction) {
             return existringTransaction;
         }
@@ -290,12 +336,12 @@ export class WalletService {
         }, {
             $inc: {
                 availableBalance: -amount,
-                lifetimeDebits: amount
-            }
+                lifetimeDebits: amount,
+            },
         }, {
             new: false,
             runValidators: true,
-            session: params.session
+            session: params.session,
         });
         if (!wallet) {
             throw new Error("Insufficient available wallet balance");
@@ -315,8 +361,8 @@ export class WalletService {
                 idempotencyKey: params.idempotencyKey.trim(),
                 ...(params.reference ? { reference: params.reference.trim() } : {}),
                 description: params.description.trim(),
-                createdBy
-            }
+                createdBy,
+            },
         ], { session: params.session });
         if (!transaction) {
             throw new Error("Failed to create admin debit transaction");
@@ -327,13 +373,24 @@ export class WalletService {
             aggregateType: "WALLET",
             aggregateId: wallet._id.toString(),
             payload: {
-                walletId: wallet._id.toString(), transactionId: transaction._id.toString(),
-                ownerId: ownerId.toString(), ownerRole: params.ownerRole,
-                amount, transactionType: "ADMIN_DEBIT", balanceAfter,
+                walletId: wallet._id.toString(),
+                transactionId: transaction._id.toString(),
+                ownerId: ownerId.toString(),
+                ownerRole: params.ownerRole,
+                amount,
+                transactionType: "ADMIN_DEBIT",
+                balanceAfter,
             },
             session: params.session,
         });
-        await AuditLogService.record({ actorRole: "ADMIN", actorId: createdBy.toString(), action: "finance.wallet.admin_debit", resourceType: "wallet_transaction", resourceId: transaction._id.toString(), outcome: "SUCCESS" }, params.session);
+        await AuditLogService.record({
+            actorRole: "ADMIN",
+            actorId: createdBy.toString(),
+            action: "finance.wallet.admin_debit",
+            resourceType: "wallet_transaction",
+            resourceId: transaction._id.toString(),
+            outcome: "SUCCESS",
+        }, params.session);
         return transaction;
     }
     // Convenience wrapper for booking refund
@@ -351,9 +408,11 @@ export class WalletService {
             bookingId,
             idempotencyKey: `BOOKING_REFUND:${bookingId.toString()}:${refundId}`,
             reference: refundId,
-            description: params.reason?.trim() ? `Booking refund ${params.reason.trim()}` : "Booking refund",
+            description: params.reason?.trim()
+                ? `Booking refund ${params.reason.trim()}`
+                : "Booking refund",
             ...(params.createdBy ? { createdBy: params.createdBy } : {}),
-            session: params.session
+            session: params.session,
         });
     }
     // Convenience wrapper for family research refund One full refund per research request.
@@ -363,7 +422,9 @@ export class WalletService {
         if (!refundId) {
             throw new Error("Refund ID is required");
         }
-        const description = params.reason?.trim() ? `Family research refund: ${params.reason.trim()}` : "Family research refund";
+        const description = params.reason?.trim()
+            ? `Family research refund: ${params.reason.trim()}`
+            : "Family research refund";
         const transaction = await this.credit({
             ownerId: params.userId,
             ownerRole: Role.USER,
@@ -378,8 +439,10 @@ export class WalletService {
         });
         // Verify the returned transaction, including when the existing credit method returns an idempotent transaction.
         const userId = this.normalizedObjectId(params.userId, "user ID");
-        if (!transaction.ownerId.equals(userId) || transaction.ownerRole !== Role.USER ||
-            transaction.type !== "FAMILY_RESEARCH_REFUND" || transaction.direction !== "CREDIT" ||
+        if (!transaction.ownerId.equals(userId) ||
+            transaction.ownerRole !== Role.USER ||
+            transaction.type !== "FAMILY_RESEARCH_REFUND" ||
+            transaction.direction !== "CREDIT" ||
             transaction.amount !== this.validateAmount(params.amount) ||
             !transaction.familyResearchRequestId?.equals(researchRequestId) ||
             transaction.reference !== refundId) {
@@ -399,7 +462,7 @@ export class WalletService {
             idempotencyKey: `COORDINATOR_EARNING:${bookingId.toString()}`,
             reference: bookingId.toString(),
             description: "Coordinator earning for completed booking",
-            session: params.session
+            session: params.session,
         });
     }
     // Get My Wallet
@@ -420,7 +483,8 @@ export class WalletService {
             "isActive",
             "createdAt",
             "updatedAt",
-        ].join(" ")).lean();
+        ].join(" "))
+            .lean();
         // A wallet doesnot have to exist until user's first financial operation. Do not create a wallet just because the user opened the wallet screen.
         if (!wallet) {
             return {
@@ -442,10 +506,20 @@ export class WalletService {
         this.validateOwnerRole(ownerRole);
         const ownerObjectId = this.normalizedObjectId(ownerId, "owner ID");
         const page = Number.isInteger(options.page) && Number(options.page) > 0 ? Number(options.page) : 1;
-        const limit = Number.isInteger(options.limit) && Number(options.limit) > 0 ? Math.min(Number(options.limit), 100) : 20;
-        const allowedTypes = ["BOOKING_REFUND", "FAMILY_RESEARCH_REFUND", "COORDINATOR_EARNING", "WITHDRAWAL", "WITHDRAWAL_REVERSAL", "ADMIN_CREDIT", "ADMIN_DEBIT"];
-        const allowedDirections = ["CREDIT", "DEBIT",];
-        const filter = { ownerId: ownerObjectId, ownerRole, };
+        const limit = Number.isInteger(options.limit) && Number(options.limit) > 0
+            ? Math.min(Number(options.limit), 100)
+            : 20;
+        const allowedTypes = [
+            "BOOKING_REFUND",
+            "FAMILY_RESEARCH_REFUND",
+            "COORDINATOR_EARNING",
+            "WITHDRAWAL",
+            "WITHDRAWAL_REVERSAL",
+            "ADMIN_CREDIT",
+            "ADMIN_DEBIT",
+        ];
+        const allowedDirections = ["CREDIT", "DEBIT"];
+        const filter = { ownerId: ownerObjectId, ownerRole };
         if (options.type) {
             if (!allowedTypes.includes(options.type)) {
                 throw new Error("Invalid wallet transaction type");
@@ -523,7 +597,7 @@ export class WalletService {
                 if (matchingBookings.length > 0) {
                     searchConditions.push({
                         bookingId: {
-                            $in: matchingBookings.map(booking => booking._id),
+                            $in: matchingBookings.map((booking) => booking._id),
                         },
                     });
                 }
@@ -548,15 +622,28 @@ export class WalletService {
             WalletTransaction.countDocuments(filter),
         ]);
         // Collect booking IDs only from transactions that actually belong to a booking.
-        const bookingIds = [...new Set(transactions.map((transaction) => transaction.bookingId?.toString()).filter((bookingId) => Boolean(bookingId))),];
+        const bookingIds = [
+            ...new Set(transactions
+                .map((transaction) => transaction.bookingId?.toString())
+                .filter((bookingId) => Boolean(bookingId))),
+        ];
         // Batch query bookings. We only need entries because serviceSnapshot/packageSnapshot are stored inside booking entries.
-        const bookings = bookingIds.length > 0 ? await Booking.find({ _id: { $in: bookingIds.map((bookingId) => new Types.ObjectId(bookingId)), }, isDeleted: false, }).select(["_id", "bookingReference", "entries",].join(" ")).lean() : [];
-        const bookingMap = new Map(bookings.map((booking) => [booking._id.toString(), booking,]));
+        const bookings = bookingIds.length > 0
+            ? await Booking.find({
+                _id: { $in: bookingIds.map((bookingId) => new Types.ObjectId(bookingId)) },
+                isDeleted: false,
+            })
+                .select(["_id", "bookingReference", "entries"].join(" "))
+                .lean()
+            : [];
+        const bookingMap = new Map(bookings.map((booking) => [booking._id.toString(), booking]));
         // Create lightweight booking information for wallet UI.
         const data = transactions.map((transaction) => {
-            const booking = transaction.bookingId ? bookingMap.get(transaction.bookingId.toString()) : undefined;
+            const booking = transaction.bookingId
+                ? bookingMap.get(transaction.bookingId.toString())
+                : undefined;
             if (!booking) {
-                return { ...transaction, bookingSnapshot: null, };
+                return { ...transaction, bookingSnapshot: null };
             }
             const entry = booking.entries?.[0];
             // Direct service booking
@@ -604,7 +691,11 @@ export class WalletService {
             };
         });
         return {
-            data, total, page, limit, totalPages: Math.ceil(total / limit),
+            data,
+            total,
+            page,
+            limit,
+            totalPages: Math.ceil(total / limit),
         };
     }
 }

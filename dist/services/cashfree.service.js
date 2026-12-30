@@ -16,13 +16,15 @@ export class CashfreeService {
                 const bTime = new Date(b.payment_completion_time ?? b.payment_time ?? 0).getTime();
                 return bTime - aTime;
             });
-            return (successfulPayments[0] ?? null);
+            return successfulPayments[0] ?? null;
         }
         catch (error) {
             throw this.getProviderError(error, "Failed to fetch Cashfree payment details");
         }
     }
-    static baseUrl = process.env.CASHFREE_ENV === "PROD" ? "https://api.cashfree.com/pg" : "https://sandbox.cashfree.com/pg";
+    static baseUrl = process.env.CASHFREE_ENV === "PROD"
+        ? "https://api.cashfree.com/pg"
+        : "https://sandbox.cashfree.com/pg";
     // Keep the version configurable so an API upgrade does not require a code change.
     static apiVersion = process.env.CASHFREE_API_VERSION ?? "2025-01-01";
     static async wait(milliseconds) {
@@ -159,9 +161,16 @@ export class CashfreeService {
                 const providerCode = error.response?.data?.code;
                 const providerMessage = error.response?.data?.message;
                 const requestId = error.response?.headers?.["x-request-id"];
-                console.error("Cashfree create-order failed", { status, providerCode, providerMessage, requestId, orderId });
+                console.error("Cashfree create-order failed", {
+                    status,
+                    providerCode,
+                    providerMessage,
+                    requestId,
+                    orderId,
+                });
                 const ambiguousFailure = status === 500 || status === 502 || status === 503 || status === 504;
-                const duplicateOrder = providerCode === "order_already_exists" || providerMessage?.toLowerCase().includes("same id is already present");
+                const duplicateOrder = providerCode === "order_already_exists" ||
+                    providerMessage?.toLowerCase().includes("same id is already present");
                 if (ambiguousFailure || duplicateOrder) {
                     let recoveryError;
                     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -178,7 +187,10 @@ export class CashfreeService {
                             await this.wait(500);
                         }
                     }
-                    console.error("Cashfree order recovery failed", { orderId, message: recoveryError instanceof Error ? recoveryError.message : "Unknown error" });
+                    console.error("Cashfree order recovery failed", {
+                        orderId,
+                        message: recoveryError instanceof Error ? recoveryError.message : "Unknown error",
+                    });
                 }
             }
             throw this.getProviderError(error, "Failed to create Cashfree order");
@@ -202,7 +214,10 @@ export class CashfreeService {
             return false;
         }
         const rawPayload = Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : rawBody;
-        const computedSignature = crypto.createHmac("sha256", clientSecret).update(normalizedTimestamp + rawPayload, "utf8").digest();
+        const computedSignature = crypto
+            .createHmac("sha256", clientSecret)
+            .update(normalizedTimestamp + rawPayload, "utf8")
+            .digest();
         let receivedSignature;
         try {
             receivedSignature = Buffer.from(normalizedSignature, "base64");

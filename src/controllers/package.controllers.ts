@@ -2,15 +2,22 @@ import type { Request, Response } from "express";
 import { PackageService } from "../services/package.service.js";
 import { PackageDiagnosticsEngine } from "../services/package-diagnostics-engine.service.js";
 
-const parsePositiveInteger = (value: unknown, defaultValue: number, maximum?: number,) => {
+const parsePositiveInteger = (value: unknown, defaultValue: number, maximum?: number) => {
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) { return defaultValue; }
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return defaultValue;
+  }
   return maximum ? Math.min(parsed, maximum) : parsed;
 };
 
 const parseIdList = (value: unknown): string[] | undefined => {
-  if (typeof value !== "string") { return undefined; }
-  const ids = value.split(",").map((id) => id.trim()).filter(Boolean);
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const ids = value
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
   return ids.length ? ids : undefined;
 };
 
@@ -98,11 +105,17 @@ export const getPackageById = async (req: Request, res: Response) => {
 
 export const getAllPackages = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, categoryId, locationId, tierId, limit, page, sortBy, sortOrder } = req.query;
+    const { searchTerm, categoryId, locationId, tierId, limit, page, sortBy, sortOrder } =
+      req.query;
     const parsedLimit = parsePositiveInteger(limit, 20, 100);
     const parsedPage = parsePositiveInteger(page, 1);
 
-    const { data, total, page: currentPage, totalPages } = await PackageService.findPackages(
+    const {
+      data,
+      total,
+      page: currentPage,
+      totalPages,
+    } = await PackageService.findPackages(
       searchTerm as string,
       categoryId as string,
       locationId as string,
@@ -134,13 +147,29 @@ export const getAllPackages = async (req: Request, res: Response) => {
 
 export const getAllPackagesAdmin = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, categoryId, locationId, tierId, limit, page, isActive, isComplete, sortBy, sortOrder } = req.query;
+    const {
+      searchTerm,
+      categoryId,
+      locationId,
+      tierId,
+      limit,
+      page,
+      isActive,
+      isComplete,
+      sortBy,
+      sortOrder,
+    } = req.query;
     const activeBool = isActive === "true" ? true : isActive === "false" ? false : undefined;
     const completeBool = isComplete === "true" ? true : isComplete === "false" ? false : undefined;
     const parsedLimit = parsePositiveInteger(limit, 20, 100);
     const parsedPage = parsePositiveInteger(page, 1);
 
-    const { data, total, page: currentPage, totalPages } = await PackageService.findPackages(
+    const {
+      data,
+      total,
+      page: currentPage,
+      totalPages,
+    } = await PackageService.findPackages(
       searchTerm as string,
       categoryId as string,
       locationId as string,
@@ -163,9 +192,7 @@ export const getAllPackagesAdmin = async (req: Request, res: Response) => {
   } catch (error: any) {
     return res.status(400).json({
       success: false,
-      message:
-        error.message ||
-        "Failed to fetch packages",
+      message: error.message || "Failed to fetch packages",
     });
   }
 };
@@ -293,7 +320,11 @@ export const getRelatedPackageService = async (req: Request, res: Response) => {
   try {
     const { packageId, tierId, locationId } = req.params;
 
-    const data = await PackageService.getRelatedPackageService(packageId as string, tierId as string, locationId as string);
+    const data = await PackageService.getRelatedPackageService(
+      packageId as string,
+      tierId as string,
+      locationId as string,
+    );
 
     return res.status(200).json({
       success: true,
@@ -335,7 +366,10 @@ export const getFullPackageByCities = async (req: Request, res: Response) => {
       });
     }
 
-    const data = await PackageService.getFullPackageByCities(packageId as string, cityIds as string[]);
+    const data = await PackageService.getFullPackageByCities(
+      packageId as string,
+      cityIds as string[],
+    );
 
     return res.status(200).json({
       success: true,
@@ -367,7 +401,12 @@ export const getPackagesByLocation = async (req: Request, res: Response) => {
       });
     }
 
-    const { data, total, page: currentPage, totalPages } = await PackageService.getPackagesByLocation(
+    const {
+      data,
+      total,
+      page: currentPage,
+      totalPages,
+    } = await PackageService.getPackagesByLocation(
       cityIdArray,
       categoryIdArray,
       parsedLimit,
@@ -380,7 +419,7 @@ export const getPackagesByLocation = async (req: Request, res: Response) => {
       (sortBy as string) || "name",
       sortOrder === "desc" ? "desc" : "asc",
 
-      normalizedSearchTerm
+      normalizedSearchTerm,
     );
 
     return res.status(200).json({
@@ -410,7 +449,12 @@ export const exportPackagesToCsv = async (req: Request, res: Response) => {
 
     return res.status(200).send(`\uFEFF${csv}`);
   } catch (error: any) {
-    const status = typeof error?.statusCode === "number" ? error.statusCode : error?.message === "No packages found for export" ? 404 : 500;
+    const status =
+      typeof error?.statusCode === "number"
+        ? error.statusCode
+        : error?.message === "No packages found for export"
+          ? 404
+          : 500;
     return res.status(status).json({
       success: false,
       message: error.message || "Failed to export packages",

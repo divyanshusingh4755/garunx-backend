@@ -1,4 +1,4 @@
-import { TaxProfileService } from "../services/taxprofile.service.js";
+import { TaxProfileService, } from "../services/taxprofile.service.js";
 const getStatusCode = (error) => {
     if (typeof error?.statusCode === "number") {
         return error.statusCode;
@@ -165,7 +165,9 @@ export class TaxProfileController {
             const taxProfile = await TaxProfileService.updateTaxProfileStatus(req.params.taxProfileId, req.body.isActive, adminId);
             return res.status(200).json({
                 success: true,
-                message: req.body.isActive ? "Tax profile activated successfully" : "Tax profile deactivated successfully",
+                message: req.body.isActive
+                    ? "Tax profile activated successfully"
+                    : "Tax profile deactivated successfully",
                 data: taxProfile,
             });
         }

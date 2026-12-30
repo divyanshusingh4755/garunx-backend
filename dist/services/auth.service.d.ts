@@ -4,7 +4,7 @@ import type { HydratedDocument, Types } from "mongoose";
 import mongoose from "mongoose";
 import { ApprovalStatus, AvailabilityStatus, VerificationStatus, type Caste, type Gender, type Gotra } from "../types/enums.js";
 export declare const ADMIN_USER_EXPORT_COLUMNS: readonly ["fullName", "email", "phoneNumber", "rbacRoles", "isActive", "createdAt"];
-export type AdminUserExportColumn = typeof ADMIN_USER_EXPORT_COLUMNS[number];
+export type AdminUserExportColumn = (typeof ADMIN_USER_EXPORT_COLUMNS)[number];
 export declare class RefreshAuthError extends Error {
     readonly statusCode: 403 | 409;
     constructor(statusCode: 403 | 409, message: string);

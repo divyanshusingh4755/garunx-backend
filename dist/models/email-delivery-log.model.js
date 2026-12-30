@@ -1,5 +1,5 @@
 import { Schema, model, Types } from "mongoose";
-import { EMAIL_LOG_KINDS, EMAIL_LOG_STATUSES, EMAIL_FAILURE_CODES } from "../utils/emailAuditPolicy.js";
+import { EMAIL_LOG_KINDS, EMAIL_LOG_STATUSES, EMAIL_FAILURE_CODES, } from "../utils/emailAuditPolicy.js";
 const schema = new Schema({
     kind: { type: String, enum: EMAIL_LOG_KINDS, required: true },
     status: { type: String, enum: EMAIL_LOG_STATUSES, required: true },
@@ -8,10 +8,14 @@ const schema = new Schema({
     referenceId: { type: Schema.Types.ObjectId },
     templateCode: { type: String, maxlength: 100 },
     queueJobId: { type: String, maxlength: 120, select: false },
-    attempt: Number, maxAttempts: Number, finalAttempt: Boolean,
+    attempt: Number,
+    maxAttempts: Number,
+    finalAttempt: Boolean,
     errorCode: { type: String, enum: EMAIL_FAILURE_CODES },
     startedAt: { type: Date, required: true },
-    finishedAt: Date, acceptedAt: Date, durationMs: Number,
+    finishedAt: Date,
+    acceptedAt: Date,
+    durationMs: Number,
     expiresAt: { type: Date, required: true },
 }, { versionKey: false });
 schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });

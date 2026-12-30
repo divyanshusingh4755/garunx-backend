@@ -4,11 +4,20 @@ import { PolicyService } from "../services/policy.service.js";
 type PolicyType = "TERMS" | "PRIVACY" | "REFUND";
 type UserType = "User" | "Coordinator";
 
-const getErrorMessage = (error: unknown, fallback: string): string => error instanceof Error ? error.message : fallback;
+const getErrorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error ? error.message : fallback;
 
-const getErrorStatus = (error: unknown,): number => {
-  if (!(error instanceof Error)) { return 400; }
-  if (error.message === "Policy not found" || error.message.includes("policy not found") || error.message === "No policies found for export") { return 404; }
+const getErrorStatus = (error: unknown): number => {
+  if (!(error instanceof Error)) {
+    return 400;
+  }
+  if (
+    error.message === "Policy not found" ||
+    error.message.includes("policy not found") ||
+    error.message === "No policies found for export"
+  ) {
+    return 404;
+  }
   return 400;
 };
 
@@ -22,7 +31,12 @@ export const createPolicy = async (req: Request, res: Response) => {
       data,
     });
   } catch (error: unknown) {
-    if (typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === 11000) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === 11000
+    ) {
       return res.status(409).json({
         success: false,
         message: "A policy version was created concurrently. Please retry.",
@@ -38,10 +52,14 @@ export const createPolicy = async (req: Request, res: Response) => {
 
 export const updatePolicy = async (req: Request, res: Response) => {
   try {
-    const payload: { title?: string; content?: string; } = {};
+    const payload: { title?: string; content?: string } = {};
 
-    if (Object.prototype.hasOwnProperty.call(req.body, "title")) { payload.title = req.body.title; }
-    if (Object.prototype.hasOwnProperty.call(req.body, "content")) { payload.content = req.body.content; }
+    if (Object.prototype.hasOwnProperty.call(req.body, "title")) {
+      payload.title = req.body.title;
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body, "content")) {
+      payload.content = req.body.content;
+    }
 
     const data = await PolicyService.updatePolicy(req.params.id as string, payload);
 
@@ -101,7 +119,10 @@ export const togglePolicyStatus = async (req: Request, res: Response) => {
 
 export const getPolicyByType = async (req: Request, res: Response) => {
   try {
-    const data = await PolicyService.getPolicyByType(req.params.type as PolicyType, req.query.userType as UserType);
+    const data = await PolicyService.getPolicyByType(
+      req.params.type as PolicyType,
+      req.query.userType as UserType,
+    );
 
     return res.status(200).json({
       success: true,

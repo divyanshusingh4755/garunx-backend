@@ -4,7 +4,7 @@ const withdrawalDestinationSnapshotSchema = new Schema({
     type: {
         type: String,
         enum: ["BANK", "UPI"],
-        required: true
+        required: true,
     },
     accountHolderName: {
         type: String,
@@ -26,17 +26,17 @@ const withdrawalDestinationSnapshotSchema = new Schema({
     upiId: {
         type: String,
         trim: true,
-        lowercase: true
-    }
+        lowercase: true,
+    },
 }, {
-    _id: false
+    _id: false,
 });
 const withdrawalRequestSchema = new Schema({
     walletId: {
         type: Schema.Types.ObjectId,
         ref: "Wallet",
         required: true,
-        index: true
+        index: true,
     },
     ownerId: {
         type: Schema.Types.ObjectId,
@@ -48,7 +48,7 @@ const withdrawalRequestSchema = new Schema({
         type: String,
         enum: [Role.USER, Role.COORDINATOR],
         required: true,
-        index: true
+        index: true,
     },
     amount: {
         type: Number,
@@ -64,7 +64,7 @@ const withdrawalRequestSchema = new Schema({
     },
     destinationSnapshot: {
         type: withdrawalDestinationSnapshotSchema,
-        required: true
+        required: true,
     },
     paymentMethod: {
         type: String,
@@ -78,57 +78,57 @@ const withdrawalRequestSchema = new Schema({
         type: Date,
         required: true,
         default: Date.now,
-        index: true
+        index: true,
     },
     approvedAt: {
         type: Date,
     },
     approvedBy: {
         type: Schema.Types.ObjectId,
-        ref: "User"
+        ref: "User",
     },
     processingAt: {
-        type: Date
+        type: Date,
     },
     processingBy: {
         type: Schema.Types.ObjectId,
-        ref: "User"
+        ref: "User",
     },
     paidAt: {
-        type: Date
+        type: Date,
     },
     paidBy: {
         type: Schema.Types.ObjectId,
-        ref: "User"
+        ref: "User",
     },
     rejectedAt: {
-        type: Date
+        type: Date,
     },
     rejectedBy: {
         type: Schema.Types.ObjectId,
-        ref: "User"
+        ref: "User",
     },
     rejectionReason: {
         type: String,
         trim: true,
-        maxLength: 500
+        maxLength: 500,
     },
     cancelledAt: {
         type: Date,
     },
     cancelledBy: {
         type: Schema.Types.ObjectId,
-        ref: "User"
+        ref: "User",
     },
     cancellationReason: {
         type: String,
         trim: true,
-        maxLength: 500
+        maxLength: 500,
     },
     adminNotes: {
         type: String,
         trim: true,
-        maxLength: 1000
+        maxLength: 1000,
     },
 }, {
     timestamps: true,
@@ -141,11 +141,11 @@ withdrawalRequestSchema.index({
 });
 withdrawalRequestSchema.index({
     status: 1,
-    requestedAt: -1
+    requestedAt: -1,
 });
 withdrawalRequestSchema.index({
     walletId: 1,
-    createdAt: -1
+    createdAt: -1,
 });
 export const WithdrawalRequest = model("WithdrawalRequest", withdrawalRequestSchema);
 //# sourceMappingURL=withdrawal-request.model.js.map

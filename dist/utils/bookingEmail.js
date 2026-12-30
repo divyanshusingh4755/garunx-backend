@@ -1,26 +1,43 @@
 // Email-only helpers. No financial state is changed here.
 export const BOOKING_EMAIL_CODES = new Set([
-    "BOOKING_CONFIRMED", "BOOKING_ASSIGNMENT_REQUESTED", "BOOKING_ASSIGNED",
-    "BOOKING_RESCHEDULED", "COORDINATOR_BOOKING_RESCHEDULED", "BOOKING_CANCELLED",
-    "COORDINATOR_BOOKING_CANCELLED", "BOOKING_STARTED", "BOOKING_COMPLETED",
-    "PAYMENT_FAILED", "PAYMENT_REFUNDED", "BOOKING_24_HOUR_REMINDER",
-    "PAYMENT_EXPIRY_REMINDER", "COORDINATOR_BOOKING_24_HOUR_REMINDER",
+    "BOOKING_CONFIRMED",
+    "BOOKING_ASSIGNMENT_REQUESTED",
+    "BOOKING_ASSIGNED",
+    "BOOKING_RESCHEDULED",
+    "COORDINATOR_BOOKING_RESCHEDULED",
+    "BOOKING_CANCELLED",
+    "COORDINATOR_BOOKING_CANCELLED",
+    "BOOKING_STARTED",
+    "BOOKING_COMPLETED",
+    "PAYMENT_FAILED",
+    "PAYMENT_REFUNDED",
+    "BOOKING_24_HOUR_REMINDER",
+    "PAYMENT_EXPIRY_REMINDER",
+    "COORDINATOR_BOOKING_24_HOUR_REMINDER",
     "COORDINATOR_BOOKING_ASSIGNED",
 ]);
 const activeStatuses = ["CONFIRMED", "ASSIGNED", "ASSIGNMENT_PENDING"];
 export function isCurrentBeneficiaryEvent(event, status, scheduledAt, expectedTime, now = Date.now()) {
     switch (event) {
-        case "cancelled": return status === "CANCELLED";
-        case "completed": return status === "COMPLETED";
+        case "cancelled":
+            return status === "CANCELLED";
+        case "completed":
+            return status === "COMPLETED";
         case "confirmed":
         case "rescheduled":
         case "reminder":
-            return activeStatuses.includes(status) &&
-                (expectedTime === undefined ? !scheduledAt : scheduledAt?.getTime() === expectedTime && expectedTime > now);
+            return (activeStatuses.includes(status) &&
+                (expectedTime === undefined
+                    ? !scheduledAt
+                    : scheduledAt?.getTime() === expectedTime && expectedTime > now));
     }
 }
 export function formatBookingDate(date) {
-    return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(date) + " IST";
+    return (new Intl.DateTimeFormat("en-IN", {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "Asia/Kolkata",
+    }).format(date) + " IST");
 }
 export function isCurrentReminder(code, status, paymentStatus, date, expectedTime, now = Date.now()) {
     if (!date || date.getTime() !== expectedTime || expectedTime <= now)
@@ -31,8 +48,11 @@ export function isCurrentReminder(code, status, paymentStatus, date, expectedTim
 }
 export function receiptParagraphs(reference, payment) {
     if (!["PAID", "PARTIAL_REFUND", "REFUNDED"].includes(payment.status) ||
-        typeof payment.amountPaid !== "number" || !Number.isFinite(payment.amountPaid) || payment.amountPaid < 0 ||
-        !payment.paidAt || !Number.isFinite(payment.paidAt.getTime()))
+        typeof payment.amountPaid !== "number" ||
+        !Number.isFinite(payment.amountPaid) ||
+        payment.amountPaid < 0 ||
+        !payment.paidAt ||
+        !Number.isFinite(payment.paidAt.getTime()))
         return [];
     const currency = payment.currency ?? "INR";
     if (!/^[A-Z]{3}$/.test(currency))
@@ -42,8 +62,13 @@ export function receiptParagraphs(reference, payment) {
         "Payment receipt — " + reference,
         "Original amount paid: " + amount,
         "Payment received: " + formatBookingDate(payment.paidAt),
-        ...(payment.status === "REFUNDED" ? ["Current payment status: Refunded. The amount above is the original payment, not the outstanding balance."] :
-            payment.status === "PARTIAL_REFUND" ? ["Current payment status: Partially refunded. The amount above is the original payment."] : []),
+        ...(payment.status === "REFUNDED"
+            ? [
+                "Current payment status: Refunded. The amount above is the original payment, not the outstanding balance.",
+            ]
+            : payment.status === "PARTIAL_REFUND"
+                ? ["Current payment status: Partially refunded. The amount above is the original payment."]
+                : []),
         "Sign in to your GarunX account to view the invoice under your booking. This email is a payment receipt, not a tax invoice.",
     ];
 }
@@ -55,10 +80,15 @@ export function beneficiaryContent(event, reference, scheduledAt) {
         completed: "Your GarunX booking has been completed",
         reminder: "Upcoming GarunX booking reminder",
     }[event];
-    return { title, paragraphs: [
+    return {
+        title,
+        paragraphs: [
             "Booking reference: " + reference,
-            ...(scheduledAt && ["confirmed", "rescheduled", "reminder"].includes(event) ? ["Scheduled time: " + formatBookingDate(scheduledAt)] : []),
+            ...(scheduledAt && ["confirmed", "rescheduled", "reminder"].includes(event)
+                ? ["Scheduled time: " + formatBookingDate(scheduledAt)]
+                : []),
             "Contact the person who arranged the booking for details. If this message was unexpected, you can ignore it.",
-        ] };
+        ],
+    };
 }
 //# sourceMappingURL=bookingEmail.js.map

@@ -1,6 +1,11 @@
 import mongoose, { Types, type ClientSession } from "mongoose";
 import { Booking } from "../models/booking.model.js";
-import { Review, type ReviewDirection, type ReviewModerationStatus, type ReviewVisibility } from "../models/review.model.js";
+import {
+  Review,
+  type ReviewDirection,
+  type ReviewModerationStatus,
+  type ReviewVisibility,
+} from "../models/review.model.js";
 import { User } from "../models/user.model.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
 import { OutboxService } from "./outbox.service.js";
@@ -41,7 +46,8 @@ interface ReviewParticipants {
   direction: ReviewDirection;
 }
 
-export type ReviewModerationAction = "HIDE" | "UNPUBLISH" | "PUBLISH" | "FLAG" | "UNFLAG" | "DELETE";
+export type ReviewModerationAction =
+  "HIDE" | "UNPUBLISH" | "PUBLISH" | "FLAG" | "UNFLAG" | "DELETE";
 
 interface ModerateReviewInput {
   reviewId: string;
@@ -64,16 +70,11 @@ export class ReviewService {
     ]);
   }
 
-  private static normalizeReviewSearch(
-    searchTerm?: string
-  ): string {
-    const normalizedSearchTerm =
-      searchTerm?.trim() ?? "";
+  private static normalizeReviewSearch(searchTerm?: string): string {
+    const normalizedSearchTerm = searchTerm?.trim() ?? "";
 
     if (normalizedSearchTerm.length > 200) {
-      throw new Error(
-        "Search term cannot exceed 200 characters"
-      );
+      throw new Error("Search term cannot exceed 200 characters");
     }
 
     return normalizedSearchTerm;
@@ -81,16 +82,13 @@ export class ReviewService {
 
   private static buildReviewSearchFilter(
     searchTerm: string,
-    scope: "PERSONAL" | "PUBLIC"
+    scope: "PERSONAL" | "PUBLIC",
   ): ReviewQuery | null {
     if (!searchTerm) {
       return null;
     }
 
-    const regex = new RegExp(
-      escapeRegex(searchTerm),
-      "i"
-    );
+    const regex = new RegExp(escapeRegex(searchTerm), "i");
 
     const conditions: ReviewQuery[] = [
       {
@@ -109,12 +107,7 @@ export class ReviewService {
     // Additional fields for authenticated
     // personal review listings only.
     if (scope === "PERSONAL") {
-      const directionRegex = new RegExp(
-        escapeRegex(
-          searchTerm.replace(/\s+/g, "_")
-        ),
-        "i"
-      );
+      const directionRegex = new RegExp(escapeRegex(searchTerm.replace(/\s+/g, "_")), "i");
 
       conditions.push({
         direction: directionRegex,
@@ -122,8 +115,7 @@ export class ReviewService {
 
       // Exact MongoDB identifiers.
       if (/^[a-fA-F0-9]{24}$/.test(searchTerm)) {
-        const objectId =
-          new Types.ObjectId(searchTerm);
+        const objectId = new Types.ObjectId(searchTerm);
 
         conditions.push(
           {
@@ -131,7 +123,7 @@ export class ReviewService {
           },
           {
             bookingId: objectId,
-          }
+          },
         );
       }
     }
@@ -151,7 +143,9 @@ export class ReviewService {
     const allowedSortFields = new Set(["createdAt", "updatedAt", "rating", "editedAt"]);
     const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
     const sortCriteria: SortSpecification = { [safeSortBy]: sortOrder === "asc" ? 1 : -1 };
-    if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
+    if (safeSortBy !== "createdAt") {
+      sortCriteria.createdAt = -1;
+    }
     return sortCriteria;
   }
 
@@ -160,36 +154,58 @@ export class ReviewService {
 
     // CUSTOMER -> COORDINATOR Update ratingSum, totalRatings and averageRating atomically inside MongoDB. This prevents lost updates when multiple reviews are created/edited/moderated concurrently.
     if (direction === "CUSTOMER_TO_COORDINATOR") {
-      const result = await User.updateOne({
-        _id: revieweeId, coordinatorProfile: { $exists: true },
+      const result = await User.updateOne(
+        {
+          _id: revieweeId,
+          coordinatorProfile: { $exists: true },
 
-        // Do not allow the aggregate to become negative. This is especially important when a review is hidden, unpublished or deleted and its rating is being subtracted.
-        $expr: {
-          $and: [
-            { $gte: [{ $add: [{ $ifNull: ["$coordinatorProfile.ratingSum", 0] }, ratingDelta] }, 0] },
-            { $gte: [{ $add: [{ $ifNull: ["$coordinatorProfile.totalRatings", 0] }, countDelta] }, 0] },
-          ],
+          // Do not allow the aggregate to become negative. This is especially important when a review is hidden, unpublished or deleted and its rating is being subtracted.
+          $expr: {
+            $and: [
+              {
+                $gte: [
+                  { $add: [{ $ifNull: ["$coordinatorProfile.ratingSum", 0] }, ratingDelta] },
+                  0,
+                ],
+              },
+              {
+                $gte: [
+                  { $add: [{ $ifNull: ["$coordinatorProfile.totalRatings", 0] }, countDelta] },
+                  0,
+                ],
+              },
+            ],
+          },
         },
-      },
         [
           {
             $set: {
               "coordinatorProfile.ratingSum": {
                 $let: {
                   vars: {
-                    newRatingSum: { $add: [{ $ifNull: ["$coordinatorProfile.ratingSum", 0] }, ratingDelta] },
-                    newTotalRatings: { $add: [{ $ifNull: ["$coordinatorProfile.totalRatings", 0] }, countDelta] },
+                    newRatingSum: {
+                      $add: [{ $ifNull: ["$coordinatorProfile.ratingSum", 0] }, ratingDelta],
+                    },
+                    newTotalRatings: {
+                      $add: [{ $ifNull: ["$coordinatorProfile.totalRatings", 0] }, countDelta],
+                    },
                   },
                   in: { $cond: [{ $eq: ["$$newTotalRatings", 0] }, 0, "$$newRatingSum"] },
                 },
               },
-              "coordinatorProfile.totalRatings": { $add: [{ $ifNull: ["$coordinatorProfile.totalRatings", 0] }, countDelta] },
+              "coordinatorProfile.totalRatings": {
+                $add: [{ $ifNull: ["$coordinatorProfile.totalRatings", 0] }, countDelta],
+              },
 
               "coordinatorProfile.averageRating": {
                 $let: {
                   vars: {
-                    newRatingSum: { $add: [{ $ifNull: ["$coordinatorProfile.ratingSum", 0] }, ratingDelta] },
-                    newTotalRatings: { $add: [{ $ifNull: ["$coordinatorProfile.totalRatings", 0] }, countDelta] },
+                    newRatingSum: {
+                      $add: [{ $ifNull: ["$coordinatorProfile.ratingSum", 0] }, ratingDelta],
+                    },
+                    newTotalRatings: {
+                      $add: [{ $ifNull: ["$coordinatorProfile.totalRatings", 0] }, countDelta],
+                    },
                   },
                   in: {
                     $cond: [
@@ -208,9 +224,15 @@ export class ReviewService {
 
       if (result.matchedCount === 0) {
         // Only run an additional read when something abnormal occurred. Normal rating updates remain a single atomic database operation.
-        const reviewee = await User.findById(revieweeId).select("_id coordinatorProfile").session(session);
-        if (!reviewee) { throw new Error("Reviewee not found"); }
-        if (!reviewee.coordinatorProfile) { throw new Error("Coordinator profile not found"); }
+        const reviewee = await User.findById(revieweeId)
+          .select("_id coordinatorProfile")
+          .session(session);
+        if (!reviewee) {
+          throw new Error("Reviewee not found");
+        }
+        if (!reviewee.coordinatorProfile) {
+          throw new Error("Coordinator profile not found");
+        }
         throw new Error("Invalid coordinator rating aggregate state");
       }
       return;
@@ -224,7 +246,9 @@ export class ReviewService {
           $expr: {
             $and: [
               { $gte: [{ $add: [{ $ifNull: ["$ratingSummary.ratingSum", 0] }, ratingDelta] }, 0] },
-              { $gte: [{ $add: [{ $ifNull: ["$ratingSummary.totalRatings", 0] }, countDelta] }, 0] },
+              {
+                $gte: [{ $add: [{ $ifNull: ["$ratingSummary.totalRatings", 0] }, countDelta] }, 0],
+              },
             ],
           },
         },
@@ -234,14 +258,22 @@ export class ReviewService {
               ratingSummary: {
                 $let: {
                   vars: {
-                    newRatingSum: { $add: [{ $ifNull: ["$ratingSummary.ratingSum", 0] }, ratingDelta] },
-                    newTotalRatings: { $add: [{ $ifNull: ["$ratingSummary.totalRatings", 0] }, countDelta] },
+                    newRatingSum: {
+                      $add: [{ $ifNull: ["$ratingSummary.ratingSum", 0] }, ratingDelta],
+                    },
+                    newTotalRatings: {
+                      $add: [{ $ifNull: ["$ratingSummary.totalRatings", 0] }, countDelta],
+                    },
                   },
                   in: {
                     ratingSum: { $cond: [{ $eq: ["$$newTotalRatings", 0] }, 0, "$$newRatingSum"] },
                     totalRatings: "$$newTotalRatings",
                     averageRating: {
-                      $cond: [{ $gt: ["$$newTotalRatings", 0] }, { $divide: ["$$newRatingSum", "$$newTotalRatings"] }, 0],
+                      $cond: [
+                        { $gt: ["$$newTotalRatings", 0] },
+                        { $divide: ["$$newRatingSum", "$$newTotalRatings"] },
+                        0,
+                      ],
                     },
                   },
                 },
@@ -253,8 +285,12 @@ export class ReviewService {
       );
 
       if (result.matchedCount === 0) {
-        const reviewee = await User.findById(revieweeId).select("_id ratingSummary").session(session);
-        if (!reviewee) { throw new Error("Reviewee not found"); }
+        const reviewee = await User.findById(revieweeId)
+          .select("_id ratingSummary")
+          .session(session);
+        if (!reviewee) {
+          throw new Error("Reviewee not found");
+        }
         throw new Error("Invalid customer rating aggregate state");
       }
       return;
@@ -263,33 +299,82 @@ export class ReviewService {
     throw new Error("Invalid review direction");
   }
 
-  private static resolveReviewParticipants(booking: { userId?: Types.ObjectId; assignment?: { assignedCoordinatorId?: Types.ObjectId; }; }, loggedInUserId: Types.ObjectId): ReviewParticipants {
+  private static resolveReviewParticipants(
+    booking: { userId?: Types.ObjectId; assignment?: { assignedCoordinatorId?: Types.ObjectId } },
+    loggedInUserId: Types.ObjectId,
+  ): ReviewParticipants {
     const customerId = booking.userId;
     const coordinatorId = booking.assignment?.assignedCoordinatorId;
-    if (!customerId) { throw new Error("Customer is not associated with this booking"); }
-    if (!coordinatorId) { throw new Error("Coordinator is not assigned to this booking"); }
+    if (!customerId) {
+      throw new Error("Customer is not associated with this booking");
+    }
+    if (!coordinatorId) {
+      throw new Error("Coordinator is not assigned to this booking");
+    }
 
     if (customerId.equals(loggedInUserId)) {
-      return { reviewerId: customerId, revieweeId: coordinatorId, direction: "CUSTOMER_TO_COORDINATOR" };
+      return {
+        reviewerId: customerId,
+        revieweeId: coordinatorId,
+        direction: "CUSTOMER_TO_COORDINATOR",
+      };
     }
 
     if (coordinatorId.equals(loggedInUserId)) {
-      return { reviewerId: coordinatorId, revieweeId: customerId, direction: "COORDINATOR_TO_CUSTOMER" };
+      return {
+        reviewerId: coordinatorId,
+        revieweeId: customerId,
+        direction: "COORDINATOR_TO_CUSTOMER",
+      };
     }
 
     throw new Error("You are not authorized to review this booking");
   }
 
-  static async getAllReviews(params: { searchTerm?: string; direction?: ReviewDirection; visibility?: ReviewVisibility; moderationStatus?: ReviewModerationStatus; isDeleted?: boolean; rating?: number; reviewerId?: string; revieweeId?: string; bookingId?: string; limit?: number; page?: number; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { searchTerm, direction, visibility, moderationStatus, isDeleted, rating, reviewerId, revieweeId, bookingId, limit = 40, page = 1, sortBy = "createdAt", sortOrder = "desc" } = params;
+  static async getAllReviews(params: {
+    searchTerm?: string;
+    direction?: ReviewDirection;
+    visibility?: ReviewVisibility;
+    moderationStatus?: ReviewModerationStatus;
+    isDeleted?: boolean;
+    rating?: number;
+    reviewerId?: string;
+    revieweeId?: string;
+    bookingId?: string;
+    limit?: number;
+    page?: number;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
+    const {
+      searchTerm,
+      direction,
+      visibility,
+      moderationStatus,
+      isDeleted,
+      rating,
+      reviewerId,
+      revieweeId,
+      bookingId,
+      limit = 40,
+      page = 1,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = params;
 
     // Normalize pagination first.
     const { safePage, safeLimit, skip } = this.safePagination(page, limit, 40);
 
     // Validate IDs before creating the Redis cache key.
-    if (reviewerId && !Types.ObjectId.isValid(reviewerId)) { throw new Error("Invalid reviewer id"); }
-    if (revieweeId && !Types.ObjectId.isValid(revieweeId)) { throw new Error("Invalid reviewee id"); }
-    if (bookingId && !Types.ObjectId.isValid(bookingId)) { throw new Error("Invalid booking id"); }
+    if (reviewerId && !Types.ObjectId.isValid(reviewerId)) {
+      throw new Error("Invalid reviewer id");
+    }
+    if (revieweeId && !Types.ObjectId.isValid(revieweeId)) {
+      throw new Error("Invalid reviewee id");
+    }
+    if (bookingId && !Types.ObjectId.isValid(bookingId)) {
+      throw new Error("Invalid booking id");
+    }
 
     // Normalize the sort field so the cache key represents the actual MongoDB query.
     const allowedSortFields = new Set([
@@ -300,63 +385,75 @@ export class ReviewService {
       "reviewerName",
     ]);
     const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const cacheKey = CacheKeys.reviewList({ searchTerm, direction, visibility, moderationStatus, isDeleted, rating, reviewerId, revieweeId, bookingId, limit: safeLimit, page: safePage, sortBy: safeSortBy, sortOrder });
+    const cacheKey = CacheKeys.reviewList({
+      searchTerm,
+      direction,
+      visibility,
+      moderationStatus,
+      isDeleted,
+      rating,
+      reviewerId,
+      revieweeId,
+      bookingId,
+      limit: safeLimit,
+      page: safePage,
+      sortBy: safeSortBy,
+      sortOrder,
+    });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
       ttlSeconds: CACHE_TTL_SECONDS.REVIEW_LIST,
       loader: async () => {
         const query: ReviewQuery = {};
-        if (direction) { query.direction = direction; }
-        if (visibility) { query.visibility = visibility; }
-        if (moderationStatus) { query.moderationStatus = moderationStatus; }
-        if (typeof isDeleted === "boolean") { query.isDeleted = isDeleted; }
-        if (rating !== undefined) { query.rating = rating; }
-        if (reviewerId) { query.reviewerId = new Types.ObjectId(reviewerId); }
-        if (revieweeId) { query.revieweeId = new Types.ObjectId(revieweeId); }
-        if (bookingId) { query.bookingId = new Types.ObjectId(bookingId); }
+        if (direction) {
+          query.direction = direction;
+        }
+        if (visibility) {
+          query.visibility = visibility;
+        }
+        if (moderationStatus) {
+          query.moderationStatus = moderationStatus;
+        }
+        if (typeof isDeleted === "boolean") {
+          query.isDeleted = isDeleted;
+        }
+        if (rating !== undefined) {
+          query.rating = rating;
+        }
+        if (reviewerId) {
+          query.reviewerId = new Types.ObjectId(reviewerId);
+        }
+        if (revieweeId) {
+          query.revieweeId = new Types.ObjectId(revieweeId);
+        }
+        if (bookingId) {
+          query.bookingId = new Types.ObjectId(bookingId);
+        }
 
         const normalizedSearch = searchTerm?.trim();
         if (normalizedSearch) {
           const regex = new RegExp(escapeRegex(normalizedSearch), "i");
           const matchingReviewers = await User.find({
-            $or: [
-              { fullName: regex },
-              { userReference: regex },
-            ],
+            $or: [{ fullName: regex }, { userReference: regex }],
           })
             .select("_id")
             .lean();
 
           query.$or = [
             { review: regex },
-            { reviewerId: { $in: matchingReviewers.map((reviewer) => reviewer._id) } }
+            { reviewerId: { $in: matchingReviewers.map((reviewer) => reviewer._id) } },
           ];
         }
 
         try {
           const populateReview = (criteria: ReviewQuery) =>
             Review.find(criteria)
-              .populate(
-                "reviewerId",
-                "fullName profileImage role userReference"
-              )
-              .populate(
-                "revieweeId",
-                "fullName profileImage role userReference"
-              )
-              .populate(
-                "bookingId",
-                "bookingReference status completedAt"
-              )
-              .populate(
-                "moderatedBy",
-                "fullName role userReference"
-              )
-              .populate(
-                "deletedBy",
-                "fullName role userReference"
-              );
+              .populate("reviewerId", "fullName profileImage role userReference")
+              .populate("revieweeId", "fullName profileImage role userReference")
+              .populate("bookingId", "bookingReference status completedAt")
+              .populate("moderatedBy", "fullName role userReference")
+              .populate("deletedBy", "fullName role userReference");
 
           const fetchRows = async () => {
             if (safeSortBy === "reviewerName") {
@@ -374,12 +471,7 @@ export class ReviewService {
                 _id: { $in: ids },
               }).lean();
 
-              const rowMap = new Map(
-                rows.map((row) => [
-                  String(row._id),
-                  row,
-                ])
-              );
+              const rowMap = new Map(rows.map((row) => [String(row._id), row]));
 
               return ids.flatMap((id) => {
                 const row = rowMap.get(String(id));
@@ -388,21 +480,13 @@ export class ReviewService {
             }
 
             return populateReview(query)
-              .sort(
-                this.getSortCriteria(
-                  safeSortBy,
-                  sortOrder
-                )
-              )
+              .sort(this.getSortCriteria(safeSortBy, sortOrder))
               .skip(skip)
               .limit(safeLimit)
               .lean();
           };
 
-          const [data, total] = await Promise.all([
-            fetchRows(),
-            Review.countDocuments(query),
-          ]);
+          const [data, total] = await Promise.all([fetchRows(), Review.countDocuments(query)]);
 
           return {
             data,
@@ -412,14 +496,9 @@ export class ReviewService {
             totalPages: Math.ceil(total / safeLimit),
           };
         } catch (error: unknown) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Unknown error";
+          const message = error instanceof Error ? error.message : "Unknown error";
 
-          throw new Error(
-            `Review fetch failed: ${message}`
-          );
+          throw new Error(`Review fetch failed: ${message}`);
         }
       },
     });
@@ -428,9 +507,15 @@ export class ReviewService {
   static async createReviewService(input: CreateReviewInput) {
     const { bookingId, reviewerId, rating, review, imageUrl } = input;
 
-    if (!Types.ObjectId.isValid(bookingId)) { throw new Error("Invalid booking id"); }
-    if (!Types.ObjectId.isValid(reviewerId)) { throw new Error("Invalid reviewer id"); }
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) { throw new Error("Rating must be between 1 and 5"); }
+    if (!Types.ObjectId.isValid(bookingId)) {
+      throw new Error("Invalid booking id");
+    }
+    if (!Types.ObjectId.isValid(reviewerId)) {
+      throw new Error("Invalid reviewer id");
+    }
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      throw new Error("Rating must be between 1 and 5");
+    }
 
     const bookingObjectId = new Types.ObjectId(bookingId);
     const reviewerObjectId = new Types.ObjectId(reviewerId);
@@ -440,18 +525,53 @@ export class ReviewService {
       let createdReview = null;
 
       await session.withTransaction(async () => {
-        const booking = await Booking.findOne({ _id: bookingObjectId, isDeleted: false }).session(session);
-        if (!booking) { throw new Error("Booking not found"); }
-        if (booking.status !== "COMPLETED") { throw new Error("Review can only be submitted after booking completion"); }
+        const booking = await Booking.findOne({ _id: bookingObjectId, isDeleted: false }).session(
+          session,
+        );
+        if (!booking) {
+          throw new Error("Booking not found");
+        }
+        if (booking.status !== "COMPLETED") {
+          throw new Error("Review can only be submitted after booking completion");
+        }
 
         const participants = this.resolveReviewParticipants(booking, reviewerObjectId);
-        const existingReview = await Review.findOne({ bookingId: booking._id, reviewerId: participants.reviewerId }).select("_id").session(session).lean();
-        if (existingReview) { throw new Error("You have already reviewed this booking"); }
+        const existingReview = await Review.findOne({
+          bookingId: booking._id,
+          reviewerId: participants.reviewerId,
+        })
+          .select("_id")
+          .session(session)
+          .lean();
+        if (existingReview) {
+          throw new Error("You have already reviewed this booking");
+        }
 
-        const [reviewDocument] = await Review.create([{ bookingId: booking._id, reviewerId: participants.reviewerId, revieweeId: participants.revieweeId, direction: participants.direction, rating, review: review ?? null, imageUrl: imageUrl ?? null }], { session });
-        if (!reviewDocument) { throw new Error("Failed to create review"); }
+        const [reviewDocument] = await Review.create(
+          [
+            {
+              bookingId: booking._id,
+              reviewerId: participants.reviewerId,
+              revieweeId: participants.revieweeId,
+              direction: participants.direction,
+              rating,
+              review: review ?? null,
+              imageUrl: imageUrl ?? null,
+            },
+          ],
+          { session },
+        );
+        if (!reviewDocument) {
+          throw new Error("Failed to create review");
+        }
 
-        await this.adjustRatingAggregate({ revieweeId: participants.revieweeId, direction: participants.direction, ratingDelta: rating, countDelta: 1, session });
+        await this.adjustRatingAggregate({
+          revieweeId: participants.revieweeId,
+          direction: participants.direction,
+          ratingDelta: rating,
+          countDelta: 1,
+          session,
+        });
         await OutboxService.createEvent({
           eventId: `REVIEW.CREATED:${reviewDocument._id.toString()}`,
           eventType: DOMAIN_EVENTS.REVIEW_CREATED,
@@ -471,11 +591,15 @@ export class ReviewService {
         createdReview = reviewDocument;
       });
 
-      if (!createdReview) { throw new Error("Failed to create review"); }
+      if (!createdReview) {
+        throw new Error("Failed to create review");
+      }
       await this.invalidateReviewCache();
       return createdReview;
     } catch (error: unknown) {
-      if (error && typeof error === "object" && "code" in error && error.code === 11000) { throw new Error("You have already reviewed this booking"); }
+      if (error && typeof error === "object" && "code" in error && error.code === 11000) {
+        throw new Error("You have already reviewed this booking");
+      }
       throw error;
     } finally {
       await session.endSession();
@@ -485,8 +609,12 @@ export class ReviewService {
   static async editReviewService(input: EditReviewInput) {
     const { reviewId, reviewerId, rating, review, imageUrl } = input;
 
-    if (!Types.ObjectId.isValid(reviewId)) { throw new Error("Invalid review id"); }
-    if (!Types.ObjectId.isValid(reviewerId)) { throw new Error("Invalid reviewer id"); }
+    if (!Types.ObjectId.isValid(reviewId)) {
+      throw new Error("Invalid review id");
+    }
+    if (!Types.ObjectId.isValid(reviewerId)) {
+      throw new Error("Invalid reviewer id");
+    }
     if (rating !== undefined && (!Number.isInteger(rating) || rating < 1 || rating > 5)) {
       throw new Error("Rating must be between 1 and 5");
     }
@@ -494,7 +622,9 @@ export class ReviewService {
     const hasRating = Object.prototype.hasOwnProperty.call(input, "rating");
     const hasReview = Object.prototype.hasOwnProperty.call(input, "review");
     const hasImageUrl = Object.prototype.hasOwnProperty.call(input, "imageUrl");
-    if (!hasRating && !hasReview && !hasImageUrl) { throw new Error("At least one field is required to update"); }
+    if (!hasRating && !hasReview && !hasImageUrl) {
+      throw new Error("At least one field is required to update");
+    }
 
     const reviewObjectId = new Types.ObjectId(reviewId);
     const reviewerObjectId = new Types.ObjectId(reviewerId);
@@ -504,28 +634,48 @@ export class ReviewService {
       let updatedReview = null;
 
       await session.withTransaction(async () => {
-        const reviewDocument = await Review.findOne({ _id: reviewObjectId, isDeleted: false }).session(session);
-        if (!reviewDocument) { throw new Error("Review not found"); }
-        if (!reviewDocument.reviewerId.equals(reviewerObjectId)) { throw new Error("You are not authorized to edit this review"); }
+        const reviewDocument = await Review.findOne({
+          _id: reviewObjectId,
+          isDeleted: false,
+        }).session(session);
+        if (!reviewDocument) {
+          throw new Error("Review not found");
+        }
+        if (!reviewDocument.reviewerId.equals(reviewerObjectId)) {
+          throw new Error("You are not authorized to edit this review");
+        }
 
         if (hasRating && rating !== undefined && rating !== reviewDocument.rating) {
           const ratingDelta = rating - reviewDocument.rating;
-          const contributesToRating = reviewDocument.visibility === "PUBLISHED" && !reviewDocument.isDeleted;
+          const contributesToRating =
+            reviewDocument.visibility === "PUBLISHED" && !reviewDocument.isDeleted;
           if (contributesToRating) {
-            await this.adjustRatingAggregate({ revieweeId: reviewDocument.revieweeId, direction: reviewDocument.direction, ratingDelta, countDelta: 0, session });
+            await this.adjustRatingAggregate({
+              revieweeId: reviewDocument.revieweeId,
+              direction: reviewDocument.direction,
+              ratingDelta,
+              countDelta: 0,
+              session,
+            });
           }
           reviewDocument.rating = rating;
         }
 
-        if (hasReview) { reviewDocument.review = review ?? null; }
-        if (hasImageUrl) { reviewDocument.imageUrl = imageUrl ?? null; }
+        if (hasReview) {
+          reviewDocument.review = review ?? null;
+        }
+        if (hasImageUrl) {
+          reviewDocument.imageUrl = imageUrl ?? null;
+        }
 
         reviewDocument.editedAt = new Date();
         reviewDocument.editCount = reviewDocument.editCount + 1;
         updatedReview = await reviewDocument.save({ session });
       });
 
-      if (!updatedReview) { throw new Error("Failed to update review"); }
+      if (!updatedReview) {
+        throw new Error("Failed to update review");
+      }
       await this.invalidateReviewCache();
       return updatedReview;
     } finally {
@@ -536,8 +686,12 @@ export class ReviewService {
   static async moderateReviewService(input: ModerateReviewInput) {
     const { reviewId, adminId, action, reason } = input;
 
-    if (!Types.ObjectId.isValid(reviewId)) { throw new Error("Invalid review id"); }
-    if (!Types.ObjectId.isValid(adminId)) { throw new Error("Invalid admin id"); }
+    if (!Types.ObjectId.isValid(reviewId)) {
+      throw new Error("Invalid review id");
+    }
+    if (!Types.ObjectId.isValid(adminId)) {
+      throw new Error("Invalid admin id");
+    }
 
     const reviewObjectId = new Types.ObjectId(reviewId);
     const adminObjectId = new Types.ObjectId(adminId);
@@ -548,20 +702,29 @@ export class ReviewService {
 
       await session.withTransaction(async () => {
         const reviewDocument = await Review.findById(reviewObjectId).session(session);
-        if (!reviewDocument) { throw new Error("Review not found"); }
-        if (reviewDocument.isDeleted) { throw new Error("Deleted review cannot be moderated"); }
+        if (!reviewDocument) {
+          throw new Error("Review not found");
+        }
+        if (reviewDocument.isDeleted) {
+          throw new Error("Deleted review cannot be moderated");
+        }
 
         const previousVisibility = reviewDocument.visibility;
-        const wasContributing = reviewDocument.visibility === "PUBLISHED" && !reviewDocument.isDeleted;
+        const wasContributing =
+          reviewDocument.visibility === "PUBLISHED" && !reviewDocument.isDeleted;
 
         switch (action) {
           case "HIDE":
-            if (reviewDocument.visibility === "HIDDEN") { throw new Error("Review is already hidden"); }
+            if (reviewDocument.visibility === "HIDDEN") {
+              throw new Error("Review is already hidden");
+            }
             reviewDocument.visibility = "HIDDEN";
             break;
 
           case "UNPUBLISH":
-            if (reviewDocument.visibility === "UNPUBLISHED") { throw new Error("Review is already unpublished"); }
+            if (reviewDocument.visibility === "UNPUBLISHED") {
+              throw new Error("Review is already unpublished");
+            }
             reviewDocument.visibility = "UNPUBLISHED";
             break;
 
@@ -572,7 +735,9 @@ export class ReviewService {
 
           case "FLAG":
             reviewDocument.moderationStatus = "FLAGGED";
-            if (reason) { reviewDocument.moderationReason = reason; }
+            if (reason) {
+              reviewDocument.moderationReason = reason;
+            }
             break;
 
           case "UNFLAG":
@@ -585,17 +750,28 @@ export class ReviewService {
             reviewDocument.isDeleted = true;
             reviewDocument.deletedBy = adminObjectId;
             reviewDocument.deletedAt = new Date();
-            if (reason === null) { reviewDocument.set("deletionReason", undefined); }
-            else if (reason !== undefined) { reviewDocument.deletionReason = reason; }
+            if (reason === null) {
+              reviewDocument.set("deletionReason", undefined);
+            } else if (reason !== undefined) {
+              reviewDocument.deletionReason = reason;
+            }
             break;
 
-          default: throw new Error("Invalid moderation action");
+          default:
+            throw new Error("Invalid moderation action");
         }
 
-        const isContributing = reviewDocument.visibility === "PUBLISHED" && !reviewDocument.isDeleted;
+        const isContributing =
+          reviewDocument.visibility === "PUBLISHED" && !reviewDocument.isDeleted;
 
         if (wasContributing !== isContributing) {
-          await this.adjustRatingAggregate({ revieweeId: reviewDocument.revieweeId, direction: reviewDocument.direction, ratingDelta: isContributing ? reviewDocument.rating : -reviewDocument.rating, countDelta: isContributing ? 1 : -1, session });
+          await this.adjustRatingAggregate({
+            revieweeId: reviewDocument.revieweeId,
+            direction: reviewDocument.direction,
+            ratingDelta: isContributing ? reviewDocument.rating : -reviewDocument.rating,
+            countDelta: isContributing ? 1 : -1,
+            session,
+          });
         }
 
         if (action !== "DELETE") {
@@ -603,8 +779,11 @@ export class ReviewService {
           reviewDocument.moderatedAt = new Date();
 
           if (reason !== undefined) {
-            if (reason === null) { reviewDocument.set("moderationReason", undefined); }
-            else { reviewDocument.moderationReason = reason; }
+            if (reason === null) {
+              reviewDocument.set("moderationReason", undefined);
+            } else {
+              reviewDocument.moderationReason = reason;
+            }
           }
         }
 
@@ -613,13 +792,22 @@ export class ReviewService {
         if (action !== "DELETE" && previousVisibility !== reviewDocument.visibility) {
           await OutboxService.createEvent({
             eventId: `REVIEW.VISIBILITY_CHANGED:${reviewDocument._id.toString()}:${reviewDocument.updatedAt.getTime()}`,
-            eventType: DOMAIN_EVENTS.REVIEW_VISIBILITY_CHANGED, aggregateType: "REVIEW", aggregateId: reviewDocument._id.toString(),
-            payload: { reviewId: reviewDocument._id.toString(), visibility: reviewDocument.visibility }, session,
+            eventType: DOMAIN_EVENTS.REVIEW_VISIBILITY_CHANGED,
+            aggregateType: "REVIEW",
+            aggregateId: reviewDocument._id.toString(),
+            payload: {
+              reviewId: reviewDocument._id.toString(),
+              visibility: reviewDocument.visibility,
+            },
+            session,
           });
         }
 
         if (action === "DELETE") {
-          const booking = await Booking.findById(reviewDocument.bookingId).select("_id bookingReference").session(session).lean();
+          const booking = await Booking.findById(reviewDocument.bookingId)
+            .select("_id bookingReference")
+            .session(session)
+            .lean();
           await OutboxService.createEvent({
             eventId: `REVIEW.REMOVED_BY_ADMIN:${reviewDocument._id.toString()}:${reviewDocument.updatedAt.getTime()}`,
             eventType: DOMAIN_EVENTS.REVIEW_REMOVED_BY_ADMIN,
@@ -639,7 +827,9 @@ export class ReviewService {
         }
       });
 
-      if (!moderatedReview) { throw new Error("Failed to moderate review"); }
+      if (!moderatedReview) {
+        throw new Error("Failed to moderate review");
+      }
       await this.invalidateReviewCache();
       return moderatedReview;
     } finally {
@@ -647,11 +837,15 @@ export class ReviewService {
     }
   }
 
-  static async getMyBookingReview(input: { bookingId: string; userId: string; }) {
+  static async getMyBookingReview(input: { bookingId: string; userId: string }) {
     const { bookingId, userId } = input;
 
-    if (!Types.ObjectId.isValid(bookingId)) { throw new Error("Invalid booking id"); }
-    if (!Types.ObjectId.isValid(userId)) { throw new Error("Invalid user id"); }
+    if (!Types.ObjectId.isValid(bookingId)) {
+      throw new Error("Invalid booking id");
+    }
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new Error("Invalid user id");
+    }
 
     const cacheKey = CacheKeys.myBookingReview(bookingId, userId);
 
@@ -663,23 +857,46 @@ export class ReviewService {
         const bookingObjectId = new Types.ObjectId(bookingId);
         const userObjectId = new Types.ObjectId(userId);
 
-        const booking = await Booking.findOne({ _id: bookingObjectId, isDeleted: false }).select("_id userId status assignment.assignedCoordinatorId bookingReference completedAt").lean();
-        if (!booking) { throw new Error("Booking not found"); }
+        const booking = await Booking.findOne({ _id: bookingObjectId, isDeleted: false })
+          .select("_id userId status assignment.assignedCoordinatorId bookingReference completedAt")
+          .lean();
+        if (!booking) {
+          throw new Error("Booking not found");
+        }
 
         const customerId = booking.userId;
         const coordinatorId = booking.assignment?.assignedCoordinatorId;
-        if (!customerId) { throw new Error("Customer is not associated with this booking"); }
-        if (!coordinatorId) { throw new Error("Coordinator is not assigned to this booking"); }
+        if (!customerId) {
+          throw new Error("Customer is not associated with this booking");
+        }
+        if (!coordinatorId) {
+          throw new Error("Coordinator is not assigned to this booking");
+        }
 
         const isCustomer = customerId.equals(userObjectId);
         const isCoordinator = coordinatorId.equals(userObjectId);
-        if (!isCustomer && !isCoordinator) { throw new Error("You are not authorized to access review details for this booking"); }
+        if (!isCustomer && !isCoordinator) {
+          throw new Error("You are not authorized to access review details for this booking");
+        }
 
-        const review = await Review.findOne({ bookingId: bookingObjectId, reviewerId: userObjectId, isDeleted: false }).select("rating review imageUrl direction visibility moderationStatus editedAt editCount createdAt updatedAt").lean();
+        const review = await Review.findOne({
+          bookingId: bookingObjectId,
+          reviewerId: userObjectId,
+          isDeleted: false,
+        })
+          .select(
+            "rating review imageUrl direction visibility moderationStatus editedAt editCount createdAt updatedAt",
+          )
+          .lean();
         const hasReviewed = Boolean(review);
 
         return {
-          booking: { _id: booking._id, bookingReference: booking.bookingReference, status: booking.status, completedAt: booking.completedAt },
+          booking: {
+            _id: booking._id,
+            bookingReference: booking.bookingReference,
+            status: booking.status,
+            completedAt: booking.completedAt,
+          },
           role: isCustomer ? "USER" : "COORDINATOR",
           canReview: booking.status === "COMPLETED" && !hasReviewed,
           hasReviewed,
@@ -714,22 +931,13 @@ export class ReviewService {
       throw new Error("Invalid user id");
     }
 
-    const normalizedSearchTerm =
-      this.normalizeReviewSearch(searchTerm);
+    const normalizedSearchTerm = this.normalizeReviewSearch(searchTerm);
 
-    const { safePage, safeLimit, skip } =
-      this.safePagination(page, limit, 20);
+    const { safePage, safeLimit, skip } = this.safePagination(page, limit, 20);
 
-    const allowedSortFields = new Set([
-      "createdAt",
-      "updatedAt",
-      "rating",
-      "editedAt",
-    ]);
+    const allowedSortFields = new Set(["createdAt", "updatedAt", "rating", "editedAt"]);
 
-    const safeSortBy = allowedSortFields.has(sortBy)
-      ? sortBy
-      : "createdAt";
+    const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
 
     const cacheKey = CacheKeys.myReviewList({
       userId,
@@ -760,34 +968,21 @@ export class ReviewService {
           query.direction = direction;
         }
 
-        const searchFilter =
-          this.buildReviewSearchFilter(
-            normalizedSearchTerm,
-            "PERSONAL"
-          );
+        const searchFilter = this.buildReviewSearchFilter(normalizedSearchTerm, "PERSONAL");
 
         if (searchFilter) {
           query.$and = [searchFilter];
         }
 
-        const sortCriteria = this.getSortCriteria(
-          safeSortBy,
-          sortOrder
-        );
+        const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
 
         sortCriteria._id = -1;
 
         try {
           const [data, total] = await Promise.all([
             Review.find(query)
-              .populate(
-                "revieweeId",
-                "fullName profileImage role userReference"
-              )
-              .populate(
-                "bookingId",
-                "bookingReference status completedAt scheduledAt"
-              )
+              .populate("revieweeId", "fullName profileImage role userReference")
+              .populate("bookingId", "bookingReference status completedAt scheduledAt")
               .sort(sortCriteria)
               .skip(skip)
               .limit(safeLimit)
@@ -804,14 +999,9 @@ export class ReviewService {
             totalPages: Math.ceil(total / safeLimit),
           };
         } catch (error: unknown) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Unknown error";
+          const message = error instanceof Error ? error.message : "Unknown error";
 
-          throw new Error(
-            `My reviews fetch failed: ${message}`
-          );
+          throw new Error(`My reviews fetch failed: ${message}`);
         }
       },
     });
@@ -840,25 +1030,15 @@ export class ReviewService {
       throw new Error("Invalid user id");
     }
 
-    const normalizedSearchTerm =
-      this.normalizeReviewSearch(searchTerm);
+    const normalizedSearchTerm = this.normalizeReviewSearch(searchTerm);
 
-    const { safePage, safeLimit, skip } =
-      this.safePagination(page, limit, 20);
+    const { safePage, safeLimit, skip } = this.safePagination(page, limit, 20);
 
-    const allowedSortFields = new Set([
-      "createdAt",
-      "updatedAt",
-      "rating",
-      "editedAt",
-    ]);
+    const allowedSortFields = new Set(["createdAt", "updatedAt", "rating", "editedAt"]);
 
-    const safeSortBy = allowedSortFields.has(sortBy)
-      ? sortBy
-      : "createdAt";
+    const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
 
-    const userObjectId =
-      new Types.ObjectId(userId);
+    const userObjectId = new Types.ObjectId(userId);
 
     const query: ReviewQuery = {
       revieweeId: userObjectId,
@@ -871,48 +1051,32 @@ export class ReviewService {
       query.rating = rating;
     }
 
-    const searchFilter =
-      this.buildReviewSearchFilter(
-        normalizedSearchTerm,
-        "PERSONAL"
-      );
+    const searchFilter = this.buildReviewSearchFilter(normalizedSearchTerm, "PERSONAL");
 
     if (searchFilter) {
       query.$and = [searchFilter];
     }
 
-    const sortCriteria = this.getSortCriteria(
-      safeSortBy,
-      sortOrder
-    );
+    const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
 
     sortCriteria._id = -1;
 
     try {
-      const [data, total, user] =
-        await Promise.all([
-          Review.find(query)
-            .populate(
-              "reviewerId",
-              "fullName profileImage role userReference"
-            )
-            .populate(
-              "bookingId",
-              "bookingReference status completedAt scheduledAt"
-            )
-            .sort(sortCriteria)
-            .skip(skip)
-            .limit(safeLimit)
-            .lean(),
+      const [data, total, user] = await Promise.all([
+        Review.find(query)
+          .populate("reviewerId", "fullName profileImage role userReference")
+          .populate("bookingId", "bookingReference status completedAt scheduledAt")
+          .sort(sortCriteria)
+          .skip(skip)
+          .limit(safeLimit)
+          .lean(),
 
-          Review.countDocuments(query),
+        Review.countDocuments(query),
 
-          User.findById(userObjectId)
-            .select(
-              "fullName profileImage userReference ratingSummary"
-            )
-            .lean(),
-        ]);
+        User.findById(userObjectId)
+          .select("fullName profileImage userReference ratingSummary")
+          .lean(),
+      ]);
 
       if (!user) {
         throw new Error("User not found");
@@ -925,11 +1089,9 @@ export class ReviewService {
           profileImage: user.profileImage,
           userReference: user.userReference,
 
-          averageRating:
-            user.ratingSummary?.averageRating ?? 0,
+          averageRating: user.ratingSummary?.averageRating ?? 0,
 
-          totalRatings:
-            user.ratingSummary?.totalRatings ?? 0,
+          totalRatings: user.ratingSummary?.totalRatings ?? 0,
         },
 
         data,
@@ -939,14 +1101,9 @@ export class ReviewService {
         totalPages: Math.ceil(total / safeLimit),
       };
     } catch (error: unknown) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unknown error";
+      const message = error instanceof Error ? error.message : "Unknown error";
 
-      throw new Error(
-        `Received reviews fetch failed: ${message}`
-      );
+      throw new Error(`Received reviews fetch failed: ${message}`);
     }
   }
 
@@ -973,22 +1130,13 @@ export class ReviewService {
       throw new Error("Invalid coordinator id");
     }
 
-    const normalizedSearchTerm =
-      this.normalizeReviewSearch(searchTerm);
+    const normalizedSearchTerm = this.normalizeReviewSearch(searchTerm);
 
-    const { safePage, safeLimit, skip } =
-      this.safePagination(page, limit, 20);
+    const { safePage, safeLimit, skip } = this.safePagination(page, limit, 20);
 
-    const allowedSortFields = new Set([
-      "createdAt",
-      "updatedAt",
-      "rating",
-      "editedAt",
-    ]);
+    const allowedSortFields = new Set(["createdAt", "updatedAt", "rating", "editedAt"]);
 
-    const safeSortBy = allowedSortFields.has(sortBy)
-      ? sortBy
-      : "createdAt";
+    const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
 
     const cacheKey = CacheKeys.coordinatorReviewList({
       coordinatorId,
@@ -1003,20 +1151,16 @@ export class ReviewService {
     return RedisCacheService.getOrSet({
       key: cacheKey,
 
-      ttlSeconds:
-        CACHE_TTL_SECONDS.COORDINATOR_REVIEW_LIST,
+      ttlSeconds: CACHE_TTL_SECONDS.COORDINATOR_REVIEW_LIST,
 
       loader: async () => {
-        const coordinatorObjectId =
-          new Types.ObjectId(coordinatorId);
+        const coordinatorObjectId = new Types.ObjectId(coordinatorId);
 
-        const coordinator = await User.findById(
-          coordinatorObjectId
-        )
+        const coordinator = await User.findById(coordinatorObjectId)
           .select(
             "fullName profileImage role userReference " +
-            "coordinatorProfile.averageRating " +
-            "coordinatorProfile.totalRatings"
+              "coordinatorProfile.averageRating " +
+              "coordinatorProfile.totalRatings",
           )
           .lean();
 
@@ -1025,9 +1169,7 @@ export class ReviewService {
         }
 
         if (!coordinator.coordinatorProfile) {
-          throw new Error(
-            "Coordinator profile not found"
-          );
+          throw new Error("Coordinator profile not found");
         }
 
         const query: ReviewQuery = {
@@ -1041,34 +1183,21 @@ export class ReviewService {
           query.rating = rating;
         }
 
-        const searchFilter =
-          this.buildReviewSearchFilter(
-            normalizedSearchTerm,
-            "PUBLIC"
-          );
+        const searchFilter = this.buildReviewSearchFilter(normalizedSearchTerm, "PUBLIC");
 
         if (searchFilter) {
           query.$and = [searchFilter];
         }
 
-        const sortCriteria = this.getSortCriteria(
-          safeSortBy,
-          sortOrder
-        );
+        const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
 
         sortCriteria._id = -1;
 
         try {
           const [data, total] = await Promise.all([
             Review.find(query)
-              .populate(
-                "reviewerId",
-                "fullName profileImage userReference"
-              )
-              .populate(
-                "bookingId",
-                "bookingReference completedAt"
-              )
+              .populate("reviewerId", "fullName profileImage userReference")
+              .populate("bookingId", "bookingReference completedAt")
               .sort(sortCriteria)
               .skip(skip)
               .limit(safeLimit)
@@ -1084,11 +1213,9 @@ export class ReviewService {
               profileImage: coordinator.profileImage,
               userReference: coordinator.userReference,
 
-              averageRating:
-                coordinator.coordinatorProfile.averageRating,
+              averageRating: coordinator.coordinatorProfile.averageRating,
 
-              totalRatings:
-                coordinator.coordinatorProfile.totalRatings,
+              totalRatings: coordinator.coordinatorProfile.totalRatings,
             },
 
             data,
@@ -1098,61 +1225,96 @@ export class ReviewService {
             totalPages: Math.ceil(total / safeLimit),
           };
         } catch (error: unknown) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Unknown error";
+          const message = error instanceof Error ? error.message : "Unknown error";
 
-          throw new Error(
-            `Coordinator reviews fetch failed: ${message}`
-          );
+          throw new Error(`Coordinator reviews fetch failed: ${message}`);
         }
       },
     });
   }
 
   static async exportReviewsToCsv(reviewIds: string[]) {
-    if (!Array.isArray(reviewIds) || reviewIds.length === 0) { throw new Error("At least one review ID is required"); }
-    if (reviewIds.length > 1000) { throw new Error("A maximum of 1000 reviews can be exported at once"); }
+    if (!Array.isArray(reviewIds) || reviewIds.length === 0) {
+      throw new Error("At least one review ID is required");
+    }
+    if (reviewIds.length > 1000) {
+      throw new Error("A maximum of 1000 reviews can be exported at once");
+    }
 
     const uniqueReviewIds = [...new Set(reviewIds)];
 
     for (const reviewId of uniqueReviewIds) {
-      if (!Types.ObjectId.isValid(reviewId)) { throw new Error("Invalid review ID"); }
+      if (!Types.ObjectId.isValid(reviewId)) {
+        throw new Error("Invalid review ID");
+      }
     }
 
     const reviewObjectIds = uniqueReviewIds.map((reviewId) => new Types.ObjectId(reviewId));
     const reviews = await Review.find({ _id: { $in: reviewObjectIds } })
-      .select(["bookingId", "reviewerId", "revieweeId", "direction", "rating", "review", "imageUrl", "editedAt", "editCount", "visibility", "moderationStatus", "moderationReason", "moderatedBy", "moderatedAt", "isDeleted", "deletedBy", "deletedAt", "deletionReason", "createdAt", "updatedAt"]
-        .join(" "),
-      ).populate({ path: "reviewerId", select: "fullName email phone role userReference" })
+      .select(
+        [
+          "bookingId",
+          "reviewerId",
+          "revieweeId",
+          "direction",
+          "rating",
+          "review",
+          "imageUrl",
+          "editedAt",
+          "editCount",
+          "visibility",
+          "moderationStatus",
+          "moderationReason",
+          "moderatedBy",
+          "moderatedAt",
+          "isDeleted",
+          "deletedBy",
+          "deletedAt",
+          "deletionReason",
+          "createdAt",
+          "updatedAt",
+        ].join(" "),
+      )
+      .populate({ path: "reviewerId", select: "fullName email phone role userReference" })
       .populate({ path: "revieweeId", select: "fullName email phone role userReference" })
       .populate({ path: "bookingId", select: "bookingReference" })
       .populate({ path: "moderatedBy", select: "fullName email role userReference" })
       .populate({ path: "deletedBy", select: "fullName email role userReference" })
       .lean();
 
-    if (reviews.length === 0) { throw new Error("Reviews not found for export"); }
+    if (reviews.length === 0) {
+      throw new Error("Reviews not found for export");
+    }
 
     // Preserve frontend selection order.
     const reviewMap = new Map(reviews.map((review) => [review._id.toString(), review]));
-    const orderedReviews = uniqueReviewIds.map((reviewId) => reviewMap.get(reviewId)).filter((review): review is NonNullable<typeof review> => Boolean(review));
+    const orderedReviews = uniqueReviewIds
+      .map((reviewId) => reviewMap.get(reviewId))
+      .filter((review): review is NonNullable<typeof review> => Boolean(review));
     const formatDate = (value: Date | string | null | undefined): string => {
-      if (!value) { return ""; }
+      if (!value) {
+        return "";
+      }
       const date = new Date(value);
-      if (Number.isNaN(date.getTime())) { return ""; }
+      if (Number.isNaN(date.getTime())) {
+        return "";
+      }
 
       return date.toISOString();
     };
 
     const getPopulatedId = (value: unknown): string => {
-      if (!value || typeof value !== "object") { return ""; }
-      const record = value as { _id?: unknown; };
+      if (!value || typeof value !== "object") {
+        return "";
+      }
+      const record = value as { _id?: unknown };
       return record._id ? String(record._id) : "";
     };
 
     const getPopulatedString = (value: unknown, field: string): string => {
-      if (!value || typeof value !== "object") { return ""; }
+      if (!value || typeof value !== "object") {
+        return "";
+      }
       const record = value as Record<string, unknown>;
       const fieldValue = record[field];
       return typeof fieldValue === "string" ? fieldValue : "";
@@ -1199,48 +1361,48 @@ export class ReviewService {
       "Updated At",
     ];
 
-    const rows =
-      orderedReviews.map((review) => {
-        const reviewer = review.reviewerId;
-        const reviewee = review.revieweeId;
-        const booking = review.bookingId;
-        const moderatedBy = review.moderatedBy;
-        const deletedBy = review.deletedBy;
-        return [
-          review._id.toString(),
-          getPopulatedId(booking),
-          getPopulatedString(booking, "bookingReference"),
-          getPopulatedId(reviewer),
-          getPopulatedString(reviewer, "fullName"),
-          getPopulatedString(reviewer, "email"),
-          getPopulatedString(reviewer, "role"),
-          getPopulatedString(reviewee, "_id") ||
-          (review.revieweeId ? String(review.revieweeId) : ""),
-          getPopulatedString(reviewee, "fullName"),
-          getPopulatedString(reviewee, "email"),
-          getPopulatedString(reviewee, "role"),
-          review.direction,
-          review.rating,
-          review.review ?? "",
-          review.imageUrl ?? "",
-          review.editCount,
-          formatDate(review.editedAt),
-          review.visibility,
-          review.moderationStatus,
-          review.moderationReason ?? "",
-          getPopulatedString(moderatedBy, "fullName"),
-          formatDate(review.moderatedAt),
-          review.isDeleted,
-          getPopulatedString(deletedBy, "fullName"),
-          formatDate(review.deletedAt),
-          review.deletionReason ?? "",
-          formatDate(review.createdAt),
-          formatDate(review.updatedAt),
-        ];
-      },
-      );
+    const rows = orderedReviews.map((review) => {
+      const reviewer = review.reviewerId;
+      const reviewee = review.revieweeId;
+      const booking = review.bookingId;
+      const moderatedBy = review.moderatedBy;
+      const deletedBy = review.deletedBy;
+      return [
+        review._id.toString(),
+        getPopulatedId(booking),
+        getPopulatedString(booking, "bookingReference"),
+        getPopulatedId(reviewer),
+        getPopulatedString(reviewer, "fullName"),
+        getPopulatedString(reviewer, "email"),
+        getPopulatedString(reviewer, "role"),
+        getPopulatedString(reviewee, "_id") || (review.revieweeId ? String(review.revieweeId) : ""),
+        getPopulatedString(reviewee, "fullName"),
+        getPopulatedString(reviewee, "email"),
+        getPopulatedString(reviewee, "role"),
+        review.direction,
+        review.rating,
+        review.review ?? "",
+        review.imageUrl ?? "",
+        review.editCount,
+        formatDate(review.editedAt),
+        review.visibility,
+        review.moderationStatus,
+        review.moderationReason ?? "",
+        getPopulatedString(moderatedBy, "fullName"),
+        formatDate(review.moderatedAt),
+        review.isDeleted,
+        getPopulatedString(deletedBy, "fullName"),
+        formatDate(review.deletedAt),
+        review.deletionReason ?? "",
+        formatDate(review.createdAt),
+        formatDate(review.updatedAt),
+      ];
+    });
 
-    const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((row) => row.map(escapeCsv).join(",")),
+    ].join("\n");
 
     return { csv, total: orderedReviews.length };
   }

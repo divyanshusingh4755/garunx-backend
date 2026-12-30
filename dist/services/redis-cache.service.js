@@ -7,7 +7,10 @@ const serializeCacheValue = (value) => {
             return { __redisCacheType: "Date", value: originalValue.toISOString() };
         }
         if (originalValue instanceof Types.ObjectId) {
-            return { __redisCacheType: "ObjectId", value: originalValue.toHexString() };
+            return {
+                __redisCacheType: "ObjectId",
+                value: originalValue.toHexString(),
+            };
         }
         return currentValue;
     });
@@ -21,7 +24,9 @@ const deserializeCacheValue = (value) => {
         if (marker.__redisCacheType === "Date" && typeof marker.value === "string") {
             return new Date(marker.value);
         }
-        if (marker.__redisCacheType === "ObjectId" && typeof marker.value === "string" && Types.ObjectId.isValid(marker.value)) {
+        if (marker.__redisCacheType === "ObjectId" &&
+            typeof marker.value === "string" &&
+            Types.ObjectId.isValid(marker.value)) {
             return new Types.ObjectId(marker.value);
         }
         return currentValue;

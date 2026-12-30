@@ -21,7 +21,10 @@ export class FamilyTreePermissionsService {
         if (!Types.ObjectId.isValid(context.actorId) || !Types.ObjectId.isValid(context.ownerId)) {
             throw new Error("Invalid family tree access");
         }
-        const members = await FamilyMember.find({ ownerId: new Types.ObjectId(context.ownerId), isDeleted: false })
+        const members = await FamilyMember.find({
+            ownerId: new Types.ObjectId(context.ownerId),
+            isDeleted: false,
+        })
             .select("_id ownerId relation gender linkedUserId " + "fatherId motherId spouseIds")
             .lean();
         const memberMap = new Map(members.map((member) => [member._id.toString(), member]));
@@ -79,7 +82,8 @@ export class FamilyTreePermissionsService {
                 if (memberId === selfId || member.linkedUserId || member.relation === "SELF") {
                     continue;
                 }
-                const isSpouse = selfSpouseIds.has(memberId) && (member.spouseIds ?? []).some((id) => id.toString() === selfId);
+                const isSpouse = selfSpouseIds.has(memberId) &&
+                    (member.spouseIds ?? []).some((id) => id.toString() === selfId);
                 const isChild = member.fatherId?.toString() === selfId || member.motherId?.toString() === selfId;
                 if (isSpouse) {
                     editableSpouses.add(memberId);
@@ -182,7 +186,12 @@ export class FamilyTreePermissionsService {
             const incomingSpouseIds = incomingSpouseMap.get(memberId) ?? new Set();
             const hasRestrictedIncomingSpouseLinks = [...incomingSpouseIds].some((spouseId) => !isSpouse || spouseId !== context.selfMemberId);
             const hasExternalParentLinks = isSpouse && Boolean(member.fatherId || member.motherId);
-            const canDelete = (isSpouse || isChild) && !hasChildren && !hasRestrictedSpouseLinks && !hasRestrictedIncomingSpouseLinks && !hasExternalParentLinks && !protectedParents.has(memberId);
+            const canDelete = (isSpouse || isChild) &&
+                !hasChildren &&
+                !hasRestrictedSpouseLinks &&
+                !hasRestrictedIncomingSpouseLinks &&
+                !hasExternalParentLinks &&
+                !protectedParents.has(memberId);
             permissionsMap.set(memberId, {
                 canView: true,
                 canEdit: true,

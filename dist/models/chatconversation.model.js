@@ -17,14 +17,14 @@ const participantSchema = new Schema({
     },
     lastDeliveredMessageId: {
         type: Schema.Types.ObjectId,
-        ref: "ChatMessage"
+        ref: "ChatMessage",
     },
     lastDeliveredAt: {
-        type: Date
+        type: Date,
     },
     lastReadMessageId: {
         type: Schema.Types.ObjectId,
-        ref: "ChatMessage"
+        ref: "ChatMessage",
     },
     lastReadAt: {
         type: Date,

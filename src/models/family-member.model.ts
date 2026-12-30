@@ -253,7 +253,10 @@ familyMemberSchema.pre("validate", function (): void {
     throw new Error("Booking ID is required when a family member is added by a coordinator");
   }
 
-  if (this.source !== FamilyMemberSource.COORDINATOR_BOOKING && (this.sourceBookingId || this.sourceBookingReference)) {
+  if (
+    this.source !== FamilyMemberSource.COORDINATOR_BOOKING &&
+    (this.sourceBookingId || this.sourceBookingReference)
+  ) {
     throw new Error("Booking information can only be provided for coordinator booking source");
   }
 
@@ -305,7 +308,14 @@ familyMemberSchema.index({ ownerId: 1, isDeleted: 1, spouseIds: 1 });
 familyMemberSchema.index({ ownerId: 1, isDeleted: 1, fullName: 1 });
 familyMemberSchema.index({ ownerId: 1, isDeleted: 1, createdAt: -1 });
 familyMemberSchema.index({ sourceBookingId: 1, isDeleted: 1 });
-familyMemberSchema.index({ ownerId: 1, relation: 1 }, { unique: true, partialFilterExpression: { relation: FamilyRelation.SELF, isDeleted: false }, name: "unique_active_self_per_owner" });
+familyMemberSchema.index(
+  { ownerId: 1, relation: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { relation: FamilyRelation.SELF, isDeleted: false },
+    name: "unique_active_self_per_owner",
+  },
+);
 familyMemberSchema.index(
   { linkedUserId: 1 },
   {
@@ -315,4 +325,4 @@ familyMemberSchema.index(
   },
 );
 
-export const FamilyMember = model<IFamilyMember>("FamilyMember", familyMemberSchema,);
+export const FamilyMember = model<IFamilyMember>("FamilyMember", familyMemberSchema);

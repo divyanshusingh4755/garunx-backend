@@ -27,13 +27,20 @@ export class CityService {
     static applyStringFilter(filterValue) {
         if (!filterValue?.trim())
             return undefined;
-        const values = filterValue.split(",").map((value) => value.trim()).filter(Boolean);
+        const values = filterValue
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean);
         return values.length > 0 ? { $in: values } : undefined;
     }
     static applyObjectIdFilter(filterValue) {
         if (!filterValue?.trim())
             return undefined;
-        const values = filterValue.split(",").map((value) => value.trim()).filter((value) => Types.ObjectId.isValid(value)).map((value) => new Types.ObjectId(value));
+        const values = filterValue
+            .split(",")
+            .map((value) => value.trim())
+            .filter((value) => Types.ObjectId.isValid(value))
+            .map((value) => new Types.ObjectId(value));
         return values.length > 0 ? { $in: values } : undefined;
     }
     static async createCity(params) {
@@ -54,14 +61,28 @@ export class CityService {
         return city;
     }
     static async findCity(params) {
-        const { searchTerm, cityFilter, stateIdFilter, countryFilter, limit = 40, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { searchTerm, cityFilter, stateIdFilter, countryFilter, limit = 40, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc", } = params;
         const safeLimit = Math.min(Math.max(limit, 1), 100);
         const safePage = Math.max(page, 1);
         const term = searchTerm?.trim();
         const isTextSearch = Boolean(term && term.length > 4);
-        const allowedSortFields = new Set(["name", "country", "createdAt", "updatedAt",]);
-        const safeSortBy = isTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.cityList({ searchTerm, cityFilter, stateIdFilter, countryFilter, limit: safeLimit, page: safePage, isActive, sortBy: safeSortBy, sortOrder });
+        const allowedSortFields = new Set(["name", "country", "createdAt", "updatedAt"]);
+        const safeSortBy = isTextSearch && sortBy === "relevance"
+            ? "relevance"
+            : allowedSortFields.has(sortBy)
+                ? sortBy
+                : "createdAt";
+        const cacheKey = CacheKeys.cityList({
+            searchTerm,
+            cityFilter,
+            stateIdFilter,
+            countryFilter,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.CITY_LIST,
@@ -83,7 +104,7 @@ export class CityService {
                 if (term && !isTextSearch) {
                     const nameSearch = { $regex: `^${escapeRegex(term)}`, $options: "i" };
                     if (cityQuery) {
-                        query.$and = [{ name: cityQuery }, { name: nameSearch },];
+                        query.$and = [{ name: cityQuery }, { name: nameSearch }];
                     }
                     else {
                         query.name = nameSearch;
@@ -110,12 +131,20 @@ export class CityService {
                     }
                 }
                 sortCriteria._id = -1;
-                const [data, total,] = await Promise.all([
-                    City.find(query, projection).populate("stateId", "name").sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+                const [data, total] = await Promise.all([
+                    City.find(query, projection)
+                        .populate("stateId", "name")
+                        .sort(sortCriteria)
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean(),
                     City.countDocuments(query),
                 ]);
                 return {
-                    data, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -133,7 +162,9 @@ export class CityService {
                 throw createHttpError("State does not belong to country", 400);
             }
         }
-        const updatedCity = await City.findByIdAndUpdate(cityId, { $set: updateData }, { new: true, runValidators: true }).populate("stateId", "name").lean();
+        const updatedCity = await City.findByIdAndUpdate(cityId, { $set: updateData }, { new: true, runValidators: true })
+            .populate("stateId", "name")
+            .lean();
         if (!updatedCity) {
             throw createHttpError("City not found", 404);
         }
@@ -165,16 +196,57 @@ export class CityService {
         const query = {};
         // cityIds omitted: export ALL cities. cityIds supplied: export only selected cities.
         if (cityIds !== undefined) {
-            const uniqueCityIds = [...new Set(cityIds),];
+            const uniqueCityIds = [...new Set(cityIds)];
             query._id = { $in: uniqueCityIds };
         }
-        const cities = await City.find(query).select(["_id", "name", "country", "stateId", "image", "description", "isActive", "location", "createdAt", "updatedAt",].join(" ")).sort({ name: 1, createdAt: -1 }).lean();
+        const cities = await City.find(query)
+            .select([
+            "_id",
+            "name",
+            "country",
+            "stateId",
+            "image",
+            "description",
+            "isActive",
+            "location",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
+            .sort({ name: 1, createdAt: -1 })
+            .lean();
         if (cities.length === 0) {
             throw createHttpError("No cities found for export", 404);
         }
-        const headers = ["City ID", "City Name", "Country", "State ID", "Active", "Longitude", "Latitude", "Image", "Description", "Created At", "Updated At",];
-        const rows = cities.map((city) => [city._id.toString(), city.name, city.country, city.stateId.toString(), city.isActive, city.location?.coordinates?.[0] ?? "", city.location?.coordinates?.[1] ?? "", city.image ?? "", city.description ?? "", city.createdAt ? new Date(city.createdAt).toISOString() : "", city.updatedAt ? new Date(city.updatedAt).toISOString() : "",]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(",")),].join("\n");
+        const headers = [
+            "City ID",
+            "City Name",
+            "Country",
+            "State ID",
+            "Active",
+            "Longitude",
+            "Latitude",
+            "Image",
+            "Description",
+            "Created At",
+            "Updated At",
+        ];
+        const rows = cities.map((city) => [
+            city._id.toString(),
+            city.name,
+            city.country,
+            city.stateId.toString(),
+            city.isActive,
+            city.location?.coordinates?.[0] ?? "",
+            city.location?.coordinates?.[1] ?? "",
+            city.image ?? "",
+            city.description ?? "",
+            city.createdAt ? new Date(city.createdAt).toISOString() : "",
+            city.updatedAt ? new Date(city.updatedAt).toISOString() : "",
+        ]);
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: cities.length };
     }
 }

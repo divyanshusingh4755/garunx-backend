@@ -15,20 +15,14 @@ export class AdminApplicationService {
         const phoneNumber = input.phoneNumber?.trim();
         const existingAdmin = await User.exists({
             role: Role.ADMIN,
-            $or: [
-                { email },
-                ...(phoneNumber ? [{ phoneNumber }] : []),
-            ],
+            $or: [{ email }, ...(phoneNumber ? [{ phoneNumber }] : [])],
         });
         if (existingAdmin) {
             throw new Error("Account already exists");
         }
         const existingApplication = await AdminApplication.exists({
             status: "PENDING",
-            $or: [
-                { email },
-                ...(phoneNumber ? [{ phoneNumber }] : []),
-            ],
+            $or: [{ email }, ...(phoneNumber ? [{ phoneNumber }] : [])],
         });
         if (existingApplication) {
             throw new Error("Application already pending");
@@ -49,19 +43,12 @@ export class AdminApplicationService {
         };
     }
     static async list(status = "PENDING", options = {}) {
-        const { page = 1, limit = 17, searchTerm = "", } = options;
-        if (!["PENDING", "APPROVED", "REJECTED"]
-            .includes(status)) {
+        const { page = 1, limit = 17, searchTerm = "" } = options;
+        if (!["PENDING", "APPROVED", "REJECTED"].includes(status)) {
             throw new Error("Invalid application status");
         }
-        const safePage = Number.isSafeInteger(page) &&
-            page > 0 &&
-            page <= 1000000
-            ? page
-            : 1;
-        const safeLimit = Number.isSafeInteger(limit) && limit > 0
-            ? Math.min(limit, 100)
-            : 17;
+        const safePage = Number.isSafeInteger(page) && page > 0 && page <= 1000000 ? page : 1;
+        const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 17;
         const skip = (safePage - 1) * safeLimit;
         // Mandatory application status filter.
         const filter = {
@@ -140,9 +127,7 @@ export class AdminApplicationService {
                     role: Role.ADMIN,
                     $or: [
                         { email: application.email },
-                        ...(application.phoneNumber
-                            ? [{ phoneNumber: application.phoneNumber }]
-                            : []),
+                        ...(application.phoneNumber ? [{ phoneNumber: application.phoneNumber }] : []),
                     ],
                 }).session(session);
                 if (existing) {
@@ -169,9 +154,7 @@ export class AdminApplicationService {
                         isOtpVerified: true,
                         isComplete: true,
                         isActive: true,
-                        userReference: `GX-${counter.seq
-                            .toString()
-                            .padStart(4, "0")}`,
+                        userReference: `GX-${counter.seq.toString().padStart(4, "0")}`,
                         referralCode: `REF-${generateUniqueCode()}`,
                     },
                 ], { session });

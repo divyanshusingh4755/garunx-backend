@@ -4,21 +4,55 @@ import type { ICoupon } from "../models/coupon.model.js";
 
 type CouponUpdateData = Partial<
   Pick<
-    ICoupon, "name" | "couponCode" | "applicableOn" | "services" | "packages" | "assignedUserId" | "discount" | "discountType" | "usageLimit" | "validFrom" | "validTill" | "minOrderAmount" | "maxDiscountAmount" | "isFirstOrderOnly"
+    ICoupon,
+    | "name"
+    | "couponCode"
+    | "applicableOn"
+    | "services"
+    | "packages"
+    | "assignedUserId"
+    | "discount"
+    | "discountType"
+    | "usageLimit"
+    | "validFrom"
+    | "validTill"
+    | "minOrderAmount"
+    | "maxDiscountAmount"
+    | "isFirstOrderOnly"
   >
 >;
 
-const getErrorMessage = (error: unknown, fallback: string): string => error instanceof Error ? error.message : fallback;
+const getErrorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error ? error.message : fallback;
 
 const getErrorStatus = (error: unknown): number => {
-  if (error instanceof Error && error.message === "Coupon not found") { return 404; }
-  if (error instanceof Error && error.message.includes("already exists")) { return 409; }
+  if (error instanceof Error && error.message === "Coupon not found") {
+    return 404;
+  }
+  if (error instanceof Error && error.message.includes("already exists")) {
+    return 409;
+  }
   return 400;
 };
 
 export const createCoupon = async (req: Request, res: Response) => {
   try {
-    const { name, couponCode, applicableOn, services, packages, assignedUserId, discount, discountType, usageLimit, validFrom, validTill, minOrderAmount, maxDiscountAmount, isFirstOrderOnly } = req.body;
+    const {
+      name,
+      couponCode,
+      applicableOn,
+      services,
+      packages,
+      assignedUserId,
+      discount,
+      discountType,
+      usageLimit,
+      validFrom,
+      validTill,
+      minOrderAmount,
+      maxDiscountAmount,
+      isFirstOrderOnly,
+    } = req.body;
 
     const couponData: CouponUpdateData = {
       name,
@@ -33,10 +67,18 @@ export const createCoupon = async (req: Request, res: Response) => {
       isFirstOrderOnly: isFirstOrderOnly ?? false,
     };
 
-    if (assignedUserId !== undefined) { couponData.assignedUserId = assignedUserId; }
-    if (validFrom !== undefined) { couponData.validFrom = new Date(validFrom); }
-    if (validTill !== undefined) { couponData.validTill = new Date(validTill); }
-    if (maxDiscountAmount !== undefined) { couponData.maxDiscountAmount = maxDiscountAmount; }
+    if (assignedUserId !== undefined) {
+      couponData.assignedUserId = assignedUserId;
+    }
+    if (validFrom !== undefined) {
+      couponData.validFrom = new Date(validFrom);
+    }
+    if (validTill !== undefined) {
+      couponData.validTill = new Date(validTill);
+    }
+    if (maxDiscountAmount !== undefined) {
+      couponData.maxDiscountAmount = maxDiscountAmount;
+    }
 
     const coupon = await CouponService.createCoupon(couponData);
 
@@ -58,7 +100,20 @@ export const updateCoupon = async (req: Request, res: Response) => {
     const { id } = req.params;
     const updateData: CouponUpdateData = {};
 
-    const directFields = ["name", "couponCode", "applicableOn", "services", "packages", "assignedUserId", "discount", "discountType", "usageLimit", "minOrderAmount", "maxDiscountAmount", "isFirstOrderOnly"] as const;
+    const directFields = [
+      "name",
+      "couponCode",
+      "applicableOn",
+      "services",
+      "packages",
+      "assignedUserId",
+      "discount",
+      "discountType",
+      "usageLimit",
+      "minOrderAmount",
+      "maxDiscountAmount",
+      "isFirstOrderOnly",
+    ] as const;
 
     for (const field of directFields) {
       if (Object.prototype.hasOwnProperty.call(req.body, field)) {
@@ -175,7 +230,8 @@ export const toggleCouponStatus = async (req: Request, res: Response) => {
 
 export const getAllCoupons = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, isActive, assignedUserId, applicableOn, limit, page, sortBy, sortOrder } = req.query;
+    const { searchTerm, isActive, assignedUserId, applicableOn, limit, page, sortBy, sortOrder } =
+      req.query;
 
     const parsedLimit = typeof limit === "number" ? limit : Number(limit);
     const parsedPage = typeof page === "number" ? page : Number(page);
@@ -186,7 +242,9 @@ export const getAllCoupons = async (req: Request, res: Response) => {
       Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1,
       isActive === "true" ? true : isActive === "false" ? false : undefined,
       typeof assignedUserId === "string" ? assignedUserId : undefined,
-      typeof applicableOn === "string" || Array.isArray(applicableOn) ? (applicableOn as string | string[]) : undefined,
+      typeof applicableOn === "string" || Array.isArray(applicableOn)
+        ? (applicableOn as string | string[])
+        : undefined,
       typeof sortBy === "string" ? sortBy : "createdAt",
       sortOrder === "asc" ? "asc" : "desc",
     );
@@ -203,10 +261,7 @@ export const getAllCoupons = async (req: Request, res: Response) => {
   }
 };
 
-export const getAvailableCoupons = async (
-  req: Request,
-  res: Response
-) => {
+export const getAvailableCoupons = async (req: Request, res: Response) => {
   try {
     const userId = req.user?.userId;
 
@@ -217,52 +272,39 @@ export const getAvailableCoupons = async (
       });
     }
 
-    const {
-      serviceId,
-      packageId,
-      amount,
-      searchTerm,
-    } = req.query;
+    const { serviceId, packageId, amount, searchTerm } = req.query;
 
-    const normalizedSearchTerm =
-      typeof searchTerm === "string"
-        ? searchTerm.trim()
-        : "";
+    const normalizedSearchTerm = typeof searchTerm === "string" ? searchTerm.trim() : "";
 
-    const coupons =
-      await CouponService.getAvailableCoupons({
-        userId,
+    const coupons = await CouponService.getAvailableCoupons({
+      userId,
 
-        ...(typeof serviceId === "string" && {
-          serviceId,
-        }),
+      ...(typeof serviceId === "string" && {
+        serviceId,
+      }),
 
-        ...(typeof packageId === "string" && {
-          packageId,
-        }),
+      ...(typeof packageId === "string" && {
+        packageId,
+      }),
 
-        ...(amount !== undefined && {
-          orderAmount: Number(amount),
-        }),
+      ...(amount !== undefined && {
+        orderAmount: Number(amount),
+      }),
 
-        ...(normalizedSearchTerm && {
-          searchTerm: normalizedSearchTerm,
-        }),
-      });
+      ...(normalizedSearchTerm && {
+        searchTerm: normalizedSearchTerm,
+      }),
+    });
 
     return res.status(200).json({
       success: true,
       message: "Available coupons fetched successfully",
       data: coupons,
     });
-
   } catch (error: unknown) {
     return res.status(400).json({
       success: false,
-      message: getErrorMessage(
-        error,
-        "Failed to fetch available coupons"
-      ),
+      message: getErrorMessage(error, "Failed to fetch available coupons"),
     });
   }
 };
@@ -271,12 +313,11 @@ export const exportCouponsCsv = async (req: Request, res: Response) => {
   try {
     const { couponIds }: { couponIds: string[] } = req.body;
 
-    const result =
-      await CouponService.exportCouponsToCsv(couponIds);
+    const result = await CouponService.exportCouponsToCsv(couponIds);
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    res.setHeader("Content-Type", "text/csv; charset=utf-8",);
-    res.setHeader("Content-Disposition", `attachment; filename="coupons-${timestamp}.csv"`,);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="coupons-${timestamp}.csv"`);
 
     return res.status(200).send(result.csv);
   } catch (error: unknown) {
