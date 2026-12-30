@@ -1,3 +1,10 @@
+import { homepageImageUpload } from "../middleware/homepageImageUpload.js";
+import { uploadHomepageMedia } from "../controllers/homepage-media.controllers.js";
+import {
+  getFeatured,
+  getFeaturedAdmin,
+  updateFeatured,
+} from "../controllers/homepage-featured.controllers.js";
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { query, param } from "express-validator";
@@ -21,7 +28,46 @@ import { validate } from "../utils/validate.js";
 import { homepageEnquiryValidators } from "../utils/homepage-enquiry-validation.js";
 import { HOMEPAGE_ENQUIRY_STATUSES } from "../models/homepage.model.js";
 
+import {
+  getHomepageCities,
+  getAdminHomepageCities,
+  updateHomepageCities,
+} from "../controllers/homepage-cities.controllers.js";
+
+import {
+  getHomepageSocial,
+  getAdminHomepageSocial,
+  updateHomepageSocial,
+} from "../controllers/homepage-social.controllers.js";
+
 const router = Router();
+router.get("/featured", getFeatured);
+router.get(
+  "/admin/featured",
+  authenticate,
+  authorizeRoles(Role.ADMIN),
+  requirePermission("branding.read"),
+  getFeaturedAdmin,
+);
+router.put(
+  "/admin/featured",
+  authenticate,
+  authorizeRoles(Role.ADMIN),
+  requirePermission("branding.update"),
+  auditAdmin("admin.homepage.featured.update", "homepage"),
+  updateFeatured,
+);
+
+router.post(
+  "/admin/media",
+  authenticate,
+  authorizeRoles(Role.ADMIN),
+  requirePermission("branding.update"),
+  auditAdmin("admin.homepage.media.upload", "homepage"),
+  homepageImageUpload.single("image"),
+  uploadHomepageMedia,
+);
+
 const enquiryLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 5,
@@ -29,6 +75,40 @@ const enquiryLimiter = rateLimit({
   legacyHeaders: false,
   message: { success: false, message: "Too many requests. Please try again later." },
 });
+
+router.get("/social", getHomepageSocial);
+router.get(
+  "/admin/social",
+  authenticate,
+  authorizeRoles(Role.ADMIN),
+  requirePermission("branding.read"),
+  getAdminHomepageSocial,
+);
+router.put(
+  "/admin/social",
+  authenticate,
+  authorizeRoles(Role.ADMIN),
+  requirePermission("branding.update"),
+  auditAdmin("admin.homepage.social.update", "homepage"),
+  updateHomepageSocial,
+);
+
+router.get("/cities", getHomepageCities);
+router.get(
+  "/admin/cities",
+  authenticate,
+  authorizeRoles(Role.ADMIN),
+  requirePermission("branding.read"),
+  getAdminHomepageCities,
+);
+router.put(
+  "/admin/cities",
+  authenticate,
+  authorizeRoles(Role.ADMIN),
+  requirePermission("branding.update"),
+  auditAdmin("admin.homepage.cities.update", "homepage"),
+  updateHomepageCities,
+);
 
 router.get("/", getHomepage);
 router.put(
