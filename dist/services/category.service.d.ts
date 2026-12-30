@@ -1,94 +1,71 @@
 import mongoose, { Types } from "mongoose";
 import { type ICategory } from "../models/category.model.js";
 export declare class CategoryService {
-  private static invalidateCategoryCache;
-  private static invalidateCategoryDependents;
-  static createCategory(categoryData: Partial<ICategory>): Promise<
-    mongoose.Document<unknown, {}, ICategory, {}, mongoose.DefaultSchemaOptions> &
-      ICategory &
-      Required<{
+    private static invalidateCategoryCache;
+    private static invalidateCategoryDependents;
+    static createCategory(categoryData: Partial<ICategory>): Promise<mongoose.Document<unknown, {}, ICategory, {}, mongoose.DefaultSchemaOptions> & ICategory & Required<{
         _id: Types.ObjectId;
-      }> & {
+    }> & {
         __v: number;
-      } & {
-        id: string;
-      }
-  >;
-  static updateCategory(
-    id: string,
-    updateData: Partial<ICategory>,
-  ): Promise<
-    mongoose.Document<unknown, {}, ICategory, {}, mongoose.DefaultSchemaOptions> &
-      ICategory &
-      Required<{
-        _id: Types.ObjectId;
-      }> & {
-        __v: number;
-      } & {
-        id: string;
-      }
-  >;
-  static getCategoryById(id: string): Promise<
-    ICategory &
-      Required<{
-        _id: Types.ObjectId;
-      }> & {
-        __v: number;
-      }
-  >;
-  static deleteCategory(id: string): Promise<void>;
-  static getDeactivationImpact(categoryId: string): Promise<{
-    componentsCount: number;
-    servicesCount: number;
-    packagesCount: number;
-    components: (import("../models/component.model.js").IComponent &
-      Required<{
-        _id: Types.ObjectId;
-      }> & {
-        __v: number;
-      })[];
-    services: (import("../models/service.model.js").IService & {
-      _id: Types.ObjectId;
     } & {
-      __v: number;
-    })[];
-    packages: (import("../models/package.model.js").IPackage &
-      Required<{
+        id: string;
+    }>;
+    static updateCategory(id: string, updateData: Partial<ICategory>): Promise<mongoose.Document<unknown, {}, ICategory, {}, mongoose.DefaultSchemaOptions> & ICategory & Required<{
         _id: Types.ObjectId;
-      }> & {
+    }> & {
         __v: number;
-      })[];
-  }>;
-  static toggleCategoryStatus(
-    categoryId: string,
-    confirmed?: boolean,
-  ): Promise<
-    | {
+    } & {
+        id: string;
+    }>;
+    static getCategoryById(id: string): Promise<ICategory & Required<{
+        _id: Types.ObjectId;
+    }> & {
+        __v: number;
+    }>;
+    static deleteCategory(id: string): Promise<void>;
+    static getDeactivationImpact(categoryId: string): Promise<{
+        componentsCount: number;
+        servicesCount: number;
+        packagesCount: number;
+        components: (import("../models/component.model.js").IComponent & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        })[];
+        services: (import("../models/service.model.js").IService & {
+            _id: Types.ObjectId;
+        } & {
+            __v: number;
+        })[];
+        packages: (import("../models/package.model.js").IPackage & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        })[];
+    }>;
+    static toggleCategoryStatus(categoryId: string, confirmed?: boolean): Promise<{
         requiresConfirmation: true;
         impact: {
-          componentsCount: number;
-          servicesCount: number;
-          packagesCount: number;
-          components: (import("../models/component.model.js").IComponent &
-            Required<{
-              _id: Types.ObjectId;
+            componentsCount: number;
+            servicesCount: number;
+            packagesCount: number;
+            components: (import("../models/component.model.js").IComponent & Required<{
+                _id: Types.ObjectId;
             }> & {
-              __v: number;
+                __v: number;
             })[];
-          services: (import("../models/service.model.js").IService & {
-            _id: Types.ObjectId;
-          } & {
-            __v: number;
-          })[];
-          packages: (import("../models/package.model.js").IPackage &
-            Required<{
-              _id: Types.ObjectId;
+            services: (import("../models/service.model.js").IService & {
+                _id: Types.ObjectId;
+            } & {
+                __v: number;
+            })[];
+            packages: (import("../models/package.model.js").IPackage & Required<{
+                _id: Types.ObjectId;
             }> & {
-              __v: number;
+                __v: number;
             })[];
         };
-      }
-    | {
+    } | {
         requiresConfirmation: false;
         label: string;
         value: string;
@@ -109,30 +86,20 @@ export declare class CategoryService {
         schema: mongoose.Schema;
         __v: number;
         impact?: never;
-      }
-  >;
-  static findCategories(
-    searchTerm?: string,
-    typeFilter?: "service" | "product",
-    limit?: number,
-    page?: number,
-    isActive?: boolean,
-    sortBy?: string,
-    sortOrder?: "asc" | "desc",
-  ): Promise<{
-    data: (ICategory &
-      Required<{
-        _id: Types.ObjectId;
-      }> & {
-        __v: number;
-      })[];
-    total: number;
-    page: number;
-    totalPages: number;
-  }>;
-  static exportCategoriesToCsv(categoryIds: string[]): Promise<{
-    csv: string;
-    total: number;
-  }>;
+    }>;
+    static findCategories(searchTerm?: string, typeFilter?: "service" | "product", limit?: number, page?: number, isActive?: boolean, sortBy?: string, sortOrder?: "asc" | "desc"): Promise<{
+        data: (ICategory & Required<{
+            _id: Types.ObjectId;
+        }> & {
+            __v: number;
+        })[];
+        total: number;
+        page: number;
+        totalPages: number;
+    }>;
+    static exportCategoriesToCsv(categoryIds: string[]): Promise<{
+        csv: string;
+        total: number;
+    }>;
 }
 //# sourceMappingURL=category.service.d.ts.map

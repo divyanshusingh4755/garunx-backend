@@ -1,14 +1,6 @@
 import { Queue } from "bullmq";
 export interface NotificationPushJobData {
-  notificationId: string;
+    notificationId: string;
 }
-export declare const notificationPushQueue: Queue<
-  NotificationPushJobData,
-  any,
-  string,
-  NotificationPushJobData,
-  any,
-  string,
-  import("bullmq").RedisQueueBackend
->;
+export declare const notificationPushQueue: Queue<NotificationPushJobData, any, string, NotificationPushJobData, any, string, import("bullmq").RedisQueueBackend>;
 //# sourceMappingURL=notification-push.queue.d.ts.map

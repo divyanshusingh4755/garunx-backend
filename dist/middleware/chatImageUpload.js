@@ -5,33 +5,33 @@ import { randomUUID } from "crypto";
 import { HttpError } from "../utils/httpError.js";
 const bucket = process.env.AWS_S3_BUCKET;
 if (!bucket) {
-  throw new Error("AWS_S3_BUCKET is not configured");
+    throw new Error("AWS_S3_BUCKET is not configured");
 }
 const ALLOWED_CHAT_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 export const chatImageUpload = multer({
-  storage: multerS3({
-    s3,
-    bucket,
-    contentType: multerS3.AUTO_CONTENT_TYPE,
-    key: (req, file, callback) => {
-      const conversationId = req.params.conversationId;
-      const extensionMap = {
-        "image/jpeg": ".jpg",
-        "image/png": ".png",
-        "image/webp": ".webp",
-      };
-      const extension = extensionMap[file.mimetype];
-      const fileName = randomUUID();
-      callback(null, `chat/${conversationId}/${fileName}${extension}`);
+    storage: multerS3({
+        s3,
+        bucket,
+        contentType: multerS3.AUTO_CONTENT_TYPE,
+        key: (req, file, callback) => {
+            const conversationId = req.params.conversationId;
+            const extensionMap = {
+                "image/jpeg": ".jpg",
+                "image/png": ".png",
+                "image/webp": ".webp",
+            };
+            const extension = extensionMap[file.mimetype];
+            const fileName = randomUUID();
+            callback(null, `chat/${conversationId}/${fileName}${extension}`);
+        },
+    }),
+    limits: { fileSize: 5 * 1024 * 1024, files: 5 },
+    fileFilter: (_req, file, callback) => {
+        if (!ALLOWED_CHAT_IMAGE_TYPES.has(file.mimetype)) {
+            callback(new HttpError(400, "Only JPEG, PNG and WebP images are allowed"));
+            return;
+        }
+        callback(null, true);
     },
-  }),
-  limits: { fileSize: 5 * 1024 * 1024, files: 5 },
-  fileFilter: (_req, file, callback) => {
-    if (!ALLOWED_CHAT_IMAGE_TYPES.has(file.mimetype)) {
-      callback(new HttpError(400, "Only JPEG, PNG and WebP images are allowed"));
-      return;
-    }
-    callback(null, true);
-  },
 });
 //# sourceMappingURL=chatImageUpload.js.map

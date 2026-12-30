@@ -1,8 +1,9 @@
-import express from "express";
+import express, {} from "express";
 import cors from "cors";
 import { corsOptions } from "./config/cors.js";
 import helmet from "helmet";
 import authRoutes from "./routes/auth.routes.js";
+import homepageRoutes from "./routes/homepage.routes.js";
 import brandingRoutes from "./routes/branding.routes.js";
 import locationRoutes from "./routes/location.routes.js";
 import cityRoutes from "./routes/city.routes.js";
@@ -41,22 +42,16 @@ import multer from "multer";
 const app = express();
 app.set("trust proxy", 1);
 app.use(cors(corsOptions));
-app.use(
-  helmet({
+app.use(helmet({
     crossOriginResourcePolicy: {
-      policy: "cross-origin",
+        policy: "cross-origin",
     },
-  }),
-);
+}));
 /*
  * The webhook must remain before express.json().
  * Cashfree signature verification requires the original raw body.
  */
-app.post(
-  "/api/booking/webhooks/cashfree",
-  express.raw({ type: "application/json" }),
-  paymentWebhooks,
-);
+app.post("/api/booking/webhooks/cashfree", express.raw({ type: "application/json" }), paymentWebhooks);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use("/api/auth", authRoutes);
@@ -87,47 +82,49 @@ app.use("/api/policy", policyRoutes);
 app.use("/api/review", reviewRoutes);
 app.use("/api/queries", queriesRoutes);
 app.use("/api/branding", brandingRoutes);
+app.use("/api/homepage", homepageRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/rbac", rbacRoutes);
 app.use("/api/notification", notificationRoutes);
 app.use("/api/wallet", walletRoutes);
 app.use("/api/withdrawals", walletWithdrawalRoutes);
 app.get("/health", (_req, res) => {
-  res.status(200).json({
-    status: "ok",
-    uptime: process.uptime(),
-  });
+    res.status(200).json({
+        status: "ok",
+        uptime: process.uptime(),
+    });
 });
 app.use((_req, res) => {
-  res.status(404).json({
-    success: false,
-    message: "Route not found",
-  });
+    res.status(404).json({
+        success: false,
+        message: "Route not found",
+    });
 });
 app.use((error, _req, res, _next) => {
-  let status = 500;
-  if (error instanceof HttpError) {
-    status = error.statusCode;
-  } else if (error instanceof multer.MulterError) {
-    status = 400;
-  }
-  let errorMessage = error instanceof Error ? error.message : "Unknown server error";
-  if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
-    errorMessage = "Uploaded file exceeds the maximum allowed size";
-  }
-  if (error instanceof Error) {
-    console.error(error.stack ?? error.message);
-  } else {
-    console.error(error);
-  }
-  const message =
-    process.env.NODE_ENV === "production" && status === 500
-      ? "Internal server error"
-      : errorMessage;
-  res.status(status).json({
-    success: false,
-    message,
-  });
+    let status = 500;
+    if (error instanceof HttpError) {
+        status = error.statusCode;
+    }
+    else if (error instanceof multer.MulterError) {
+        status = 400;
+    }
+    let errorMessage = error instanceof Error ? error.message : "Unknown server error";
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+        errorMessage = "Uploaded file exceeds the maximum allowed size";
+    }
+    if (error instanceof Error) {
+        console.error(error.stack ?? error.message);
+    }
+    else {
+        console.error(error);
+    }
+    const message = process.env.NODE_ENV === "production" && status === 500
+        ? "Internal server error"
+        : errorMessage;
+    res.status(status).json({
+        success: false,
+        message,
+    });
 });
 export default app;
 //# sourceMappingURL=app.js.map
