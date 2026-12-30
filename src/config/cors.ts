@@ -2,8 +2,8 @@ import type { CorsOptions } from "cors";
 import { HttpError } from "../utils/httpError.js";
 
 export const allowedOrigins = new Set<string>([
+  "https://garunx.com",
   "https://garunx-frontend.vercel.app",
-  "https://heartfelt-gelato-d455e0.netlify.app",
   "http://localhost:3001",
 ]);
 
