@@ -1,24 +1,46 @@
+
 {
   "compilerOptions": {
     // File Layout
     "rootDir": "./src",
     "outDir": "./dist",
+
+    // JavaScript and Module Configuration
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+
+    // Module Interoperability
     "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true,
-    "module": "nodenext",
-    "target": "esnext",
-    "moduleResolution": "nodenext",
-    "sourceMap": true,
-    "declaration": true,
-    "declarationMap": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "strict": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "moduleDetection": "force",
+
+    // Type Checking
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "forceConsistentCasingInFileNames": true,
+
+    // Build Output
+    "sourceMap": true,
+    "declaration": true,
+    "declarationMap": true,
+
+    // Performance
     "skipLibCheck": true
   },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "**/*.test.ts"]
+
+  "include": [
+    "src/**/*"
+  ],
+
+  "exclude": [
+    "node_modules",
+    "dist",
+    ".homepage-test-dist",
+    "**/*.test.ts",
+    "**/*.spec.ts"
+  ]
 }
