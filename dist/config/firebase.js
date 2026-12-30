@@ -7,9 +7,11 @@ const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
 if (!projectId || !clientEmail || !privateKey) {
     throw new Error("Firebase configuration is missing");
 }
-const firebaseApp = getApps().length > 0 ? getApp() : initializeApp({
-    credential: cert({ projectId, clientEmail, privateKey }),
-});
+const firebaseApp = getApps().length > 0
+    ? getApp()
+    : initializeApp({
+        credential: cert({ projectId, clientEmail, privateKey }),
+    });
 export const auth = getAuth(firebaseApp);
 export const firebaseMessaging = getMessaging(firebaseApp);
 //# sourceMappingURL=firebase.js.map

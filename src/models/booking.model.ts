@@ -5,17 +5,56 @@ import type { ILineTax, ITaxSummary } from "../types/tax.types.js";
 import { lineTaxSchema } from "./tax.schema.js";
 
 export type RescheduledByRole = "USER" | "ADMIN" | "SUBADMIN";
-export type ReassignmentStatus = "PENDING_REPLACEMENT" | "REPLACEMENT_REQUESTED" | "COMPLETED" | "FAILED";
+export type ReassignmentStatus =
+  "PENDING_REPLACEMENT" | "REPLACEMENT_REQUESTED" | "COMPLETED" | "FAILED";
 export type ReassignmentMode = "AUTO" | "NOMINATED";
-export type BookingStatus = "PENDING_PAYMENT" | "CONFIRMED" | "ASSIGNMENT_PENDING" | "ASSIGNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED" | "EXPIRED";
+export type BookingStatus =
+  | "PENDING_PAYMENT"
+  | "CONFIRMED"
+  | "ASSIGNMENT_PENDING"
+  | "ASSIGNED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "EXPIRED";
 export type BookingFor = "MYSELF" | "OTHER";
-export type PaymentStatus = "PENDING" | "PROCESSING" | "PAID" | "FAILED" | "PARTIAL_REFUND" | "REFUNDED";
-export type AssignmentStatus = "NOT_STARTED" | "PENDING_SELECTION" | "PENDING_RESPONSE" | "ACCEPTED" | "REJECTED" | "REASSIGNMENT_REQUESTED";
-export type BookingCategory = "UPCOMING" | "ONGOING" | "COMPLETED" | "CANCELLED" | "PAYMENT_PENDING" | "EXPIRED";
-export type BookingExecutionStage = "NOT_STARTED" | "COORDINATOR_ARRIVED" | "CUSTOMER_VERIFICATION_PENDING" | "SERVICE_EXECUTION" | "FINALIZATION" | "FINISHED";
-export type BookingMilestone = "COORDINATOR_ARRIVED" | "OTP_VERIFIED" | "SERVICE_STARTED" | "CUSTOMER_DETAILS_VERIFIED" | "DOCUMENTS_COLLECTED" | "FAMILY_TREE_STARTED" | "FAMILY_TREE_COMPLETED" | "ALL_SERVICES_COMPLETED" | "FINAL_REPORT_GENERATED";
-export type AssignmentRequestStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "SUPERSEDED" | "CANCELLED";
-export type AssignmentRequestClosureReason = "ANOTHER_COORDINATOR_ACCEPTED" | "REASSIGNMENT_STARTED" | "REASSIGNMENT_COMPLETED" | "RESCHEDULE_COORDINATOR_CHANGE" | "USER_CANCELLED" | "SYSTEM_CANCELLED";
+export type PaymentStatus =
+  "PENDING" | "PROCESSING" | "PAID" | "FAILED" | "PARTIAL_REFUND" | "REFUNDED";
+export type AssignmentStatus =
+  | "NOT_STARTED"
+  | "PENDING_SELECTION"
+  | "PENDING_RESPONSE"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "REASSIGNMENT_REQUESTED";
+export type BookingCategory =
+  "UPCOMING" | "ONGOING" | "COMPLETED" | "CANCELLED" | "PAYMENT_PENDING" | "EXPIRED";
+export type BookingExecutionStage =
+  | "NOT_STARTED"
+  | "COORDINATOR_ARRIVED"
+  | "CUSTOMER_VERIFICATION_PENDING"
+  | "SERVICE_EXECUTION"
+  | "FINALIZATION"
+  | "FINISHED";
+export type BookingMilestone =
+  | "COORDINATOR_ARRIVED"
+  | "OTP_VERIFIED"
+  | "SERVICE_STARTED"
+  | "CUSTOMER_DETAILS_VERIFIED"
+  | "DOCUMENTS_COLLECTED"
+  | "FAMILY_TREE_STARTED"
+  | "FAMILY_TREE_COMPLETED"
+  | "ALL_SERVICES_COMPLETED"
+  | "FINAL_REPORT_GENERATED";
+export type AssignmentRequestStatus =
+  "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "SUPERSEDED" | "CANCELLED";
+export type AssignmentRequestClosureReason =
+  | "ANOTHER_COORDINATOR_ACCEPTED"
+  | "REASSIGNMENT_STARTED"
+  | "REASSIGNMENT_COMPLETED"
+  | "RESCHEDULE_COORDINATOR_CHANGE"
+  | "USER_CANCELLED"
+  | "SYSTEM_CANCELLED";
 export type ReassignmentRequestedByRole = "USER" | "ADMIN" | "COORDINATOR" | "SYSTEM";
 
 export interface IAssignmentRequest {
@@ -97,7 +136,8 @@ export interface IBookingRefund {
   refundedBy?: Types.ObjectId;
 }
 
-export type ServiceExecutionStatus = "PENDING" | "IN_PROGRESS" | "COMPLETED" | "SKIPPED" | "CANCELLED";
+export type ServiceExecutionStatus =
+  "PENDING" | "IN_PROGRESS" | "COMPLETED" | "SKIPPED" | "CANCELLED";
 
 export interface IServiceExecution {
   executionId: string;
@@ -181,7 +221,14 @@ const assignmentRequestSchema = new Schema<IAssignmentRequest>(
 
     status: {
       type: String,
-      enum: ["PENDING", "ACCEPTED", "REJECTED", "EXPIRED", "SUPERSEDED", "CANCELLED"] satisfies AssignmentRequestStatus[],
+      enum: [
+        "PENDING",
+        "ACCEPTED",
+        "REJECTED",
+        "EXPIRED",
+        "SUPERSEDED",
+        "CANCELLED",
+      ] satisfies AssignmentRequestStatus[],
       default: "PENDING",
       required: true,
     },
@@ -195,7 +242,14 @@ const assignmentRequestSchema = new Schema<IAssignmentRequest>(
 
     closureReason: {
       type: String,
-      enum: ["ANOTHER_COORDINATOR_ACCEPTED", "REASSIGNMENT_STARTED", "REASSIGNMENT_COMPLETED", "RESCHEDULE_COORDINATOR_CHANGE", "USER_CANCELLED", "SYSTEM_CANCELLED"],
+      enum: [
+        "ANOTHER_COORDINATOR_ACCEPTED",
+        "REASSIGNMENT_STARTED",
+        "REASSIGNMENT_COMPLETED",
+        "RESCHEDULE_COORDINATOR_CHANGE",
+        "USER_CANCELLED",
+        "SYSTEM_CANCELLED",
+      ],
     },
 
     assignmentType: {
@@ -250,7 +304,13 @@ const serviceExecutionSchema = new Schema<IServiceExecution>(
 
     status: {
       type: String,
-      enum: ["PENDING", "IN_PROGRESS", "COMPLETED", "SKIPPED", "CANCELLED"] satisfies ServiceExecutionStatus[],
+      enum: [
+        "PENDING",
+        "IN_PROGRESS",
+        "COMPLETED",
+        "SKIPPED",
+        "CANCELLED",
+      ] satisfies ServiceExecutionStatus[],
       default: "PENDING",
     },
 
@@ -467,36 +527,35 @@ const bookingComponentSchema = new Schema<IBookingComponent>(
   { _id: false },
 );
 
-const bookingSubServiceSchema =
-  new Schema<IBookingSubService>(
-    {
-      subServiceId: {
-        type: Schema.Types.ObjectId,
-        ref: "SubServiceComponent",
-        required: true,
-      },
-
-      name: {
-        type: String,
-        required: true,
-        trim: true,
-      },
-
-      description: {
-        type: String,
-        required: true,
-        trim: true,
-      },
-
-      image: {
-        type: String,
-        trim: true,
-      },
+const bookingSubServiceSchema = new Schema<IBookingSubService>(
+  {
+    subServiceId: {
+      type: Schema.Types.ObjectId,
+      ref: "SubServiceComponent",
+      required: true,
     },
-    {
-      _id: false,
+
+    name: {
+      type: String,
+      required: true,
+      trim: true,
     },
-  );
+
+    description: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    image: {
+      type: String,
+      trim: true,
+    },
+  },
+  {
+    _id: false,
+  },
+);
 
 export interface IBookingServiceConfiguration {
   serviceId: Types.ObjectId;
@@ -795,7 +854,17 @@ const bookingMilestoneSchema = new Schema<IBookingMilestone>(
   {
     code: {
       type: String,
-      enum: ["COORDINATOR_ARRIVED", "OTP_VERIFIED", "SERVICE_STARTED", "CUSTOMER_DETAILS_VERIFIED", "DOCUMENTS_COLLECTED", "FAMILY_TREE_STARTED", "FAMILY_TREE_COMPLETED", "ALL_SERVICES_COMPLETED", "FINAL_REPORT_GENERATED"],
+      enum: [
+        "COORDINATOR_ARRIVED",
+        "OTP_VERIFIED",
+        "SERVICE_STARTED",
+        "CUSTOMER_DETAILS_VERIFIED",
+        "DOCUMENTS_COLLECTED",
+        "FAMILY_TREE_STARTED",
+        "FAMILY_TREE_COMPLETED",
+        "ALL_SERVICES_COMPLETED",
+        "FINAL_REPORT_GENERATED",
+      ],
       required: true,
     },
 
@@ -901,12 +970,7 @@ const reassignmentSchema = new Schema<IReassignment>(
 
     requestedByRole: {
       type: String,
-      enum: [
-        "USER",
-        "COORDINATOR",
-        "ADMIN",
-        "SYSTEM",
-      ] as ReassignmentRequestedByRole[],
+      enum: ["USER", "COORDINATOR", "ADMIN", "SYSTEM"] as ReassignmentRequestedByRole[],
       required: true,
     },
 
@@ -971,35 +1035,37 @@ const reassignmentSchema = new Schema<IReassignment>(
   },
 );
 
-const coordinatorSettlementSchema = new Schema<ICoordinatorSettlement>({
-  status: {
-    type: String,
-    enum: ["NOT_CREDITED", "CREDITED", "REVERSED"],
-    default: "NOT_CREDITED",
-    required: true,
+const coordinatorSettlementSchema = new Schema<ICoordinatorSettlement>(
+  {
+    status: {
+      type: String,
+      enum: ["NOT_CREDITED", "CREDITED", "REVERSED"],
+      default: "NOT_CREDITED",
+      required: true,
+    },
+    coordinatorId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+    },
+    payableAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+      required: true,
+    },
+    walletTransactionId: {
+      type: Schema.Types.ObjectId,
+      ref: "WalletTransaction",
+    },
+    reversedAmount: {
+      type: Number,
+      default: 0,
+    },
+    creditedAt: Date,
+    reversedAt: Date,
   },
-  coordinatorId: {
-    type: Schema.Types.ObjectId,
-    ref: "User",
-  },
-  payableAmount: {
-    type: Number,
-    default: 0,
-    min: 0,
-    required: true,
-  },
-  walletTransactionId: {
-    type: Schema.Types.ObjectId,
-    ref: "WalletTransaction",
-  },
-  reversedAmount: {
-    type: Number,
-    default: 0,
-  },
-  creditedAt: Date,
-  reversedAt: Date,
-}, { _id: false });
-
+  { _id: false },
+);
 
 export interface IBooking extends Document {
   userId?: Types.ObjectId;
@@ -1280,7 +1346,14 @@ const bookingSchema = new Schema<IBooking>(
     payment: {
       status: {
         type: String,
-        enum: ["PENDING", "PROCESSING", "PAID", "FAILED", "PARTIAL_REFUND", "REFUNDED"] satisfies PaymentStatus[],
+        enum: [
+          "PENDING",
+          "PROCESSING",
+          "PAID",
+          "FAILED",
+          "PARTIAL_REFUND",
+          "REFUNDED",
+        ] satisfies PaymentStatus[],
         default: "PENDING",
       },
       providerOrderId: String,
@@ -1321,7 +1394,16 @@ const bookingSchema = new Schema<IBooking>(
 
     status: {
       type: String,
-      enum: ["PENDING_PAYMENT", "CONFIRMED", "ASSIGNMENT_PENDING", "ASSIGNED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "EXPIRED"] satisfies BookingStatus[],
+      enum: [
+        "PENDING_PAYMENT",
+        "CONFIRMED",
+        "ASSIGNMENT_PENDING",
+        "ASSIGNED",
+        "IN_PROGRESS",
+        "COMPLETED",
+        "CANCELLED",
+        "EXPIRED",
+      ] satisfies BookingStatus[],
       default: "PENDING_PAYMENT",
       index: true,
     },
@@ -1341,7 +1423,14 @@ const bookingSchema = new Schema<IBooking>(
     assignment: {
       status: {
         type: String,
-        enum: ["NOT_STARTED", "PENDING_SELECTION", "PENDING_RESPONSE", "ACCEPTED", "REJECTED", "REASSIGNMENT_REQUESTED"] satisfies AssignmentStatus[],
+        enum: [
+          "NOT_STARTED",
+          "PENDING_SELECTION",
+          "PENDING_RESPONSE",
+          "ACCEPTED",
+          "REJECTED",
+          "REASSIGNMENT_REQUESTED",
+        ] satisfies AssignmentStatus[],
         default: "NOT_STARTED",
       },
 
@@ -1395,7 +1484,14 @@ const bookingSchema = new Schema<IBooking>(
     execution: {
       stage: {
         type: String,
-        enum: ["NOT_STARTED", "COORDINATOR_ARRIVED", "CUSTOMER_VERIFICATION_PENDING", "SERVICE_EXECUTION", "FINALIZATION", "FINISHED"],
+        enum: [
+          "NOT_STARTED",
+          "COORDINATOR_ARRIVED",
+          "CUSTOMER_VERIFICATION_PENDING",
+          "SERVICE_EXECUTION",
+          "FINALIZATION",
+          "FINISHED",
+        ],
         default: "NOT_STARTED",
       },
 
@@ -1495,8 +1591,8 @@ const bookingSchema = new Schema<IBooking>(
         status: "NOT_CREDITED",
         payableAmount: 0,
         paidAmount: 0,
-      })
-    }
+      }),
+    },
   },
   {
     timestamps: true,
@@ -1512,7 +1608,9 @@ bookingSchema.pre("save", async function () {
     { new: true, upsert: true },
   );
 
-  if (!counter) { throw new Error("Failed to generate booking reference"); }
+  if (!counter) {
+    throw new Error("Failed to generate booking reference");
+  }
 
   this.bookingReference = `BK-${counter.seq.toString().padStart(6, "0")}`;
 });
@@ -1522,11 +1620,15 @@ bookingEntrySchema.pre("validate", function () {
   const hasPackageConfiguration = Boolean(this.packageConfiguration);
 
   if (this.entryType === "SERVICE") {
-    if (!hasServiceConfiguration || hasPackageConfiguration) { throw new Error("SERVICE entry must contain only serviceConfiguration"); }
+    if (!hasServiceConfiguration || hasPackageConfiguration) {
+      throw new Error("SERVICE entry must contain only serviceConfiguration");
+    }
   }
 
   if (this.entryType === "PACKAGE") {
-    if (!hasPackageConfiguration || hasServiceConfiguration) { throw new Error("PACKAGE entry must contain only packageConfiguration"); }
+    if (!hasPackageConfiguration || hasServiceConfiguration) {
+      throw new Error("PACKAGE entry must contain only packageConfiguration");
+    }
   }
 });
 
@@ -1545,9 +1647,9 @@ bookingSchema.index({ createdAt: -1 });
 bookingSchema.index({ scheduledAt: 1, status: 1 });
 bookingSchema.index({ "payment.status": 1 });
 bookingSchema.index({ userId: 1, scheduledAt: 1 });
-bookingSchema.index({ status: 1, paymentExpiresAt: 1, });
-bookingSchema.index({ cartId: 1 }, { unique: true, partialFilterExpression: { isDeleted: false, } });
-bookingSchema.index({ "payment.refunds.refundId": 1, }, { unique: true, sparse: true });
+bookingSchema.index({ status: 1, paymentExpiresAt: 1 });
+bookingSchema.index({ cartId: 1 }, { unique: true, partialFilterExpression: { isDeleted: false } });
+bookingSchema.index({ "payment.refunds.refundId": 1 }, { unique: true, sparse: true });
 
 // Index for searching by main customer details email
 bookingSchema.index({ userId: 1, isDeleted: 1, "customerDetails.email": 1 });
@@ -1561,7 +1663,15 @@ bookingSchema.index({ userId: 1, isDeleted: 1, "cartSnapshot.customerDetails.ema
 // Index for searching by snapshot phone
 bookingSchema.index({ userId: 1, isDeleted: 1, "cartSnapshot.customerDetails.phone": 1 });
 
-bookingSchema.index({ bookingReference: "text", "customerDetails.name": "text", "customerDetails.email": "text", "customerDetails.phone": "text" }, { name: "BookingTextSearchIndex" });
+bookingSchema.index(
+  {
+    bookingReference: "text",
+    "customerDetails.name": "text",
+    "customerDetails.email": "text",
+    "customerDetails.phone": "text",
+  },
+  { name: "BookingTextSearchIndex" },
+);
 
 bookingSchema.index({ "assignment.status": 1, "assignment.responseDeadlineAt": 1 });
 bookingSchema.index({ "assignment.assignedCoordinatorId": 1, status: 1, scheduledAt: 1 });
@@ -1570,4 +1680,4 @@ bookingSchema.index({ beneficiaryUserId: 1, status: 1 });
 bookingSchema.index({ bookingFor: 1, "customerDetails.email": 1 });
 bookingSchema.index({ bookingFor: 1, "customerDetails.phone": 1 });
 
-export const Booking: Model<IBooking> = model<IBooking>("Booking", bookingSchema,);
+export const Booking: Model<IBooking> = model<IBooking>("Booking", bookingSchema);

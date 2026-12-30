@@ -10,8 +10,13 @@ export class NotificationDeviceService {
         // Token is globally unique. If this token already belongs to another user, reassign it to the currently authenticated user. This can happen when: User A logs out from a device User B logs in on the same device.
         const device = await NotificationDevice.findOneAndUpdate({ token }, {
             $set: {
-                userId, platform, isActive: true, lastUsedAt: new Date(), ...(deviceId !== undefined && { deviceId }),
-            }, ...(deviceId === undefined ? { $unset: { deviceId: "" } } : {}),
+                userId,
+                platform,
+                isActive: true,
+                lastUsedAt: new Date(),
+                ...(deviceId !== undefined && { deviceId }),
+            },
+            ...(deviceId === undefined ? { $unset: { deviceId: "" } } : {}),
         }, { new: true, upsert: true, runValidators: true });
         return device;
     }
@@ -47,7 +52,8 @@ export class NotificationDeviceService {
                 return;
             }
             const code = item.error?.code;
-            if (code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token") {
+            if (code === "messaging/registration-token-not-registered" ||
+                code === "messaging/invalid-registration-token") {
                 const device = devices[index];
                 if (device) {
                     invalidDeviceIds.push(device._id);

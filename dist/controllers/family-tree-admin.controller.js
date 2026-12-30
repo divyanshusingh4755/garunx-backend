@@ -1,4 +1,4 @@
-import { FamilyTreeAdminService } from "../services/family-tree-admin.service.js";
+import { FamilyTreeAdminService, } from "../services/family-tree-admin.service.js";
 import { HttpError } from "../utils/httpError.js";
 // ADMIN - GET ALL FAMILY TREES
 export const getAdminFamilyTrees = async (req, res, next) => {

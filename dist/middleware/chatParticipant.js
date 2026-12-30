@@ -6,22 +6,26 @@ export const requireActiveChatParticipant = async (req, res, next) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Unauthorized"
+                message: "Unauthorized",
             });
         }
         if (!conversationId || Array.isArray(conversationId)) {
             return res.status(400).json({
                 success: false,
-                message: "Valid conversation ID is required"
+                message: "Valid conversation ID is required",
             });
         }
-        await ChatConversationService.assertParticipant({ conversationId, userId, requireActive: true });
+        await ChatConversationService.assertParticipant({
+            conversationId,
+            userId,
+            requireActive: true,
+        });
         next();
     }
     catch (error) {
         return res.status(403).json({
             success: false,
-            message: error.message || "Chat access denied"
+            message: error.message || "Chat access denied",
         });
     }
 };

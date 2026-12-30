@@ -94,8 +94,16 @@ const packageSchema = new Schema({
         virtuals: true,
     },
 });
-packageSchema.virtual("tierMappings", { ref: "PackageTierMap", localField: "_id", foreignField: "packageId" });
-packageSchema.virtual("tierPricing", { ref: "PackageTierPricing", localField: "_id", foreignField: "packageId" });
+packageSchema.virtual("tierMappings", {
+    ref: "PackageTierMap",
+    localField: "_id",
+    foreignField: "packageId",
+});
+packageSchema.virtual("tierPricing", {
+    ref: "PackageTierPricing",
+    localField: "_id",
+    foreignField: "packageId",
+});
 packageSchema.index({ categoryId: 1, isActive: 1, isComplete: 1 });
 packageSchema.index({ name: 1 });
 packageSchema.index({ name: "text", shortDescription: "text" }, { name: "PackageTextSearchIndex" });

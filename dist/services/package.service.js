@@ -14,6 +14,7 @@ import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import mongoose from "mongoose";
+import { escapeCsv } from "../utils/csv.js";
 const createHttpError = (message, statusCode) => {
     const error = new Error(message);
     error.statusCode = statusCode;
@@ -41,23 +42,53 @@ export class PackageService {
                 path: "taxProfileId",
                 match: { isActive: true },
                 select: "name code treatment totalRate isActive",
-            }).lean(),
+            })
+                .lean(),
         ]);
         // Collect all Service IDs referenced by mappings.
-        const serviceIds = [...new Set(mappings.flatMap((mapping) => (mapping.services ?? []).map((service) => service.serviceId.toString())))];
+        const serviceIds = [
+            ...new Set(mappings.flatMap((mapping) => (mapping.services ?? []).map((service) => service.serviceId.toString()))),
+        ];
         // Fetch Service metadata. ADMIN: return mapped Services even when inactive or incomplete, because admin needs configuration visibility. PUBLIC: expose only customer-ready Services.
-        const serviceQuery = { _id: { $in: serviceIds.map((serviceId) => new Types.ObjectId(serviceId)) } };
+        const serviceQuery = {
+            _id: { $in: serviceIds.map((serviceId) => new Types.ObjectId(serviceId)) },
+        };
         if (publicView) {
             serviceQuery.isActive = true;
             serviceQuery.isComplete = true;
         }
-        const services = serviceIds.length > 0 ? await Service.find(serviceQuery).select(["_id", "name", "categoryId", "thumbnailImage", "shortDescription", "isActive", "isComplete"].join(" ")).lean() : [];
+        const services = serviceIds.length > 0
+            ? await Service.find(serviceQuery)
+                .select([
+                "_id",
+                "name",
+                "categoryId",
+                "thumbnailImage",
+                "shortDescription",
+                "isActive",
+                "isComplete",
+            ].join(" "))
+                .lean()
+            : [];
         // Which mapped Services survived the public visibility filter? For admin this contains every existing Service.
         const availableServiceIds = new Set(services.map((service) => service._id.toString()));
         // Collect Category IDs. Package category + Service categories.
-        const categoryIds = [...new Set([pkg.categoryId?.toString(), ...services.map((service) => service.categoryId?.toString()).filter((value) => Boolean(value))].filter((value) => Boolean(value)))];
+        const categoryIds = [
+            ...new Set([
+                pkg.categoryId?.toString(),
+                ...services
+                    .map((service) => service.categoryId?.toString())
+                    .filter((value) => Boolean(value)),
+            ].filter((value) => Boolean(value))),
+        ];
         // Fetch categories.
-        const categories = categoryIds.length > 0 ? await Category.find({ _id: { $in: categoryIds.map((categoryId) => new Types.ObjectId(categoryId)) } }).select("label value image").lean() : [];
+        const categories = categoryIds.length > 0
+            ? await Category.find({
+                _id: { $in: categoryIds.map((categoryId) => new Types.ObjectId(categoryId)) },
+            })
+                .select("label value image")
+                .lean()
+            : [];
         // Category lookup map.
         const categoryMap = new Map(categories.map((category) => [category._id.toString(), category]));
         // Service lookup map.
@@ -117,18 +148,28 @@ export class PackageService {
                     continue;
                 }
                 const pricingKey = `${tierId}_${serviceId}`;
-                const category = serviceDetails?.categoryId ? categoryMap.get(serviceDetails.categoryId.toString()) : null;
+                const category = serviceDetails?.categoryId
+                    ? categoryMap.get(serviceDetails.categoryId.toString())
+                    : null;
                 grouped[tierId].services.push({
                     serviceId: mappedService.serviceId,
                     // Mapping contains a snapshot name. Prefer current canonical Service name when Service still exists.
                     name: serviceDetails?.name ?? mappedService.name,
-                    shortDescription: serviceDetails?.shortDescription ?? null, isRequired: mappedService.isRequired,
+                    shortDescription: serviceDetails?.shortDescription ?? null,
+                    isRequired: mappedService.isRequired,
                     isRelated: mappedService.isRelated,
                     thumbnailImage: serviceDetails?.thumbnailImage ?? null,
                     // These are useful particularly for ADMIN configuration/diagnostics.
                     isActive: serviceDetails?.isActive ?? false,
                     isComplete: serviceDetails?.isComplete ?? false,
-                    category: category ? { id: category._id, label: category.label, value: category.value, image: category.image } : null,
+                    category: category
+                        ? {
+                            id: category._id,
+                            label: category.label,
+                            value: category.value,
+                            image: category.image,
+                        }
+                        : null,
                     pricing: pricingMap.get(pricingKey) ?? [],
                 });
             }
@@ -140,7 +181,9 @@ export class PackageService {
         // Package category.
         const packageCategory = pkg.categoryId ? categoryMap.get(pkg.categoryId.toString()) : null;
         // Public locations: only active package locations. Admin: all package locations.
-        const locations = publicView ? (pkg.locations ?? []).filter((location) => location.isActive) : (pkg.locations ?? []);
+        const locations = publicView
+            ? (pkg.locations ?? []).filter((location) => location.isActive)
+            : (pkg.locations ?? []);
         // Final response.
         return {
             package: {
@@ -150,12 +193,14 @@ export class PackageService {
                 fullDescription: pkg.fullDescription,
                 thumbnailImage: pkg.thumbnailImage,
                 bannerImage: pkg.bannerImage,
-                category: packageCategory ? {
-                    id: packageCategory._id,
-                    label: packageCategory.label,
-                    value: packageCategory.value,
-                    image: packageCategory.image,
-                } : null,
+                category: packageCategory
+                    ? {
+                        id: packageCategory._id,
+                        label: packageCategory.label,
+                        value: packageCategory.value,
+                        image: packageCategory.image,
+                    }
+                    : null,
                 isActive: pkg.isActive,
                 isComplete: pkg.isComplete,
                 packageReference: pkg.packageReference,
@@ -168,7 +213,7 @@ export class PackageService {
         };
     }
     static async createPackage(payload) {
-        let { name, shortDescription, fullDescription, categoryId, thumbnailImage, bannerImage, commissionPercentage } = payload;
+        let { name, shortDescription, fullDescription, categoryId, thumbnailImage, bannerImage, commissionPercentage, } = payload;
         name = name?.trim();
         shortDescription = shortDescription?.trim();
         fullDescription = fullDescription?.trim();
@@ -187,12 +232,25 @@ export class PackageService {
         const slug = generateSlug(name);
         const seq = await getNextSequence(`package_${slug}`);
         const packageReference = `${slug}_${String(seq).padStart(4, "0")}`;
-        const pkg = await Package.create({ name, shortDescription, fullDescription, categoryId, thumbnailImage, bannerImage, commissionPercentage, locations: [], tiers: [], packageReference, isActive: false, isComplete: false });
+        const pkg = await Package.create({
+            name,
+            shortDescription,
+            fullDescription,
+            categoryId,
+            thumbnailImage,
+            bannerImage,
+            commissionPercentage,
+            locations: [],
+            tiers: [],
+            packageReference,
+            isActive: false,
+            isComplete: false,
+        });
         await this.invalidatePackageCache();
         return pkg;
     }
     static async updatePackage(packageId, payload) {
-        const { name, shortDescription, fullDescription, categoryId, thumbnailImage, bannerImage, commissionPercentage } = payload;
+        const { name, shortDescription, fullDescription, categoryId, thumbnailImage, bannerImage, commissionPercentage, } = payload;
         if (!Types.ObjectId.isValid(packageId)) {
             throw new Error("Invalid packageId");
         }
@@ -330,10 +388,32 @@ export class PackageService {
         const term = searchTerm?.trim();
         const useTextSearch = Boolean(term && term.length > 4);
         // Never allow arbitrary MongoDB fields to be passed as sort keys.
-        const allowedSortFields = new Set(["name", "createdAt", "updatedAt", "startingPrice", "isActive", "isComplete"]);
-        const safeSortBy = useTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
+        const allowedSortFields = new Set([
+            "name",
+            "createdAt",
+            "updatedAt",
+            "startingPrice",
+            "isActive",
+            "isComplete",
+        ]);
+        const safeSortBy = useTextSearch && sortBy === "relevance"
+            ? "relevance"
+            : allowedSortFields.has(sortBy)
+                ? sortBy
+                : "createdAt";
         // Build deterministic Redis key from normalized/effective values.
-        const cacheKey = CacheKeys.packageList({ searchTerm: term, categoryId, locationId, tierId, limit: safeLimit, page: safePage, isActive, isComplete, sortBy: safeSortBy, sortOrder });
+        const cacheKey = CacheKeys.packageList({
+            searchTerm: term,
+            categoryId,
+            locationId,
+            tierId,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            isComplete,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.PACKAGE_LIST,
@@ -383,7 +463,8 @@ export class PackageService {
                 }
                 // Fetch list + total count concurrently.
                 const [data, total] = await Promise.all([
-                    Package.find(matchQuery).select({
+                    Package.find(matchQuery)
+                        .select({
                         name: 1,
                         shortDescription: 1,
                         thumbnailImage: 1,
@@ -397,11 +478,18 @@ export class PackageService {
                         createdAt: 1,
                         updatedAt: 1,
                         ...(useTextSearch && { score: { $meta: "textScore" } }),
-                    }).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+                    })
+                        .sort(sortCriteria)
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean(),
                     Package.countDocuments(matchQuery),
                 ]);
                 return {
-                    data, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -429,18 +517,28 @@ export class PackageService {
                     throw createHttpError("Package not found", 404);
                 }
                 // Only globally active Locations may be attached to a Package.
-                const validLocations = await Location.find({ _id: { $in: objectIds }, isActive: true }).session(session).select("_id name");
+                const validLocations = await Location.find({ _id: { $in: objectIds }, isActive: true })
+                    .session(session)
+                    .select("_id name");
                 if (validLocations.length !== objectIds.length) {
                     throw createHttpError("One or more locations are invalid or inactive", 400);
                 }
-                pkg.locations = validLocations.map((location) => ({ locationId: location._id, name: location.name, isActive: true }));
+                pkg.locations = validLocations.map((location) => ({
+                    locationId: location._id,
+                    name: location.name,
+                    isActive: true,
+                }));
                 await pkg.save({ session });
                 // Same transaction: cleanup pricing + recalculate package.
                 await PackageCascadingEngine.run(packageId, session);
                 updatedLocations = pkg.locations;
             });
             await this.invalidatePackageCache(packageId);
-            return { success: true, message: "Package locations updated successfully", locations: updatedLocations };
+            return {
+                success: true,
+                message: "Package locations updated successfully",
+                locations: updatedLocations,
+            };
         }
         finally {
             await session.endSession();
@@ -510,7 +608,9 @@ export class PackageService {
                     throw createHttpError("Package not found", 404);
                 }
                 // Only active global Tiers may be attached to a Package.
-                const validTiers = await Tier.find({ _id: { $in: objectIds }, isActive: true }).session(session).select("_id name");
+                const validTiers = await Tier.find({ _id: { $in: objectIds }, isActive: true })
+                    .session(session)
+                    .select("_id name");
                 if (validTiers.length !== objectIds.length) {
                     throw createHttpError("One or more tiers are invalid or inactive", 400);
                 }
@@ -580,7 +680,11 @@ export class PackageService {
             key: CacheKeys.packageFull(packageId),
             ttlSeconds: CACHE_TTL_SECONDS.PACKAGE_FULL,
             loader: async () => {
-                const pkg = await Package.findOne({ _id: packageId, isActive: true, isComplete: true }).lean();
+                const pkg = await Package.findOne({
+                    _id: packageId,
+                    isActive: true,
+                    isComplete: true,
+                }).lean();
                 if (!pkg) {
                     throw createHttpError("Package not available", 404);
                 }
@@ -641,26 +745,42 @@ export class PackageService {
                 const relatedServices = (mapping.services ?? []).filter((service) => service.isRelated);
                 const serviceIds = relatedServices.map((service) => service.serviceId.toString());
                 // Only expose customer-ready Services.
-                const services = await Service.find({ _id: { $in: serviceIds }, isActive: true, isComplete: true }).select("_id categoryId thumbnailImage tiers locations").lean();
+                const services = await Service.find({
+                    _id: { $in: serviceIds },
+                    isActive: true,
+                    isComplete: true,
+                })
+                    .select("_id categoryId thumbnailImage tiers locations")
+                    .lean();
                 // Service itself must also support the selected package tier/location.
                 const validServices = services.filter((service) => {
                     const hasTier = service.tiers.some((serviceTier) => serviceTier.tierId.toString() === tierId);
                     const hasLocation = service.locations.some((location) => location.locationId.toString() === locationId && location.isActive);
-                    return (hasTier && hasLocation);
+                    return hasTier && hasLocation;
                 });
                 const validServiceIds = new Set(validServices.map((service) => service._id.toString()));
                 const filteredRelatedServices = relatedServices.filter((service) => validServiceIds.has(service.serviceId.toString()));
                 const categoryIds = [
                     ...new Set([
                         pkg.categoryId?.toString(),
-                        ...validServices.map((service) => service.categoryId?.toString()).filter((value) => Boolean(value))
-                    ].filter((value) => Boolean(value)))
+                        ...validServices
+                            .map((service) => service.categoryId?.toString())
+                            .filter((value) => Boolean(value)),
+                    ].filter((value) => Boolean(value))),
                 ];
-                const categories = await Category.find({ _id: { $in: categoryIds } }).select("label value image").lean();
+                const categories = await Category.find({ _id: { $in: categoryIds } })
+                    .select("label value image")
+                    .lean();
                 const categoryMap = new Map(categories.map((category) => [category._id.toString(), category]));
-                const serviceMap = new Map(validServices.map((service) => [service._id.toString(), { thumbnailImage: service.thumbnailImage, categoryId: service.categoryId }]));
-                const pricingMap = new Map(pricing.filter((price) => validServiceIds.has(price.serviceId.toString())).map((price) => [
-                    price.serviceId.toString(), {
+                const serviceMap = new Map(validServices.map((service) => [
+                    service._id.toString(),
+                    { thumbnailImage: service.thumbnailImage, categoryId: service.categoryId },
+                ]));
+                const pricingMap = new Map(pricing
+                    .filter((price) => validServiceIds.has(price.serviceId.toString()))
+                    .map((price) => [
+                    price.serviceId.toString(),
+                    {
                         locationId: price.locationId,
                         basePrice: price.basePrice,
                         fixedPrice: price.fixedPrice,
@@ -670,14 +790,23 @@ export class PackageService {
                 ]));
                 const hydratedRelatedServices = filteredRelatedServices.map((service) => {
                     const serviceDetails = serviceMap.get(service.serviceId.toString());
-                    const category = serviceDetails?.categoryId ? categoryMap.get(serviceDetails.categoryId.toString()) : null;
+                    const category = serviceDetails?.categoryId
+                        ? categoryMap.get(serviceDetails.categoryId.toString())
+                        : null;
                     return {
                         serviceId: service.serviceId,
                         name: service.name,
                         isRequired: service.isRequired,
                         isRelated: service.isRelated,
                         thumbnailImage: serviceDetails?.thumbnailImage ?? null,
-                        category: category ? { id: category._id, label: category.label, value: category.value, image: category.image } : null,
+                        category: category
+                            ? {
+                                id: category._id,
+                                label: category.label,
+                                value: category.value,
+                                image: category.image,
+                            }
+                            : null,
                         pricing: pricingMap.get(service.serviceId.toString()) ?? null,
                     };
                 });
@@ -690,12 +819,14 @@ export class PackageService {
                         fullDescription: pkg.fullDescription,
                         thumbnailImage: pkg.thumbnailImage,
                         bannerImage: pkg.bannerImage,
-                        category: packageCategory ? {
-                            id: packageCategory._id,
-                            label: packageCategory.label,
-                            value: packageCategory.value,
-                            image: packageCategory.image,
-                        } : null,
+                        category: packageCategory
+                            ? {
+                                id: packageCategory._id,
+                                label: packageCategory.label,
+                                value: packageCategory.value,
+                                image: packageCategory.image,
+                            }
+                            : null,
                         isActive: pkg.isActive,
                         isComplete: pkg.isComplete,
                         packageReference: pkg.packageReference,
@@ -743,9 +874,18 @@ export class PackageService {
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.PACKAGE_FULL_BY_CITIES,
             loader: async () => {
-                const locations = await Location.find({ cityId: { $in: cityIds.map((id) => new Types.ObjectId(id)) }, isActive: true }).populate({ path: "cityId", select: "name" }).select("_id name cityId").lean();
+                const locations = await Location.find({
+                    cityId: { $in: cityIds.map((id) => new Types.ObjectId(id)) },
+                    isActive: true,
+                })
+                    .populate({ path: "cityId", select: "name" })
+                    .select("_id name cityId")
+                    .lean();
                 const locationIds = locations.map((loc) => loc._id);
-                const locationMap = new Map(locations.map((loc) => [loc._id.toString(), { locationId: loc._id, locationName: loc.name, city: loc.cityId }]));
+                const locationMap = new Map(locations.map((loc) => [
+                    loc._id.toString(),
+                    { locationId: loc._id, locationName: loc.name, city: loc.cityId },
+                ]));
                 const pkg = await Package.findById(packageId).lean();
                 if (!pkg) {
                     throw createHttpError("Package not found", 404);
@@ -753,7 +893,13 @@ export class PackageService {
                 if (!pkg.isActive || !pkg.isComplete) {
                     throw createHttpError("Package not available", 404);
                 }
-                const filteredLocations = pkg.locations.filter((location) => location.isActive && locationIds.some((id) => id.toString() === location.locationId.toString())).map((loc) => ({ ...loc, locationDetails: locationMap.get(loc.locationId.toString()) || null }));
+                const filteredLocations = pkg.locations
+                    .filter((location) => location.isActive &&
+                    locationIds.some((id) => id.toString() === location.locationId.toString()))
+                    .map((loc) => ({
+                    ...loc,
+                    locationDetails: locationMap.get(loc.locationId.toString()) || null,
+                }));
                 const [tierMaps, pricing] = await Promise.all([
                     PackageTierMap.find({ packageId }).lean(),
                     PackageTierPricing.find({ packageId, locationId: { $in: locationIds } }).lean(),
@@ -906,8 +1052,11 @@ export class PackageService {
         }
     }
     static async exportPackagesToCsv(packageIds) {
-        if (!Array.isArray(packageIds) || packageIds.length === 0) {
-            throw createHttpError("At least one package ID is required", 400);
+        if (!Array.isArray(packageIds) || packageIds.length === 0 || packageIds.length > 1000) {
+            throw createHttpError("Between 1 and 1000 package IDs are required", 400);
+        }
+        if (packageIds.some((id) => typeof id !== "string" || !/^[a-fA-F0-9]{24}$/.test(id))) {
+            throw createHttpError("Invalid package ID", 400);
         }
         const uniquePackageIds = [...new Set(packageIds)];
         // Defensive validation. Route validation already catches this, but service should remain safe if called from somewhere else later.
@@ -918,29 +1067,55 @@ export class PackageService {
         }
         const packages = await Package.find({
             _id: { $in: uniquePackageIds.map((packageId) => new Types.ObjectId(packageId)) },
-        }).select(["packageReference", "name", "shortDescription", "categoryId", "isActive", "isComplete", "startingPrice", "locations", "tiers", "createdAt", "updatedAt"].join(" "))
+        })
+            .select([
+            "packageReference",
+            "name",
+            "shortDescription",
+            "categoryId",
+            "isActive",
+            "isComplete",
+            "startingPrice",
+            "locations",
+            "tiers",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
             .populate({ path: "categoryId", select: "label value" })
             .lean();
         if (packages.length === 0) {
             throw createHttpError("No packages found for export", 404);
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
-        const headers = ["Package Reference", "Package Name", "Short Description", "Category", "Category Value", "Active", "Complete", "Starting Price", "Commission Percentage", "Location Count", "Active Location Count", "Locations", "Tier Count", "Tiers", "Created At", "Updated At"];
+        const headers = [
+            "Package Reference",
+            "Package Name",
+            "Short Description",
+            "Category",
+            "Category Value",
+            "Active",
+            "Complete",
+            "Starting Price",
+            "Commission Percentage",
+            "Location Count",
+            "Active Location Count",
+            "Locations",
+            "Tier Count",
+            "Tiers",
+            "Created At",
+            "Updated At",
+        ];
         const rows = packages.map((pkg) => {
             const locations = pkg.locations ?? [];
             const tiers = pkg.tiers ?? [];
             const activeLocations = locations.filter((location) => location.isActive);
-            const locationNames = locations.map((location) => location.name).filter(Boolean).join(" | ");
-            const tierNames = tiers.map((tier) => tier.name).filter(Boolean).join(" | ");
+            const locationNames = locations
+                .map((location) => location.name)
+                .filter(Boolean)
+                .join(" | ");
+            const tierNames = tiers
+                .map((tier) => tier.name)
+                .filter(Boolean)
+                .join(" | ");
             const category = pkg.categoryId && typeof pkg.categoryId === "object" ? pkg.categoryId : null;
             return [
                 pkg.packageReference,
@@ -961,7 +1136,10 @@ export class PackageService {
                 pkg.updatedAt ? new Date(pkg.updatedAt).toISOString() : "",
             ];
         });
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: packages.length };
     }
 }

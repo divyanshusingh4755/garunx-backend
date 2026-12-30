@@ -1,1 +1,1 @@
-{"version":3,"file":"firebase.d.ts","sourceRoot":"","sources":["../../src/config/firebase.ts"],"names":[],"mappings":"AAiBA,eAAO,MAAM,IAAI,oCAAuB,CAAC;AACzC,eAAO,MAAM,iBAAiB,8CAA4B,CAAC"}
+{"version":3,"file":"firebase.d.ts","sourceRoot":"","sources":["../../src/config/firebase.ts"],"names":[],"mappings":"AAmBA,eAAO,MAAM,IAAI,oCAAuB,CAAC;AACzC,eAAO,MAAM,iBAAiB,8CAA4B,CAAC"}

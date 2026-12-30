@@ -1,6 +1,6 @@
 import { FamilyResearchConfigService } from "../services/family-research-config.service.js";
 import { HttpError } from "../utils/httpError.js";
-// USER / COORDINATOR Get current family research pricing. 
+// USER / COORDINATOR Get current family research pricing.
 export const getFamilyResearchPricing = async (_req, res, next) => {
     try {
         const pricing = await FamilyResearchConfigService.getPricing();
@@ -14,7 +14,7 @@ export const getFamilyResearchPricing = async (_req, res, next) => {
         next(error);
     }
 };
-// ADMIN Get complete research configuration. 
+// ADMIN Get complete research configuration.
 export const getFamilyResearchAdminConfig = async (_req, res, next) => {
     try {
         const config = await FamilyResearchConfigService.getAdminConfig();
@@ -28,7 +28,7 @@ export const getFamilyResearchAdminConfig = async (_req, res, next) => {
         next(error);
     }
 };
-// ADMIN Create or update research configuration. 
+// ADMIN Create or update research configuration.
 export const updateFamilyResearchConfig = async (req, res, next) => {
     try {
         const adminId = req.user?.userId;
@@ -36,7 +36,11 @@ export const updateFamilyResearchConfig = async (req, res, next) => {
             throw new HttpError(401, "Authentication required");
         }
         const { pricePerMember, isActive } = req.body;
-        const config = await FamilyResearchConfigService.updateConfig({ pricePerMember, isActive, updatedBy: adminId });
+        const config = await FamilyResearchConfigService.updateConfig({
+            pricePerMember,
+            isActive,
+            updatedBy: adminId,
+        });
         res.status(200).json({
             success: true,
             message: "Family research configuration updated successfully",

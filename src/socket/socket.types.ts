@@ -104,10 +104,14 @@ export interface BookingUnreadCountEvent {
   unreadCount: number;
 }
 
-export type BookingUnreadCountAck = { success: true; data: BookingUnreadCountEvent; } | { success: false; message: string; };
-export type SendMessageAck = { success: true, data: ChatMessageSocketDto } | { success: false, message: string }
-export type ConversationReadAck = { success: true, data: ConversationReadEvent } | { success: false, message: string }
-export type MessageDeliveredAck = { success: true, data: MessageDeliveredEvent } | { success: false, message: string }
+export type BookingUnreadCountAck =
+  { success: true; data: BookingUnreadCountEvent } | { success: false; message: string };
+export type SendMessageAck =
+  { success: true; data: ChatMessageSocketDto } | { success: false; message: string };
+export type ConversationReadAck =
+  { success: true; data: ConversationReadEvent } | { success: false; message: string };
+export type MessageDeliveredAck =
+  { success: true; data: MessageDeliveredEvent } | { success: false; message: string };
 
 export interface SocketErrorPayload {
   event: string;
@@ -117,13 +121,25 @@ export interface SocketErrorPayload {
 export interface ClientToServerEvents {
   "conversation:join": (payload: ConversationJoinPayload) => void;
   "conversation:leave": (payload: ConversationLeavePayload) => void;
-  "message:send": (payload: SendMessagePayload, callback: (response: SendMessageAck) => void) => void
-  "conversation:read": (payload: ConversationReadPayload, callback: (response: ConversationReadAck) => void) => void
+  "message:send": (
+    payload: SendMessagePayload,
+    callback: (response: SendMessageAck) => void,
+  ) => void;
+  "conversation:read": (
+    payload: ConversationReadPayload,
+    callback: (response: ConversationReadAck) => void,
+  ) => void;
   "presence:get": (payload: PresenceGetPayload) => void;
-  "message:delivered": (payload: MessageDeliveredPayload, callback: (response: MessageDeliveredAck) => void) => void
+  "message:delivered": (
+    payload: MessageDeliveredPayload,
+    callback: (response: MessageDeliveredAck) => void,
+  ) => void;
   "typing:start": (payload: TypingPayload) => void;
   "typing:stop": (payload: TypingPayload) => void;
-  "booking:unread-count:get": (payload: BookingUnreadCountPayload, callback: (response: BookingUnreadCountAck) => void) => void;
+  "booking:unread-count:get": (
+    payload: BookingUnreadCountPayload,
+    callback: (response: BookingUnreadCountAck) => void,
+  ) => void;
 }
 
 export interface ServerToClientEvents {
@@ -144,7 +160,7 @@ export interface ServerToClientEvents {
   "booking:unread-count:updated": (payload: BookingUnreadCountEvent) => void;
 }
 
-export interface InterServerEvents { }
+export interface InterServerEvents {}
 
 export interface SocketData {
   userId: string;

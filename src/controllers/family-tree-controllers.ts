@@ -1,53 +1,86 @@
 import type { Request, Response } from "express";
-import FamilyTreeService, { type FamilyTreeActorContext, type GetFamilyMembersQuery } from "../services/family-tree.service.js";
+import FamilyTreeService, {
+  type FamilyTreeActorContext,
+  type GetFamilyMembersQuery,
+} from "../services/family-tree.service.js";
 import { FamilyRelation, Gender, MemberLifeStatus } from "../types/enums.js";
-import { resolveFamilyTreeOwnerId, type ResolvedFamilyTreeAccess } from "../services/access.service.js";
+import {
+  resolveFamilyTreeOwnerId,
+  type ResolvedFamilyTreeAccess,
+} from "../services/access.service.js";
 import { Role } from "../types/rbac.js";
 import { Types } from "mongoose";
 import { User } from "../models/user.model.js";
 import { FamilyMember } from "../models/family-member.model.js";
 import { FamilyTreeDiscoveryService } from "../services/family-tree-discovery.service.js";
 import { FamilyTreeMemberAccessService } from "../services/family-tree-member-access.service.js";
-import { resolveCustomerFamilyTreeAccess, type CustomerFamilyTreeAccess } from "../services/resolve-customer-family-tree-access.service.js";
+import {
+  resolveCustomerFamilyTreeAccess,
+  type CustomerFamilyTreeAccess,
+} from "../services/resolve-customer-family-tree-access.service.js";
 import { FamilyTreePermissionsService } from "../services/family-tree-permissions.service.js";
+import { HttpError } from "../utils/httpError.js";
 
-interface AuthenticatedUser { userId: string; role: string; }
+interface AuthenticatedUser {
+  userId: string;
+  role: string;
+}
 
 const getAuthenticatedUser = (req: Request): AuthenticatedUser | null => {
   const userId = req.user?.userId;
   const role = req.user?.role;
 
-  if (!userId || !role) { return null; }
+  if (!userId || !role) {
+    return null;
+  }
   return { userId, role };
 };
 
-const getStringParam = (value: string | string[] | undefined, fieldName: string): string | undefined => {
-  if (Array.isArray(value)) { throw new Error(`Invalid ${fieldName}`); }
+const getStringParam = (
+  value: string | string[] | undefined,
+  fieldName: string,
+): string | undefined => {
+  if (Array.isArray(value)) {
+    throw new Error(`Invalid ${fieldName}`);
+  }
   return value;
 };
 
-const getRequiredStringParam = (value: string | string[] | undefined, fieldName: string): string => {
+const getRequiredStringParam = (
+  value: string | string[] | undefined,
+  fieldName: string,
+): string => {
   const parsedValue = getStringParam(value, fieldName);
-  if (!parsedValue?.trim()) { throw new Error(`${fieldName} is required`); }
+  if (!parsedValue?.trim()) {
+    throw new Error(`${fieldName} is required`);
+  }
   return parsedValue.trim();
 };
 
 const getSourceFromRole = (role: string): FamilyTreeActorContext["source"] => {
-  const normalizedRole =
-    role.trim().toUpperCase();
+  const normalizedRole = role.trim().toUpperCase();
 
   switch (normalizedRole) {
-    case Role.USER: return "CUSTOMER_SELF"
-    case Role.COORDINATOR: return "COORDINATOR_BOOKING";
-    case Role.ADMIN: return "ADMIN_MANUAL";
-    default: throw new Error("Role is not authorized to modify a family tree");
+    case Role.USER:
+      return "CUSTOMER_SELF";
+    case Role.COORDINATOR:
+      return "COORDINATOR_BOOKING";
+    case Role.ADMIN:
+      return "ADMIN_MANUAL";
+    default:
+      throw new Error("Role is not authorized to modify a family tree");
   }
 };
 
-const resolveTreeAccess = async (req: Request, allowSharedGraph = false): Promise<{ authenticatedUser: AuthenticatedUser; access: ResolvedFamilyTreeAccess; }> => {
+const resolveTreeAccess = async (
+  req: Request,
+  allowSharedGraph = false,
+): Promise<{ authenticatedUser: AuthenticatedUser; access: ResolvedFamilyTreeAccess }> => {
   const authenticatedUser = getAuthenticatedUser(req);
 
-  if (!authenticatedUser) { throw new Error("Unauthorized"); }
+  if (!authenticatedUser) {
+    throw new Error("Unauthorized");
+  }
 
   const requestedOwnerId = getStringParam(req.params.ownerId, "family tree owner ID");
 
@@ -61,7 +94,10 @@ const resolveTreeAccess = async (req: Request, allowSharedGraph = false): Promis
   return { authenticatedUser, access };
 };
 
-const buildActorContext = (authenticatedUser: AuthenticatedUser, access: ResolvedFamilyTreeAccess): FamilyTreeActorContext => {
+const buildActorContext = (
+  authenticatedUser: AuthenticatedUser,
+  access: ResolvedFamilyTreeAccess,
+): FamilyTreeActorContext => {
   const isSelfAccess = access.ownerId === authenticatedUser.userId;
 
   return {
@@ -80,7 +116,9 @@ interface ResolvedFamilyTreeMutationAccess {
   customerAccess: CustomerFamilyTreeAccess | null;
 }
 
-const resolveFamilyTreeMutationAccess = async (req: Request): Promise<ResolvedFamilyTreeMutationAccess> => {
+const resolveFamilyTreeMutationAccess = async (
+  req: Request,
+): Promise<ResolvedFamilyTreeMutationAccess> => {
   const authenticatedUser = getAuthenticatedUser(req);
 
   if (!authenticatedUser) {
@@ -149,12 +187,15 @@ const resolveFamilyTreeMutationAccess = async (req: Request): Promise<ResolvedFa
 // Whole-tree history and CSV contain sensitive information beyond branch permissions.
 const resolveWholeTreeReadAccess = async (req: Request) => {
   const { authenticatedUser, access } = await resolveTreeAccess(req, true);
-  const customerId = authenticatedUser.role === Role.USER
-    ? authenticatedUser.userId
-    : getRequiredStringParam(req.params.ownerId, "family tree owner ID");
+  const customerId =
+    authenticatedUser.role === Role.USER
+      ? authenticatedUser.userId
+      : getRequiredStringParam(req.params.ownerId, "family tree owner ID");
   const customerAccess = await resolveCustomerFamilyTreeAccess(customerId);
   if (authenticatedUser.role !== Role.ADMIN && customerAccess.type === "MEMBER") {
-    throw new Error("Not authorized to access whole-tree history or export through a joined member");
+    throw new Error(
+      "Not authorized to access whole-tree history or export through a joined member",
+    );
   }
   if (customerAccess.ownerId !== access.ownerId) {
     throw new Error("Not authorized to access this family tree");
@@ -163,6 +204,10 @@ const resolveWholeTreeReadAccess = async (req: Request) => {
 };
 
 const getErrorStatusCode = (error: unknown, defaultStatusCode = 400): number => {
+  if (error instanceof HttpError) {
+    return error.statusCode;
+  }
+
   if (!(error instanceof Error)) {
     return defaultStatusCode;
   }
@@ -214,18 +259,23 @@ const getErrorMessage = (error: unknown, fallbackMessage: string): string => {
 
 export const addFamilyMember = async (req: Request, res: Response) => {
   try {
-    const { authenticatedUser, context, customerAccess } = await resolveFamilyTreeMutationAccess(req);
+    const { authenticatedUser, context, customerAccess } =
+      await resolveFamilyTreeMutationAccess(req);
     const { restoreMemberId } = req.body;
 
     // Existing member restoration flow.
     if (restoreMemberId !== undefined) {
-
       if (typeof restoreMemberId !== "string" || !restoreMemberId.trim()) {
         throw new Error("Invalid restore member ID");
       }
 
       // Allow both owner and invited member.
-      if (authenticatedUser.role !== Role.USER || context.source !== "CUSTOMER_SELF" || !customerAccess || !["OWNER", "MEMBER"].includes(customerAccess.type)) {
+      if (
+        authenticatedUser.role !== Role.USER ||
+        context.source !== "CUSTOMER_SELF" ||
+        !customerAccess ||
+        !["OWNER", "MEMBER"].includes(customerAccess.type)
+      ) {
         throw new Error("Not authorized to restore members through add-member API");
       }
 
@@ -234,7 +284,11 @@ export const addFamilyMember = async (req: Request, res: Response) => {
         throw new Error("Cannot combine member restoration with member creation fields");
       }
 
-      const familyMember = await FamilyTreeService.restoreFamilyMember(context, restoreMemberId.trim(), "Restored through add-member API",);
+      const familyMember = await FamilyTreeService.restoreFamilyMember(
+        context,
+        restoreMemberId.trim(),
+        "Restored through add-member API",
+      );
 
       return res.status(200).json({
         success: true,
@@ -245,8 +299,13 @@ export const addFamilyMember = async (req: Request, res: Response) => {
     }
 
     const payload = { ...req.body };
-    if (payload.researchRequestId && (authenticatedUser.role !== Role.ADMIN || !req.params.ownerId)) {
-      return res.status(403).json({ success: false, message: "Research completion requires admin access" });
+    if (
+      payload.researchRequestId &&
+      (authenticatedUser.role !== Role.ADMIN || !req.params.ownerId)
+    ) {
+      return res
+        .status(403)
+        .json({ success: false, message: "Research completion requires admin access" });
     }
 
     // New customer must first create SELF.
@@ -270,7 +329,7 @@ export const addFamilyMember = async (req: Request, res: Response) => {
         throw new Error("Not authorized to add relatives to another member");
       }
 
-      if (!["HUSBAND", "WIFE", "SON", "DAUGHTER"].includes(payload.relationshipToMember,)) {
+      if (!["HUSBAND", "WIFE", "SON", "DAUGHTER"].includes(payload.relationshipToMember)) {
         throw new Error("Not authorized to add this family relationship");
       }
 
@@ -291,19 +350,12 @@ export const addFamilyMember = async (req: Request, res: Response) => {
       familyMember,
     });
   } catch (error: unknown) {
-    return res
-      .status(getErrorStatusCode(error, 400))
-      .json({
-        success: false,
-        message: getErrorMessage(
-          error,
-          "Failed to add family member",
-        ),
-      });
+    return res.status(getErrorStatusCode(error, 400)).json({
+      success: false,
+      message: getErrorMessage(error, "Failed to add family member"),
+    });
   }
 };
-
-
 
 export const getFamilyTree = async (req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
@@ -334,13 +386,11 @@ export const getFamilyTree = async (req: Request, res: Response) => {
       }
 
       targetUserId = actorId;
-
     } else if (actorRole === Role.ADMIN || actorRole === Role.COORDINATOR) {
       targetUserId = getRequiredStringParam(req.params.ownerId, "family tree owner ID");
 
       // Preserve existing authorization and booking checks.
       await resolveTreeAccess(req, true);
-
     } else {
       return res.status(403).json({
         success: false,
@@ -362,40 +412,40 @@ export const getFamilyTree = async (req: Request, res: Response) => {
 
     // 4. Do not expose customer mutation permissions
     // as Coordinator or Admin permissions.
-    const familyTree = actorRole === Role.USER || actorRole === Role.COORDINATOR
-      ? result.familyTree
-      : {
-        ...result.familyTree,
-        nodes: result.familyTree.nodes.map((node) => {
-          if (node.hidden) {
-            return node;
-          }
+    const familyTree =
+      actorRole === Role.USER || actorRole === Role.COORDINATOR
+        ? result.familyTree
+        : {
+            ...result.familyTree,
+            nodes: result.familyTree.nodes.map((node) => {
+              if (node.hidden) {
+                return node;
+              }
 
-          if ("permissions" in node.data) {
-            const { permissions, ...data } = node.data;
+              if ("permissions" in node.data) {
+                const { permissions, ...data } = node.data;
 
-            return {
-              ...node,
-              data,
-            };
-          }
+                return {
+                  ...node,
+                  data,
+                };
+              }
 
-          return node;
-        }),
-      };
+              return node;
+            }),
+          };
 
     // 5. Return the resolved family tree.
     return res.status(200).json({
       success: true,
-      message: result.access.hasFamilyTree ? "Family tree fetched successfully" : "No family members found",
-      ...(actorRole !== Role.ADMIN && { access: result.access, }),
+      message: result.access.hasFamilyTree
+        ? "Family tree fetched successfully"
+        : "No family members found",
+      ...(actorRole !== Role.ADMIN && { access: result.access }),
       familyTree,
     });
-
   } catch (error: unknown) {
-    return res.status(
-      getErrorStatusCode(error, 500)
-    ).json({
+    return res.status(getErrorStatusCode(error, 500)).json({
       success: false,
       message: getErrorMessage(error, "Failed to fetch family tree"),
     });
@@ -405,9 +455,10 @@ export const getFamilyTree = async (req: Request, res: Response) => {
 export const getFamilyMembers = async (req: Request, res: Response) => {
   try {
     const { authenticatedUser, access } = await resolveTreeAccess(req, true);
-    const ownerId = authenticatedUser.role === Role.USER
-      ? (await resolveCustomerFamilyTreeAccess(authenticatedUser.userId)).ownerId
-      : access.ownerId;
+    const ownerId =
+      authenticatedUser.role === Role.USER
+        ? (await resolveCustomerFamilyTreeAccess(authenticatedUser.userId)).ownerId
+        : access.ownerId;
     const { search, relation, gender, lifeStatus, page, limit } = req.query;
 
     const filters: GetFamilyMembersQuery = {
@@ -415,10 +466,18 @@ export const getFamilyMembers = async (req: Request, res: Response) => {
       limit: typeof limit === "number" ? limit : typeof limit === "string" ? Number(limit) : 20,
     };
 
-    if (typeof search === "string") { filters.search = search.trim(); }
-    if (typeof relation === "string") { filters.relation = relation as FamilyRelation; }
-    if (typeof gender === "string") { filters.gender = gender as Gender; }
-    if (typeof lifeStatus === "string") { filters.lifeStatus = lifeStatus as MemberLifeStatus; }
+    if (typeof search === "string") {
+      filters.search = search.trim();
+    }
+    if (typeof relation === "string") {
+      filters.relation = relation as FamilyRelation;
+    }
+    if (typeof gender === "string") {
+      filters.gender = gender as Gender;
+    }
+    if (typeof lifeStatus === "string") {
+      filters.lifeStatus = lifeStatus as MemberLifeStatus;
+    }
 
     const result = await FamilyTreeService.getFamilyMembers(ownerId, filters, true);
 
@@ -438,9 +497,10 @@ export const getFamilyMembers = async (req: Request, res: Response) => {
 export const getFamilyMemberById = async (req: Request, res: Response) => {
   try {
     const { authenticatedUser, access } = await resolveTreeAccess(req, true);
-    const ownerId = authenticatedUser.role === Role.USER
-      ? (await resolveCustomerFamilyTreeAccess(authenticatedUser.userId)).ownerId
-      : access.ownerId;
+    const ownerId =
+      authenticatedUser.role === Role.USER
+        ? (await resolveCustomerFamilyTreeAccess(authenticatedUser.userId)).ownerId
+        : access.ownerId;
     const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
     const familyMember = await FamilyTreeService.getFamilyMemberById(ownerId, familyMemberId, true);
 
@@ -466,7 +526,11 @@ export const updateFamilyMember = async (req: Request, res: Response) => {
     }
 
     const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
-    const familyMember = await FamilyTreeService.updateFamilyMember(context, familyMemberId, req.body);
+    const familyMember = await FamilyTreeService.updateFamilyMember(
+      context,
+      familyMemberId,
+      req.body,
+    );
 
     return res.status(200).json({
       success: true,
@@ -474,11 +538,10 @@ export const updateFamilyMember = async (req: Request, res: Response) => {
       familyMember,
     });
   } catch (error: unknown) {
-    return res.status(getErrorStatusCode(error, 400))
-      .json({
-        success: false,
-        message: getErrorMessage(error, "Failed to update family member"),
-      });
+    return res.status(getErrorStatusCode(error, 400)).json({
+      success: false,
+      message: getErrorMessage(error, "Failed to update family member"),
+    });
   }
 };
 
@@ -500,7 +563,11 @@ export const deleteFamilyMember = async (req: Request, res: Response) => {
       });
     }
 
-    const deletedMember = await FamilyTreeService.deleteFamilyMember(context, familyMemberId, reason);
+    const deletedMember = await FamilyTreeService.deleteFamilyMember(
+      context,
+      familyMemberId,
+      reason,
+    );
 
     return res.status(200).json({
       success: true,
@@ -508,30 +575,45 @@ export const deleteFamilyMember = async (req: Request, res: Response) => {
       deletedMember,
     });
   } catch (error: unknown) {
-    return res.status(getErrorStatusCode(error, 400))
-      .json({
-        success: false,
-        message: getErrorMessage(error, "Failed to delete family member"),
-      });
+    return res.status(getErrorStatusCode(error, 400)).json({
+      success: false,
+      message: getErrorMessage(error, "Failed to delete family member"),
+    });
   }
 };
 
 export const getFamilyTreeActivities = async (req: Request, res: Response) => {
   try {
     const access = await resolveWholeTreeReadAccess(req);
-    const { action, familyMemberId, performedBy, bookingId, page, limit } = req.query;
 
-    const result = await FamilyTreeService.getFamilyTreeActivities(
-      access.ownerId,
-      {
-        ...(typeof action === "string" && { action, }),
-        ...(typeof familyMemberId === "string" && { familyMemberId }),
-        ...(typeof performedBy === "string" && { performedBy }),
-        ...(typeof bookingId === "string" && { bookingId }),
-        page: typeof page === "number" ? page : typeof page === "string" ? Number(page) : 1,
-        limit: typeof limit === "number" ? limit : typeof limit === "string" ? Number(limit) : 20,
-      },
-    );
+    const { action, familyMemberId, performedBy, bookingId, searchTerm, page, limit } = req.query;
+
+    const result = await FamilyTreeService.getFamilyTreeActivities(access.ownerId, {
+      ...(typeof action === "string" && {
+        action,
+      }),
+
+      ...(typeof familyMemberId === "string" && {
+        familyMemberId,
+      }),
+
+      ...(typeof performedBy === "string" && {
+        performedBy,
+      }),
+
+      ...(typeof bookingId === "string" && {
+        bookingId,
+      }),
+
+      ...(typeof searchTerm === "string" &&
+        searchTerm.trim() && {
+          searchTerm: searchTerm.trim(),
+        }),
+
+      page: typeof page === "number" ? page : typeof page === "string" ? Number(page) : 1,
+
+      limit: typeof limit === "number" ? limit : typeof limit === "string" ? Number(limit) : 20,
+    });
 
     return res.status(200).json({
       success: true,
@@ -549,14 +631,22 @@ export const getFamilyTreeActivities = async (req: Request, res: Response) => {
 export const getFamilyMemberActivities = async (req: Request, res: Response) => {
   try {
     const access = await resolveWholeTreeReadAccess(req);
+
     const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
-    const { page, limit } = req.query;
+
+    const { searchTerm, page, limit } = req.query;
 
     const result = await FamilyTreeService.getFamilyMemberActivities(
       access.ownerId,
       familyMemberId,
       {
+        ...(typeof searchTerm === "string" &&
+          searchTerm.trim() && {
+            searchTerm: searchTerm.trim(),
+          }),
+
         page: typeof page === "number" ? page : typeof page === "string" ? Number(page) : 1,
+
         limit: typeof limit === "number" ? limit : typeof limit === "string" ? Number(limit) : 20,
       },
     );
@@ -585,7 +675,11 @@ export const restoreFamilyMember = async (req: Request, res: Response) => {
     const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
 
     const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : undefined;
-    const restoredMember = await FamilyTreeService.restoreFamilyMember(context, familyMemberId, reason);
+    const restoredMember = await FamilyTreeService.restoreFamilyMember(
+      context,
+      familyMemberId,
+      reason,
+    );
 
     return res.status(200).json({
       success: true,
@@ -593,29 +687,42 @@ export const restoreFamilyMember = async (req: Request, res: Response) => {
       restoredMember,
     });
   } catch (error: unknown) {
-    return res.status(getErrorStatusCode(error, 400))
-      .json({
-        success: false,
-        message: getErrorMessage(error, "Failed to restore family member"),
-      });
+    return res.status(getErrorStatusCode(error, 400)).json({
+      success: false,
+      message: getErrorMessage(error, "Failed to restore family member"),
+    });
   }
 };
 
 export const exportFamilyMembersCsv = async (req: Request, res: Response) => {
   try {
     const access = await resolveWholeTreeReadAccess(req);
-    const { memberIds }: { memberIds: string[] } = req.body;
+
+    const {
+      memberIds,
+    }: {
+      memberIds: string[];
+    } = req.body;
 
     const result = await FamilyTreeService.exportFamilyMembersToCsv(access.ownerId, memberIds);
+
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
+
     res.setHeader("Content-Disposition", `attachment; filename="family-members-${timestamp}.csv"`);
 
-    return res.status(200).send(result.csv);
+    res.setHeader("Cache-Control", "private, no-store");
+
+    res.setHeader("X-Content-Type-Options", "nosniff");
+
+    res.setHeader("X-Export-Count", String(result.total));
+
+    return res.status(200).send("\uFEFF" + result.csv);
   } catch (error: unknown) {
     return res.status(getErrorStatusCode(error, 400)).json({
       success: false,
+
       message: getErrorMessage(error, "Failed to export family members"),
     });
   }
@@ -630,7 +737,11 @@ export const linkFamilyRelationship = async (req: Request, res: Response) => {
     }
 
     const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
-    const familyMember = await FamilyTreeService.linkRelationship(context, familyMemberId, req.body);
+    const familyMember = await FamilyTreeService.linkRelationship(
+      context,
+      familyMemberId,
+      req.body,
+    );
 
     return res.status(200).json({
       success: true,
@@ -638,11 +749,10 @@ export const linkFamilyRelationship = async (req: Request, res: Response) => {
       familyMember,
     });
   } catch (error: unknown) {
-    return res.status(getErrorStatusCode(error, 400))
-      .json({
-        success: false,
-        message: getErrorMessage(error, "Failed to link family relationship"),
-      });
+    return res.status(getErrorStatusCode(error, 400)).json({
+      success: false,
+      message: getErrorMessage(error, "Failed to link family relationship"),
+    });
   }
 };
 
@@ -655,8 +765,16 @@ export const unlinkFamilyRelationship = async (req: Request, res: Response) => {
     }
 
     const familyMemberId = getRequiredStringParam(req.params.id, "Family member ID");
-    const relatedMemberId = getRequiredStringParam(req.params.relatedMemberId, "Related family member ID");
-    const familyMember = await FamilyTreeService.unlinkRelationship(context, familyMemberId, relatedMemberId, req.body);
+    const relatedMemberId = getRequiredStringParam(
+      req.params.relatedMemberId,
+      "Related family member ID",
+    );
+    const familyMember = await FamilyTreeService.unlinkRelationship(
+      context,
+      familyMemberId,
+      relatedMemberId,
+      req.body,
+    );
 
     return res.status(200).json({
       success: true,
@@ -664,11 +782,10 @@ export const unlinkFamilyRelationship = async (req: Request, res: Response) => {
       familyMember,
     });
   } catch (error: unknown) {
-    return res.status(getErrorStatusCode(error, 400))
-      .json({
-        success: false,
-        message: getErrorMessage(error, "Failed to unlink family relationship"),
-      });
+    return res.status(getErrorStatusCode(error, 400)).json({
+      success: false,
+      message: getErrorMessage(error, "Failed to unlink family relationship"),
+    });
   }
 };
 
@@ -761,10 +878,14 @@ export const getSharedFamilyTree = async (req: Request, res: Response) => {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to fetch shared family tree";
-    const status = message === "No linked family member found" ? 404
-      : message === "Linked member is not in the family tree"
-        ? 403 : message === "Invalid authenticated user ID"
-          ? 401 : 500;
+    const status =
+      message === "No linked family member found"
+        ? 404
+        : message === "Linked member is not in the family tree"
+          ? 403
+          : message === "Invalid authenticated user ID"
+            ? 401
+            : 500;
 
     return res.status(status).json({
       success: false,
@@ -836,7 +957,11 @@ export const updateSharedSelfMember = async (req: Request, res: Response) => {
       source: "CUSTOMER_SELF",
     };
 
-    const familyMember = await FamilyTreeService.updateFamilyMember(context, member._id.toString(), req.body);
+    const familyMember = await FamilyTreeService.updateFamilyMember(
+      context,
+      member._id.toString(),
+      req.body,
+    );
 
     return res.status(200).json({
       success: true,
@@ -909,7 +1034,12 @@ export const addSharedFamilyMember = async (req: Request, res: Response) => {
       });
     }
 
-    const context: FamilyTreeActorContext = { ownerId: linkedMember.ownerId.toString(), actorId, actorRole, source: "CUSTOMER_SELF" };
+    const context: FamilyTreeActorContext = {
+      ownerId: linkedMember.ownerId.toString(),
+      actorId,
+      actorRole,
+      source: "CUSTOMER_SELF",
+    };
 
     // Do not accept a client-selected parent/related member.
     const payload = { ...req.body, relatedToMemberId: linkedMember._id.toString() };
@@ -922,8 +1052,14 @@ export const addSharedFamilyMember = async (req: Request, res: Response) => {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to add shared family member";
-    return res.status(
-      message.includes("only add") || message.includes("Joined members") || message.includes("not linked") ? 403 : 400)
+    return res
+      .status(
+        message.includes("only add") ||
+          message.includes("Joined members") ||
+          message.includes("not linked")
+          ? 403
+          : 400,
+      )
       .json({
         success: false,
         message,
@@ -1089,7 +1225,11 @@ export const deleteSharedChildMember = async (req: Request, res: Response) => {
       source: "CUSTOMER_SELF",
     };
 
-    const deletedMember = await FamilyTreeService.deleteFamilyMember(context, memberId, reason.trim());
+    const deletedMember = await FamilyTreeService.deleteFamilyMember(
+      context,
+      memberId,
+      reason.trim(),
+    );
 
     return res.status(200).json({
       success: true,
@@ -1098,14 +1238,17 @@ export const deleteSharedChildMember = async (req: Request, res: Response) => {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete family member";
-    const status = message.includes("Not authorized") ? 403 : message === "Family member not found" ? 404 : 400;
+    const status = message.includes("Not authorized")
+      ? 403
+      : message === "Family member not found"
+        ? 404
+        : 400;
     return res.status(status).json({
       success: false,
       message,
     });
   }
 };
-
 
 export const discoverExistingFamilyTrees = async (req: Request, res: Response) => {
   try {
@@ -1141,14 +1284,11 @@ export const discoverExistingFamilyTrees = async (req: Request, res: Response) =
       });
     }
 
-    const result = await FamilyTreeDiscoveryService.discover(
-      actorId,
-      {
-        fatherName: req.body.fatherName,
-        grandfatherName: req.body.grandfatherName,
-        nativeVillage: req.body.nativeVillage,
-      },
-    );
+    const result = await FamilyTreeDiscoveryService.discover(actorId, {
+      fatherName: req.body.fatherName,
+      grandfatherName: req.body.grandfatherName,
+      nativeVillage: req.body.nativeVillage,
+    });
 
     return res.status(200).json({
       success: true,
@@ -1206,7 +1346,11 @@ export const getDeletedFamilyMembers = async (req: Request, res: Response) => {
       filters.lifeStatus = lifeStatus as MemberLifeStatus;
     }
 
-    const result = await FamilyTreeService.getDeletedFamilyMembers(context.ownerId, filters, context);
+    const result = await FamilyTreeService.getDeletedFamilyMembers(
+      context.ownerId,
+      filters,
+      context,
+    );
     const familyMembers = result.familyMembers.map((member) => ({
       ...member,
       permissions: {
@@ -1214,8 +1358,7 @@ export const getDeletedFamilyMembers = async (req: Request, res: Response) => {
         canView: true,
         canRestore: context.actorRole !== Role.COORDINATOR,
       },
-    }),
-    );
+    }));
 
     return res.status(200).json({
       success: true,
@@ -1224,10 +1367,9 @@ export const getDeletedFamilyMembers = async (req: Request, res: Response) => {
       familyMembers,
     });
   } catch (error: unknown) {
-    return res.status(getErrorStatusCode(error, 500))
-      .json({
-        success: false,
-        message: getErrorMessage(error, "Failed to fetch deleted family members"),
-      });
+    return res.status(getErrorStatusCode(error, 500)).json({
+      success: false,
+      message: getErrorMessage(error, "Failed to fetch deleted family members"),
+    });
   }
 };

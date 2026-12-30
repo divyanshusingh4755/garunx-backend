@@ -63,7 +63,7 @@ export const getComponentItemById = async (req, res) => {
     catch (error) {
         return res.status(getStatusCode(error)).json({
             success: false,
-            message: error.message || "Failed to get component item"
+            message: error.message || "Failed to get component item",
         });
     }
 };
@@ -78,7 +78,7 @@ export const getComponentItemByIdAdmin = async (req, res) => {
     catch (error) {
         return res.status(getStatusCode(error)).json({
             success: false,
-            message: error.message || "Failed to get component item"
+            message: error.message || "Failed to get component item",
         });
     }
 };
@@ -104,7 +104,7 @@ export const getAllComponentItems = async (req, res) => {
     catch (error) {
         return res.status(getStatusCode(error)).json({
             success: false,
-            message: error.message || "Failed to get all component items"
+            message: error.message || "Failed to get all component items",
         });
     }
 };
@@ -172,7 +172,7 @@ export const exportComponentItemsCsv = async (req, res) => {
     catch (error) {
         return res.status(getStatusCode(error)).json({
             success: false,
-            message: error.message || "Failed to export component items"
+            message: error.message || "Failed to export component items",
         });
     }
 };

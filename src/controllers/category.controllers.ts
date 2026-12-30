@@ -40,9 +40,24 @@ export const createCategory = async (req: Request, res: Response) => {
 export const updateCategory = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { label, value, type, image, description, displayOrder, isActive } = req.body;
 
-    const updatedCategory = await CategoryService.updateCategory(id as string, { label, value, type, image, description, displayOrder, isActive });
+    const { label, value, type, image, description, displayOrder } = req.body;
+
+    if (req.body.isActive !== undefined) {
+      return res.status(400).json({
+        success: false,
+        message: "Category status must be changed through the dedicated status endpoint",
+      });
+    }
+
+    const updatedCategory = await CategoryService.updateCategory(id as string, {
+      label,
+      value,
+      type,
+      image,
+      description,
+      displayOrder,
+    });
 
     return res.status(200).json({
       success: true,
@@ -50,7 +65,12 @@ export const updateCategory = async (req: Request, res: Response) => {
       data: updatedCategory,
     });
   } catch (error: any) {
-    const status = error.message === "Category not found" ? 404 : error.message.includes("already exists") ? 409 : 400;
+    const status =
+      error.message === "Category not found"
+        ? 404
+        : error.message.includes("already exists")
+          ? 409
+          : 400;
     return res.status(status).json({
       success: false,
       message: error.message,
@@ -130,7 +150,12 @@ export const getAllCategories = async (req: Request, res: Response) => {
 
     const parsedPage = parsePositiveInteger(page, 1);
 
-    const { data, total, page: currentPage, totalPages } = await CategoryService.findCategories(
+    const {
+      data,
+      total,
+      page: currentPage,
+      totalPages,
+    } = await CategoryService.findCategories(
       typeof searchTerm === "string" ? searchTerm : undefined,
       type === "service" || type === "product" ? type : undefined,
       parsedLimit,
@@ -138,7 +163,7 @@ export const getAllCategories = async (req: Request, res: Response) => {
       // Public API must only expose active categories.
       true,
       typeof sortBy === "string" ? sortBy : "displayOrder",
-      sortOrder === "desc" ? "desc" : "asc"
+      sortOrder === "desc" ? "desc" : "asc",
     );
 
     return res.status(200).json({
@@ -164,7 +189,12 @@ export const getAllCategoriesAdmin = async (req: Request, res: Response) => {
     const parsedPage = parsePositiveInteger(page, 1);
     const activeStatus = isActive === "true" ? true : isActive === "false" ? false : undefined;
 
-    const { data, total, page: currentPage, totalPages } = await CategoryService.findCategories(
+    const {
+      data,
+      total,
+      page: currentPage,
+      totalPages,
+    } = await CategoryService.findCategories(
       typeof searchTerm === "string" ? searchTerm : undefined,
       type === "service" || type === "product" ? type : undefined,
       parsedLimit,
@@ -189,13 +219,12 @@ export const getAllCategoriesAdmin = async (req: Request, res: Response) => {
   }
 };
 
-
-export const exportCategoriesCsv = async (req: Request, res: Response,) => {
+export const exportCategoriesCsv = async (req: Request, res: Response) => {
   try {
     const { categoryIds }: { categoryIds: string[] } = req.body;
 
     const result = await CategoryService.exportCategoriesToCsv(categoryIds);
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-",);
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="categories-${timestamp}.csv"`);

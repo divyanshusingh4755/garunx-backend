@@ -14,7 +14,15 @@ const requiredParam = (value, name) => {
 const sendError = (res, error) => {
     const message = error instanceof Error ? error.message : "Request failed";
     const lower = message.toLowerCase();
-    const status = lower === "unauthorized" ? 401 : lower.includes("access denied") || lower.includes("not intended") || lower.includes("not authorized") ? 403 : lower.includes("not found") ? 404 : 400;
+    const status = lower === "unauthorized"
+        ? 401
+        : lower.includes("access denied") ||
+            lower.includes("not intended") ||
+            lower.includes("not authorized")
+            ? 403
+            : lower.includes("not found")
+                ? 404
+                : 400;
     return res.status(status).json({
         success: false,
         message,
@@ -91,7 +99,8 @@ export const requestFamilyTreeJoin = async (req, res) => {
 export const getPendingFamilyTreeJoinRequests = async (req, res) => {
     try {
         const actorId = authenticatedId(req);
-        const data = await FamilyTreeAccessRequestService.getPendingRequests(actorId);
+        const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
+        const data = await FamilyTreeAccessRequestService.getPendingRequests(actorId, searchTerm);
         return res.status(200).json({
             success: true,
             data,
@@ -104,13 +113,13 @@ export const getPendingFamilyTreeJoinRequests = async (req, res) => {
 export const getFamilyTreeJoinRequestHistory = async (req, res) => {
     try {
         const actorId = authenticatedId(req);
-        const { direction, status, page, limit } = req.query;
-        const result = await FamilyTreeAccessRequestService
-            .getJoinRequestHistory(actorId, {
+        const { direction, status, page, limit, searchTerm } = req.query;
+        const result = await FamilyTreeAccessRequestService.getJoinRequestHistory(actorId, {
             direction: typeof direction === "string" ? direction : "ALL",
             status: typeof status === "string" ? status : "ALL",
             page: page !== undefined ? Number(page) : 1,
             limit: limit !== undefined ? Number(limit) : 20,
+            searchTerm: typeof searchTerm === "string" ? searchTerm.trim() : "",
         });
         return res.status(200).json({
             success: true,
@@ -125,7 +134,9 @@ export const decideFamilyTreeJoinRequest = async (req, res) => {
     try {
         const requestId = requiredParam(req.params.requestId, "requestId");
         const decision = req.body.decision;
-        const familyMemberId = typeof req.body.familyMemberId === "string" && req.body.familyMemberId.trim() ? req.body.familyMemberId.trim() : undefined;
+        const familyMemberId = typeof req.body.familyMemberId === "string" && req.body.familyMemberId.trim()
+            ? req.body.familyMemberId.trim()
+            : undefined;
         const result = await FamilyTreeAccessRequestService.decideJoinRequest(authenticatedId(req), requestId, decision, familyMemberId);
         return res.status(200).json({
             success: true,
@@ -162,8 +173,8 @@ export const requestDiscoveredFamilyTreeJoin = async (req, res) => {
 };
 export const getPendingFamilyTreeInvitations = async (req, res) => {
     try {
-        const data = await FamilyTreeAccessRequestService
-            .getPendingInvitations(authenticatedId(req));
+        const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
+        const data = await FamilyTreeAccessRequestService.getPendingInvitations(authenticatedId(req), searchTerm);
         return res.status(200).json({
             success: true,
             data,
@@ -175,12 +186,13 @@ export const getPendingFamilyTreeInvitations = async (req, res) => {
 };
 export const getFamilyTreeInvitationHistory = async (req, res) => {
     try {
-        const { direction, status, page, limit } = req.query;
+        const { direction, status, page, limit, searchTerm } = req.query;
         const result = await FamilyTreeAccessRequestService.getInvitationHistory(authenticatedId(req), {
             direction: typeof direction === "string" ? direction : "ALL",
             status: typeof status === "string" ? status : "ALL",
             page: page !== undefined ? Number(page) : 1,
             limit: limit !== undefined ? Number(limit) : 20,
+            searchTerm: typeof searchTerm === "string" ? searchTerm.trim() : "",
         });
         return res.status(200).json({
             success: true,

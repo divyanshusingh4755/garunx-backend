@@ -1,5 +1,16 @@
 import { Role } from "../types/rbac.js";
 import { WithdrawalService } from "../services/withdrawal.service.js";
+import { WithdrawalRequest } from "../models/withdrawal-request.model.js";
+import { escapeCsv } from "../utils/csv.js";
+import { Types } from "mongoose";
+export const WITHDRAWAL_EXPORT_COLUMNS = [
+    "requestedBy",
+    "ownerRole",
+    "withdrawalId",
+    "amount",
+    "status",
+    "createdAt",
+];
 const getErrorStatus = (message) => {
     if (message.includes("not found")) {
         return 404;
@@ -29,25 +40,29 @@ export const createWithdrawal = async (req, res) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Authenticated user not found"
+                message: "Authenticated user not found",
             });
         }
         if (role !== Role.USER && role !== Role.COORDINATOR) {
             return res.status(403).json({
                 success: false,
-                message: "Withdrawal is only available for USER or COORDINATOR"
+                message: "Withdrawal is only available for USER or COORDINATOR",
             });
         }
-        const data = await WithdrawalService.createWithdrawal({ ownerId: userId, ownerRole: role, amount: Number(req.body.amount) });
+        const data = await WithdrawalService.createWithdrawal({
+            ownerId: userId,
+            ownerRole: role,
+            amount: Number(req.body.amount),
+        });
         return res.status(201).json({
             success: true,
-            message: "Withdrawal request created successfully"
+            message: "Withdrawal request created successfully",
         });
     }
     catch (error) {
         return res.status(getErrorStatus(error.message)).json({
             success: false,
-            message: error.message || "Failed to create withdrawal request"
+            message: error.message || "Failed to create withdrawal request",
         });
     }
 };
@@ -58,37 +73,40 @@ export const getMyWithdrawals = async (req, res) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Authenticated user not found"
+                message: "Authenticated user not found",
             });
         }
         if (role !== Role.USER && role !== Role.COORDINATOR) {
             return res.status(403).json({
                 success: false,
-                message: "Withdrawal is only available for USER or COORDINATOR"
+                message: "Withdrawal is only available for USER or COORDINATOR",
             });
         }
-        const { status, page, limit } = req.query;
+        const { status, page, limit, searchTerm } = req.query;
         const parsedPage = parsePositiveInteger(page, 1);
         const parsedLimit = parsePositiveInteger(limit, 20, 100);
         const result = await WithdrawalService.getMyWithdrawals({
             ownerId: userId,
             ownerRole: role,
-            ...(typeof status === "string" && status.trim() ? { statu: status.trim() } : {}),
+            ...(typeof status === "string" && status.trim() ? { status: status.trim() } : {}),
+            ...(typeof searchTerm === "string" && searchTerm.trim()
+                ? { searchTerm: searchTerm.trim() }
+                : {}),
             page: parsedPage,
-            limit: parsedLimit
+            limit: parsedLimit,
         });
         return res.status(200).json({
             success: true,
             data: result.data,
             total: result.pagination.total,
             currentPage: result.pagination.page,
-            totalPages: result.pagination.totalPages
+            totalPages: result.pagination.totalPages,
         });
     }
     catch (error) {
         return res.status(getErrorStatus(error.message)).json({
             success: false,
-            message: error.message || "Failed to fetch withdrawal requests"
+            message: error.message || "Failed to fetch withdrawal requests",
         });
     }
 };
@@ -100,25 +118,29 @@ export const getMyWithdrawalById = async (req, res) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Authenticated user not found"
+                message: "Authenticated user not found",
             });
         }
         if (role !== Role.USER && role !== Role.COORDINATOR) {
             return res.status(403).json({
                 success: false,
-                message: "Withdrawal is only available for USER or COORDINATOR"
+                message: "Withdrawal is only available for USER or COORDINATOR",
             });
         }
-        const data = await WithdrawalService.getMyWithdrawalById({ withdrawalRequestId: withdrawalRequestId, ownerId: userId, ownerRole: role });
+        const data = await WithdrawalService.getMyWithdrawalById({
+            withdrawalRequestId: withdrawalRequestId,
+            ownerId: userId,
+            ownerRole: role,
+        });
         return res.status(200).json({
             success: true,
-            data
+            data,
         });
     }
     catch (error) {
         return res.status(getErrorStatus(error.message)).json({
             success: false,
-            message: error.message || "Failed to fetch withdrawal request"
+            message: error.message || "Failed to fetch withdrawal request",
         });
     }
 };
@@ -139,7 +161,12 @@ export const cancelWithdrawal = async (req, res) => {
                 message: "Withdrawal is only available for USER or COORDINATOR",
             });
         }
-        const data = await WithdrawalService.cancelWithdrawal({ withdrawalRequestId: withdrawalRequestId, ownerId: userId, ownerRole: role, reason: req.body.reason });
+        const data = await WithdrawalService.cancelWithdrawal({
+            withdrawalRequestId: withdrawalRequestId,
+            ownerId: userId,
+            ownerRole: role,
+            reason: req.body.reason,
+        });
         return res.status(200).json({
             success: true,
             message: "Withdrawal request cancelled successfully",
@@ -155,15 +182,17 @@ export const cancelWithdrawal = async (req, res) => {
 };
 export const getAllWithdrawalsAdmin = async (req, res) => {
     try {
-        const { status, ownerRole, ownerId, page, limit, sortOrder } = req.query;
+        const { status, ownerRole, ownerId, page, limit, sortOrder, searchTerm } = req.query;
         const parsedPage = parsePositiveInteger(page, 1);
         const parsedLimit = parsePositiveInteger(limit, 20, 100);
         const validOwnerRole = ownerRole === Role.USER || ownerRole === Role.COORDINATOR ? ownerRole : undefined;
         const result = await WithdrawalService.getAllWithdrawals({
-            ...(typeof status === "string" && status.trim()
-                ? { status: status.trim() } : {}),
+            ...(typeof status === "string" && status.trim() ? { status: status.trim() } : {}),
             ...(validOwnerRole ? { ownerRole: validOwnerRole } : {}),
             ...(typeof ownerId === "string" && ownerId.trim() ? { ownerId: ownerId.trim() } : {}),
+            ...(typeof searchTerm === "string" && searchTerm.trim()
+                ? { searchTerm: searchTerm.trim() }
+                : {}),
             page: parsedPage,
             limit: parsedLimit,
             sortOrder: sortOrder === "asc" ? "asc" : "desc",
@@ -180,6 +209,102 @@ export const getAllWithdrawalsAdmin = async (req, res) => {
         return res.status(getErrorStatus(error.message)).json({
             success: false,
             message: error.message || "Failed to fetch withdrawal requests",
+        });
+    }
+};
+export const exportAdminWithdrawalsCsv = async (req, res) => {
+    try {
+        const { withdrawalIds, columns = [...WITHDRAWAL_EXPORT_COLUMNS] } = req.body ?? {};
+        // Validate withdrawal IDs.
+        if (!Array.isArray(withdrawalIds) ||
+            withdrawalIds.length === 0 ||
+            withdrawalIds.length > 1000) {
+            return res.status(400).json({
+                success: false,
+                message: "Between 1 and 1000 withdrawal IDs are required",
+            });
+        }
+        if (withdrawalIds.some((id) => typeof id !== "string" || !/^[a-fA-F0-9]{24}$/.test(id))) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid withdrawal ID",
+            });
+        }
+        // Validate requested export columns.
+        if (!Array.isArray(columns) ||
+            columns.length === 0 ||
+            columns.length > WITHDRAWAL_EXPORT_COLUMNS.length) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid withdrawal export columns",
+            });
+        }
+        const allowedColumns = new Set(WITHDRAWAL_EXPORT_COLUMNS);
+        if (columns.some((column) => typeof column !== "string" || !allowedColumns.has(column))) {
+            return res.status(400).json({
+                success: false,
+                message: "Unsupported withdrawal export column",
+            });
+        }
+        // Remove duplicate IDs and columns.
+        const uniqueWithdrawalIds = [
+            ...new Set(withdrawalIds.map((id) => id.toLowerCase())),
+        ];
+        const selectedColumns = [
+            ...new Set(columns),
+        ];
+        // Retrieve only fields required for the report.
+        const withdrawals = await WithdrawalRequest.find({
+            _id: {
+                $in: uniqueWithdrawalIds.map((id) => new Types.ObjectId(id)),
+            },
+        })
+            .select(["_id", "ownerId", "ownerRole", "amount", "status", "createdAt"].join(" "))
+            .populate({
+            path: "ownerId",
+            select: "fullName role",
+        })
+            .maxTimeMS(15000)
+            .lean();
+        // Reject incomplete financial exports.
+        if (withdrawals.length !== uniqueWithdrawalIds.length) {
+            return res.status(404).json({
+                success: false,
+                message: "One or more withdrawals are unavailable for export",
+            });
+        }
+        const withdrawalMap = new Map(withdrawals.map((withdrawal) => [withdrawal._id.toString(), withdrawal]));
+        // Preserve requested record order.
+        const rows = uniqueWithdrawalIds.map((id) => {
+            const withdrawal = withdrawalMap.get(id);
+            const amount = typeof withdrawal.amount === "number" && Number.isFinite(withdrawal.amount)
+                ? withdrawal.amount
+                : null;
+            const values = {
+                requestedBy: withdrawal.ownerId?.fullName ?? withdrawal.ownerId?._id?.toString() ?? null,
+                ownerRole: withdrawal.ownerRole ?? withdrawal.ownerId?.role,
+                withdrawalId: withdrawal._id.toString(),
+                amount,
+                status: withdrawal.status,
+                createdAt: withdrawal.createdAt,
+            };
+            return selectedColumns.map((column) => escapeCsv(values[column])).join(",");
+        });
+        // Generate CSV using selected columns.
+        const csv = [selectedColumns.map(escapeCsv).join(","), ...rows].join("\r\n");
+        const date = new Date().toISOString().slice(0, 10);
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="withdrawals-${date}.csv"`);
+        res.setHeader("Cache-Control", "private, no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("X-Export-Count", String(rows.length));
+        return res.status(200).send("\uFEFF" + csv);
+    }
+    catch (error) {
+        console.error("Admin withdrawal export failed", error);
+        return res.status(500).json({
+            success: false,
+            message: "Unable to export withdrawal records",
         });
     }
 };
@@ -209,7 +334,10 @@ export const approveWithdrawal = async (req, res) => {
                 message: "Authenticated admin not found",
             });
         }
-        const data = await WithdrawalService.approveWithdrawal({ withdrawalRequestId: withdrawalRequestId, adminId });
+        const data = await WithdrawalService.approveWithdrawal({
+            withdrawalRequestId: withdrawalRequestId,
+            adminId,
+        });
         return res.status(200).json({
             success: true,
             message: "Withdrawal approved successfully",
@@ -233,7 +361,11 @@ export const markWithdrawalProcessing = async (req, res) => {
                 message: "Authenticated admin not found",
             });
         }
-        const data = await WithdrawalService.markProcessing({ withdrawalRequestId: withdrawalRequestId, adminId, adminNotes: req.body.adminNotes });
+        const data = await WithdrawalService.markProcessing({
+            withdrawalRequestId: withdrawalRequestId,
+            adminId,
+            adminNotes: req.body.adminNotes,
+        });
         return res.status(200).json({
             success: true,
             message: "Withdrawal marked as processing",
@@ -257,7 +389,12 @@ export const rejectWithdrawal = async (req, res) => {
                 message: "Authenticated admin not found",
             });
         }
-        const data = await WithdrawalService.rejectWithdrawal({ withdrawalRequestId: withdrawalRequestId, adminId, reason: req.body.reason, adminNotes: req.body.adminNotes });
+        const data = await WithdrawalService.rejectWithdrawal({
+            withdrawalRequestId: withdrawalRequestId,
+            adminId,
+            reason: req.body.reason,
+            adminNotes: req.body.adminNotes,
+        });
         return res.status(200).json({
             success: true,
             message: "Withdrawal rejected successfully",

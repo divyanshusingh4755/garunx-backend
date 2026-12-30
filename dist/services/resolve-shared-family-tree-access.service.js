@@ -9,7 +9,9 @@ export async function resolveSharedFamilyTreeAccess(actorId) {
         _id: new Types.ObjectId(actorId),
         isActive: true,
         isOtpVerified: true,
-    }).select("_id").lean();
+    })
+        .select("_id")
+        .lean();
     if (!actor) {
         throw new Error("Verified active account required");
     }

@@ -1,6 +1,6 @@
 import { FamilyResearchRequestService } from "../services/family-research-request.service.js";
 import { HttpError } from "../utils/httpError.js";
-import { FamilyResearchQueryService } from "../services/family-research-query.service.js";
+import { FamilyResearchQueryService, } from "../services/family-research-query.service.js";
 import { FamilyResearchCompletionService } from "../services/family-research-completion.service.js";
 import { FamilyResearchRefundService } from "../services/family-research-refund.service.js";
 // Create family research request
@@ -37,18 +37,24 @@ const getResearchQueryParams = (req) => {
     const bookingId = req.query.bookingId;
     const customerId = req.query.customerId;
     const treeOwnerId = req.query.treeOwnerId;
+    const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
     return {
         page: req.query.page !== undefined ? Number(req.query.page) : 1,
         limit: req.query.limit !== undefined ? Number(req.query.limit) : 20,
         ...(typeof status === "string"
-            ? { status: status }
+            ? {
+                status: status,
+            }
             : {}),
         ...(typeof paymentStatus === "string"
-            ? { paymentStatus: paymentStatus }
+            ? {
+                paymentStatus: paymentStatus,
+            }
             : {}),
         ...(typeof bookingId === "string" ? { bookingId } : {}),
         ...(typeof customerId === "string" ? { customerId } : {}),
         ...(typeof treeOwnerId === "string" ? { treeOwnerId } : {}),
+        ...(searchTerm ? { searchTerm } : {}),
     };
 };
 // USER / COORDINATOR Get own research requests
@@ -59,7 +65,10 @@ export const getMyFamilyResearchRequests = async (req, res, next) => {
         if (!actorId || !actorRole) {
             throw new HttpError(401, "Authentication required");
         }
-        const data = await FamilyResearchQueryService.getMyRequests({ actorId, actorRole }, getResearchQueryParams(req));
+        const data = await FamilyResearchQueryService.getMyRequests({
+            actorId,
+            actorRole,
+        }, getResearchQueryParams(req));
         res.status(200).json({
             success: true,
             message: "Research requests fetched successfully",
@@ -137,7 +146,12 @@ export const completeFamilyResearchRequest = async (req, res, next) => {
             throw new HttpError(400, "Invalid research request ID");
         }
         const { resultMemberId, adminNotes } = req.body;
-        const data = await FamilyResearchCompletionService.completeRequest({ requestId, adminId, resultMemberId, adminNotes });
+        const data = await FamilyResearchCompletionService.completeRequest({
+            requestId,
+            adminId,
+            resultMemberId,
+            adminNotes,
+        });
         res.status(200).json({
             success: true,
             message: "Family research request completed successfully",
@@ -159,10 +173,16 @@ export const cancelFamilyResearchRequest = async (req, res, next) => {
         if (typeof requestId !== "string") {
             throw new HttpError(400, "Invalid research request ID");
         }
-        const data = await FamilyResearchRefundService.cancelRequest({ requestId, adminId, reason: req.body.reason });
+        const data = await FamilyResearchRefundService.cancelRequest({
+            requestId,
+            adminId,
+            reason: req.body.reason,
+        });
         res.status(200).json({
             success: true,
-            message: data.paymentStatus === "REFUND_PENDING" ? "Research request cancelled and refund request raised successfully" : "Research request cancelled successfully",
+            message: data.paymentStatus === "REFUND_PENDING"
+                ? "Research request cancelled and refund request raised successfully"
+                : "Research request cancelled successfully",
             data,
         });
     }

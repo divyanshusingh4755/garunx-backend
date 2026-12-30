@@ -27,7 +27,9 @@ export class PackageTierPricingService {
             RedisCacheService.deleteByPattern(CacheKeys.packageByLocationListPattern()),
         ]);
     }
-    static roundMoney(value) { return (Math.round((value + Number.EPSILON) * 100) / 100); }
+    static roundMoney(value) {
+        return Math.round((value + Number.EPSILON) * 100) / 100;
+    }
     // Request-level business validation which does not depend on current MongoDB state.
     static prepareRequest(payload) {
         const { packageId, tierId, pricing } = payload;
@@ -83,10 +85,14 @@ export class PackageTierPricingService {
                 if (!hasFixedPrice && !hasDiscountPercent) {
                     throw new HttpError(400, `Service ${serviceId} requires fixedPrice or discountPercent`);
                 }
-                if (hasFixedPrice && (!Number.isFinite(servicePricing.fixedPrice) || servicePricing.fixedPrice < 0)) {
+                if (hasFixedPrice &&
+                    (!Number.isFinite(servicePricing.fixedPrice) || servicePricing.fixedPrice < 0)) {
                     throw new HttpError(400, `fixedPrice cannot be negative for service ${serviceId}`);
                 }
-                if (hasDiscountPercent && (!Number.isFinite(servicePricing.discountPercent) || servicePricing.discountPercent < 0 || servicePricing.discountPercent > 100)) {
+                if (hasDiscountPercent &&
+                    (!Number.isFinite(servicePricing.discountPercent) ||
+                        servicePricing.discountPercent < 0 ||
+                        servicePricing.discountPercent > 100)) {
                     throw new HttpError(400, `discountPercent must be between 0 and 100 for service ${serviceId}`);
                 }
             }
@@ -103,7 +109,10 @@ export class PackageTierPricingService {
     // Validate package, tier, package locations, mapped services and current Service status. This runs INSIDE the pricing transaction.
     static async validateConfiguration(prepared, session) {
         const { packageId, tierId, pricing, serviceIds } = prepared;
-        const pkg = await Package.findById(packageId).session(session).select("_id tiers locations").lean();
+        const pkg = await Package.findById(packageId)
+            .session(session)
+            .select("_id tiers locations")
+            .lean();
         if (!pkg) {
             throw new HttpError(404, "Package not found");
         }
@@ -112,7 +121,9 @@ export class PackageTierPricingService {
             throw new HttpError(400, "Tier does not belong to package");
         }
         // Package pricing may only be configured for ACTIVE package locations.
-        const activePackageLocationIds = new Set(pkg.locations.filter((location) => location.isActive).map((location) => location.locationId.toString()));
+        const activePackageLocationIds = new Set(pkg.locations
+            .filter((location) => location.isActive)
+            .map((location) => location.locationId.toString()));
         for (const locationPricing of pricing) {
             const locationId = locationPricing.locationId.toString();
             if (!activePackageLocationIds.has(locationId)) {
@@ -120,7 +131,13 @@ export class PackageTierPricingService {
             }
         }
         // Services must belong to the selected package+tier mapping.
-        const packageTierMap = await PackageTierMap.findOne({ packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId) }).session(session).select("services.serviceId").lean();
+        const packageTierMap = await PackageTierMap.findOne({
+            packageId: new Types.ObjectId(packageId),
+            tierId: new Types.ObjectId(tierId),
+        })
+            .session(session)
+            .select("services.serviceId")
+            .lean();
         if (!packageTierMap) {
             throw new HttpError(400, "Package tier service mapping is not configured");
         }
@@ -131,7 +148,14 @@ export class PackageTierPricingService {
             }
         }
         // Every requested Service must still be active and complete. We also load its tiers/locations so package pricing cannot use a service where that tier/location is unavailable.
-        const services = await Service.find({ _id: { $in: serviceIds.map((serviceId) => new Types.ObjectId(serviceId)) }, isActive: true, isComplete: true }).session(session).select("_id tiers locations").lean();
+        const services = await Service.find({
+            _id: { $in: serviceIds.map((serviceId) => new Types.ObjectId(serviceId)) },
+            isActive: true,
+            isComplete: true,
+        })
+            .session(session)
+            .select("_id tiers locations")
+            .lean();
         if (services.length !== serviceIds.length) {
             throw new HttpError(400, "One or more services are invalid, inactive, or incomplete");
         }
@@ -174,7 +198,10 @@ export class PackageTierPricingService {
             tierId: new Types.ObjectId(tierId),
             locationId: { $in: locationIds.map((locationId) => new Types.ObjectId(locationId)) },
             isActive: true,
-        }).session(session).select("serviceId locationId price").lean();
+        })
+            .session(session)
+            .select("serviceId locationId price")
+            .lean();
         const basePriceMap = new Map();
         for (const pricingRow of basePricingRows) {
             const key = `${pricingRow.locationId.toString()}_${pricingRow.serviceId.toString()}`;
@@ -306,12 +333,22 @@ export class PackageTierPricingService {
                 const packageTierMap = await PackageTierMap.findOne({ packageId, tierId })
                     .populate({
                     path: "services.serviceId",
-                    select: ["name", "shortDescription", "thumbnailImage", "isActive", "isComplete", "tiers", "locations"].join(" "),
-                }).lean();
+                    select: [
+                        "name",
+                        "shortDescription",
+                        "thumbnailImage",
+                        "isActive",
+                        "isComplete",
+                        "tiers",
+                        "locations",
+                    ].join(" "),
+                })
+                    .lean();
                 if (!packageTierMap) {
                     throw new HttpError(400, "Package tier service mapping is not configured");
                 }
-                const serviceList = (packageTierMap.services ?? []).filter((mappedService) => {
+                const serviceList = (packageTierMap.services ?? [])
+                    .filter((mappedService) => {
                     const service = mappedService.serviceId;
                     if (!service || !service.isActive || !service.isComplete) {
                         return false;
@@ -320,9 +357,11 @@ export class PackageTierPricingService {
                     if (!hasTier) {
                         return false;
                     }
-                    const hasActiveLocation = (service.locations ?? []).some((serviceLocation) => serviceLocation.locationId?.toString() === locationId && serviceLocation.isActive === true);
-                    return (hasActiveLocation);
-                }).map((mappedService) => ({
+                    const hasActiveLocation = (service.locations ?? []).some((serviceLocation) => serviceLocation.locationId?.toString() === locationId &&
+                        serviceLocation.isActive === true);
+                    return hasActiveLocation;
+                })
+                    .map((mappedService) => ({
                     serviceId: mappedService.serviceId._id.toString(),
                     name: mappedService.serviceId.name,
                     shortDescription: mappedService.serviceId.shortDescription,
@@ -332,7 +371,16 @@ export class PackageTierPricingService {
                 }));
                 const serviceIds = serviceList.map((service) => new Types.ObjectId(service.serviceId));
                 // CRITICAL: Only active ServicePricing contributes to current service/package prices.
-                const basePricingRows = serviceIds.length > 0 ? await ServicePricing.find({ serviceId: { $in: serviceIds }, tierId: new Types.ObjectId(tierId), locationId: new Types.ObjectId(locationId), isActive: true }).select("serviceId price").lean() : [];
+                const basePricingRows = serviceIds.length > 0
+                    ? await ServicePricing.find({
+                        serviceId: { $in: serviceIds },
+                        tierId: new Types.ObjectId(tierId),
+                        locationId: new Types.ObjectId(locationId),
+                        isActive: true,
+                    })
+                        .select("serviceId price")
+                        .lean()
+                    : [];
                 const basePriceMap = new Map();
                 for (const pricingRow of basePricingRows) {
                     const currentServiceId = pricingRow.serviceId.toString();
@@ -340,7 +388,18 @@ export class PackageTierPricingService {
                     basePriceMap.set(currentServiceId, this.roundMoney(currentPrice + pricingRow.price));
                 }
                 // An inactive TaxProfile is not returned as a valid customer tax configuration.
-                const packagePricingRows = await PackageTierPricing.find({ packageId: new Types.ObjectId(packageId), tierId: new Types.ObjectId(tierId), locationId: new Types.ObjectId(locationId), serviceId: { $in: serviceIds } }).populate({ path: "taxProfileId", match: { isActive: true }, select: "name code treatment totalRate isActive" }).lean();
+                const packagePricingRows = await PackageTierPricing.find({
+                    packageId: new Types.ObjectId(packageId),
+                    tierId: new Types.ObjectId(tierId),
+                    locationId: new Types.ObjectId(locationId),
+                    serviceId: { $in: serviceIds },
+                })
+                    .populate({
+                    path: "taxProfileId",
+                    match: { isActive: true },
+                    select: "name code treatment totalRate isActive",
+                })
+                    .lean();
                 const packagePricingMap = new Map(packagePricingRows.map((pricingRow) => [
                     pricingRow.serviceId.toString(),
                     {
@@ -355,7 +414,9 @@ export class PackageTierPricingService {
                 const resolvedServices = serviceList.map((service) => {
                     const basePrice = basePriceMap.get(service.serviceId) ?? null;
                     const packagePricing = packagePricingMap.get(service.serviceId);
-                    const isPriceConfigured = packagePricing !== undefined && packagePricing.finalPrice !== null && packagePricing.finalPrice !== undefined;
+                    const isPriceConfigured = packagePricing !== undefined &&
+                        packagePricing.finalPrice !== null &&
+                        packagePricing.finalPrice !== undefined;
                     const isTaxConfigured = Boolean(packagePricing?.taxProfile);
                     const isFullyConfigured = isPriceConfigured && isTaxConfigured && basePrice !== null;
                     return {
@@ -365,7 +426,12 @@ export class PackageTierPricingService {
                         discountPercent: packagePricing?.discountPercent ?? null,
                         // Do not silently claim a package price is valid unless a PackageTierPricing row exists.
                         price: isPriceConfigured ? packagePricing.finalPrice : basePrice,
-                        taxConfiguration: isTaxConfigured ? { taxProfile: packagePricing.taxProfile, taxPriceMode: packagePricing.taxPriceMode } : null,
+                        taxConfiguration: isTaxConfigured
+                            ? {
+                                taxProfile: packagePricing.taxProfile,
+                                taxPriceMode: packagePricing.taxPriceMode,
+                            }
+                            : null,
                         isPriceConfigured,
                         isTaxConfigured,
                         isFullyConfigured,
@@ -374,8 +440,10 @@ export class PackageTierPricingService {
                 const requiredServices = resolvedServices.filter((service) => service.isRequired && !service.isRelated);
                 const optionalServices = resolvedServices.filter((service) => !service.isRequired && !service.isRelated);
                 const relatedServices = resolvedServices.filter((service) => service.isRelated);
-                const startingPrice = requiredServices.reduce((sum, service) => sum + (service.isFullyConfigured && typeof service.price === "number" ? service.price : 0), 0);
-                const isAvailable = requiredServices.length > 0 && requiredServices.every((service) => service.isFullyConfigured);
+                const startingPrice = requiredServices.reduce((sum, service) => sum +
+                    (service.isFullyConfigured && typeof service.price === "number" ? service.price : 0), 0);
+                const isAvailable = requiredServices.length > 0 &&
+                    requiredServices.every((service) => service.isFullyConfigured);
                 return {
                     package: { id: pkg._id, name: pkg.name, description: pkg.fullDescription },
                     tier: { id: tier.tierId, name: tier.name },

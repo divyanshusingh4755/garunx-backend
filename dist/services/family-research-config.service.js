@@ -38,7 +38,9 @@ export class FamilyResearchConfigService {
     }
     // Create or update the singleton configuration.
     static async updateConfig(params) {
-        if (!Number.isFinite(params.pricePerMember) || params.pricePerMember < 1 || Math.abs(params.pricePerMember * 100 - Math.round(params.pricePerMember * 100)) >= 0.000001) {
+        if (!Number.isFinite(params.pricePerMember) ||
+            params.pricePerMember < 1 ||
+            Math.abs(params.pricePerMember * 100 - Math.round(params.pricePerMember * 100)) >= 0.000001) {
             throw new HttpError(400, "Invalid research price per member");
         }
         if (typeof params.isActive !== "boolean") {

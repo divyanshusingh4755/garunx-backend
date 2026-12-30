@@ -131,7 +131,7 @@ export const getAllComponents = async (req, res) => {
 };
 export const getAllComponentsAdmin = async (req, res) => {
     try {
-        const { searchTerm, categoryId, limit, page, isRemovable, isActive, isBundled, sortBy, sortOrder } = req.query;
+        const { searchTerm, categoryId, limit, page, isRemovable, isActive, isBundled, sortBy, sortOrder, } = req.query;
         const parseBoolean = (value) => {
             if (value === "true") {
                 return true;

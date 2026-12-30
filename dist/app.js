@@ -116,7 +116,9 @@ app.use((error, _req, res, _next) => {
     else {
         console.error(error);
     }
-    const message = process.env.NODE_ENV === "production" && status === 500 ? "Internal server error" : errorMessage;
+    const message = process.env.NODE_ENV === "production" && status === 500
+        ? "Internal server error"
+        : errorMessage;
     res.status(status).json({
         success: false,
         message,

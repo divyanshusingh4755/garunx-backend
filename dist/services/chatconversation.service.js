@@ -12,7 +12,7 @@ export class ChatConversationService {
         if (message.createdAt > target.createdAt) {
             return false;
         }
-        return (message._id.toString() <= target._id.toString());
+        return message._id.toString() <= target._id.toString();
     }
     static async createForBooking(params) {
         const { bookingId, userId, coordinatorId } = params;
@@ -36,25 +36,46 @@ export class ChatConversationService {
             {
                 userId: userObjectId,
                 role: "USER",
-                ...(existingUserParticipant?.lastDeliveredMessageId && { lastDeliveredMessageId: existingUserParticipant.lastDeliveredMessageId }),
-                ...(existingUserParticipant?.lastDeliveredAt && { lastDeliveredAt: existingUserParticipant.lastDeliveredAt }),
-                ...(existingUserParticipant?.lastReadMessageId && { lastReadMessageId: existingUserParticipant.lastReadMessageId }),
-                ...(existingUserParticipant?.lastReadAt && { lastReadAt: existingUserParticipant.lastReadAt }),
+                ...(existingUserParticipant?.lastDeliveredMessageId && {
+                    lastDeliveredMessageId: existingUserParticipant.lastDeliveredMessageId,
+                }),
+                ...(existingUserParticipant?.lastDeliveredAt && {
+                    lastDeliveredAt: existingUserParticipant.lastDeliveredAt,
+                }),
+                ...(existingUserParticipant?.lastReadMessageId && {
+                    lastReadMessageId: existingUserParticipant.lastReadMessageId,
+                }),
+                ...(existingUserParticipant?.lastReadAt && {
+                    lastReadAt: existingUserParticipant.lastReadAt,
+                }),
             },
             {
                 userId: coordinatorObjectId,
                 role: "COORDINATOR",
-                ...(existingCoordinatorParticipant?.lastDeliveredMessageId && { lastDeliveredMessageId: existingCoordinatorParticipant.lastDeliveredMessageId }),
-                ...(existingCoordinatorParticipant?.lastDeliveredAt && { lastDeliveredAt: existingCoordinatorParticipant.lastDeliveredAt }),
-                ...(existingCoordinatorParticipant?.lastReadMessageId && { lastReadMessageId: existingCoordinatorParticipant.lastReadMessageId }),
-                ...(existingCoordinatorParticipant?.lastReadAt && { lastReadAt: existingCoordinatorParticipant.lastReadAt }),
+                ...(existingCoordinatorParticipant?.lastDeliveredMessageId && {
+                    lastDeliveredMessageId: existingCoordinatorParticipant.lastDeliveredMessageId,
+                }),
+                ...(existingCoordinatorParticipant?.lastDeliveredAt && {
+                    lastDeliveredAt: existingCoordinatorParticipant.lastDeliveredAt,
+                }),
+                ...(existingCoordinatorParticipant?.lastReadMessageId && {
+                    lastReadMessageId: existingCoordinatorParticipant.lastReadMessageId,
+                }),
+                ...(existingCoordinatorParticipant?.lastReadAt && {
+                    lastReadAt: existingCoordinatorParticipant.lastReadAt,
+                }),
             },
         ];
         const conversation = await ChatConversation.findOneAndUpdate({ bookingId: bookingObjectId }, {
             $set: { participants, status: ChatConversationStatus.ACTIVE },
             $setOnInsert: { bookingId: bookingObjectId },
         }, { new: true, upsert: true, setDefaultsOnInsert: true });
-        const participantIdsToInvalidate = new Set([userId, coordinatorId, ...(existingConversation?.participants.map((participant) => participant.userId.toString()) ?? []),]);
+        const participantIdsToInvalidate = new Set([
+            userId,
+            coordinatorId,
+            ...(existingConversation?.participants.map((participant) => participant.userId.toString()) ??
+                []),
+        ]);
         await Promise.all(Array.from(participantIdsToInvalidate).map((participantId) => RedisCacheService.delete(CacheKeys.chatParticipantIds(participantId))));
         return conversation;
     }
@@ -66,7 +87,10 @@ export class ChatConversationService {
         if (!Types.ObjectId.isValid(requestedBy)) {
             throw new Error("Invalid user ID");
         }
-        const conversation = await ChatConversation.findOne({ bookingId: new Types.ObjectId(bookingId), "participants.userId": new Types.ObjectId(requestedBy) });
+        const conversation = await ChatConversation.findOne({
+            bookingId: new Types.ObjectId(bookingId),
+            "participants.userId": new Types.ObjectId(requestedBy),
+        });
         if (!conversation) {
             throw new Error("Chat conversation not found");
         }
@@ -80,7 +104,10 @@ export class ChatConversationService {
         if (!Types.ObjectId.isValid(requestedBy)) {
             throw new Error("Invalid user ID");
         }
-        const conversation = await ChatConversation.findOne({ _id: new Types.ObjectId(conversationId), "participants.userId": new Types.ObjectId(requestedBy) });
+        const conversation = await ChatConversation.findOne({
+            _id: new Types.ObjectId(conversationId),
+            "participants.userId": new Types.ObjectId(requestedBy),
+        });
         if (!conversation) {
             throw new Error("Chat conversation not found");
         }
@@ -94,13 +121,18 @@ export class ChatConversationService {
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
-        const query = { _id: new Types.ObjectId(conversationId), "participants.userId": new Types.ObjectId(userId) };
+        const query = {
+            _id: new Types.ObjectId(conversationId),
+            "participants.userId": new Types.ObjectId(userId),
+        };
         if (requireActive) {
             query.status = ChatConversationStatus.ACTIVE;
         }
         const conversation = await ChatConversation.findOne(query);
         if (!conversation) {
-            throw new Error(requireActive ? "Active chat conversation not found or access denied" : "Chat conversation not found or access denied");
+            throw new Error(requireActive
+                ? "Active chat conversation not found or access denied"
+                : "Chat conversation not found or access denied");
         }
         return conversation;
     }
@@ -123,11 +155,19 @@ export class ChatConversationService {
         try {
             // Read/check/write are kept in one transaction. If two read acknowledgements race, MongoDB will make one transaction retry after the competing write. The retried transaction then sees the newer pointer and cannot move it backwards.
             await session.withTransaction(async () => {
-                const conversation = await ChatConversation.findOne({ _id: conversationObjectId, "participants.userId": userObjectId }).session(session);
+                const conversation = await ChatConversation.findOne({
+                    _id: conversationObjectId,
+                    "participants.userId": userObjectId,
+                }).session(session);
                 if (!conversation) {
                     throw new Error("Chat conversation not found or access denied");
                 }
-                const message = await ChatMessage.findOne({ _id: messageObjectId, conversationId: conversationObjectId }).select({ senderId: 1, createdAt: 1 }).session(session);
+                const message = await ChatMessage.findOne({
+                    _id: messageObjectId,
+                    conversationId: conversationObjectId,
+                })
+                    .select({ senderId: 1, createdAt: 1 })
+                    .session(session);
                 if (!message) {
                     throw new Error("Chat message not found");
                 }
@@ -139,7 +179,12 @@ export class ChatConversationService {
                     throw new Error("Chat participant not found");
                 }
                 if (participant.lastReadMessageId) {
-                    const previousReadMessage = await ChatMessage.findOne({ _id: participant.lastReadMessageId, conversationId: conversationObjectId }).select({ _id: 1, createdAt: 1 }).session(session);
+                    const previousReadMessage = await ChatMessage.findOne({
+                        _id: participant.lastReadMessageId,
+                        conversationId: conversationObjectId,
+                    })
+                        .select({ _id: 1, createdAt: 1 })
+                        .session(session);
                     if (previousReadMessage && this.isMessageAtOrBefore(message, previousReadMessage)) {
                         result = {
                             conversationId,
@@ -151,12 +196,21 @@ export class ChatConversationService {
                     }
                 }
                 const readAt = new Date();
-                const fieldsToSet = { "participants.$.lastReadMessageId": messageObjectId, "participants.$.lastReadAt": readAt };
+                const fieldsToSet = {
+                    "participants.$.lastReadMessageId": messageObjectId,
+                    "participants.$.lastReadAt": readAt,
+                };
                 // Reading implies delivery, but do not move the delivery pointer backwards if it already points to a newer message.
                 let shouldAdvanceDelivery = true;
                 if (participant.lastDeliveredMessageId) {
-                    const previousDeliveredMessage = await ChatMessage.findOne({ _id: participant.lastDeliveredMessageId, conversationId: conversationObjectId }).select({ _id: 1, createdAt: 1 }).session(session);
-                    if (previousDeliveredMessage && this.isMessageAtOrBefore(message, previousDeliveredMessage)) {
+                    const previousDeliveredMessage = await ChatMessage.findOne({
+                        _id: participant.lastDeliveredMessageId,
+                        conversationId: conversationObjectId,
+                    })
+                        .select({ _id: 1, createdAt: 1 })
+                        .session(session);
+                    if (previousDeliveredMessage &&
+                        this.isMessageAtOrBefore(message, previousDeliveredMessage)) {
                         shouldAdvanceDelivery = false;
                     }
                 }
@@ -211,7 +265,12 @@ export class ChatConversationService {
             key: CacheKeys.chatParticipantIds(userId),
             ttlSeconds: CACHE_TTL_SECONDS.CHAT_PARTICIPANT_IDS,
             loader: async () => {
-                const conversations = await ChatConversation.find({ "participants.userId": new Types.ObjectId(userId), status: ChatConversationStatus.ACTIVE }).select({ participants: 1 }).lean();
+                const conversations = await ChatConversation.find({
+                    "participants.userId": new Types.ObjectId(userId),
+                    status: ChatConversationStatus.ACTIVE,
+                })
+                    .select({ participants: 1 })
+                    .lean();
                 const participantIds = new Set();
                 for (const conversation of conversations) {
                     for (const participant of conversation.participants) {
@@ -244,11 +303,19 @@ export class ChatConversationService {
         try {
             // Keep check + update in one transaction so concurrent delivery acknowledgements cannot move the pointer backwards.
             await session.withTransaction(async () => {
-                const conversation = await ChatConversation.findOne({ _id: conversationObjectId, "participants.userId": userObjectId }).session(session);
+                const conversation = await ChatConversation.findOne({
+                    _id: conversationObjectId,
+                    "participants.userId": userObjectId,
+                }).session(session);
                 if (!conversation) {
                     throw new Error("Chat conversation not found or access denied");
                 }
-                const message = await ChatMessage.findOne({ _id: messageObjectId, conversationId: conversationObjectId }).select({ senderId: 1, createdAt: 1 }).session(session);
+                const message = await ChatMessage.findOne({
+                    _id: messageObjectId,
+                    conversationId: conversationObjectId,
+                })
+                    .select({ senderId: 1, createdAt: 1 })
+                    .session(session);
                 if (!message) {
                     throw new Error("Chat message not found");
                 }
@@ -260,7 +327,12 @@ export class ChatConversationService {
                     throw new Error("Chat participant not found");
                 }
                 if (participant.lastDeliveredMessageId) {
-                    const previousMessage = await ChatMessage.findOne({ _id: participant.lastDeliveredMessageId, conversationId: conversationObjectId }).select({ _id: 1, createdAt: 1 }).session(session);
+                    const previousMessage = await ChatMessage.findOne({
+                        _id: participant.lastDeliveredMessageId,
+                        conversationId: conversationObjectId,
+                    })
+                        .select({ _id: 1, createdAt: 1 })
+                        .session(session);
                     if (previousMessage && this.isMessageAtOrBefore(message, previousMessage)) {
                         result = {
                             conversationId,
@@ -272,7 +344,12 @@ export class ChatConversationService {
                     }
                 }
                 const deliveredAt = new Date();
-                const updateResult = await ChatConversation.updateOne({ _id: conversationObjectId, "participants.userId": userObjectId }, { $set: { "participants.$.lastDeliveredMessageId": messageObjectId, "participants.$.lastDeliveredAt": deliveredAt } }, { session });
+                const updateResult = await ChatConversation.updateOne({ _id: conversationObjectId, "participants.userId": userObjectId }, {
+                    $set: {
+                        "participants.$.lastDeliveredMessageId": messageObjectId,
+                        "participants.$.lastDeliveredAt": deliveredAt,
+                    },
+                }, { session });
                 if (updateResult.matchedCount === 0) {
                     throw new Error("Failed to update delivery status");
                 }

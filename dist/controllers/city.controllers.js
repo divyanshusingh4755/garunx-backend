@@ -14,7 +14,14 @@ const getStatusCode = (error) => {
 export const createCity = async (req, res) => {
     try {
         const { name, country, stateId, image, description, location } = req.body;
-        const city = await CityService.createCity({ name, country, stateId, image, description, location });
+        const city = await CityService.createCity({
+            name,
+            country,
+            stateId,
+            image,
+            description,
+            location,
+        });
         return res.status(201).json({
             success: true,
             message: "City created successfully",
@@ -69,13 +76,13 @@ export const getAllCity = async (req, res) => {
     catch (error) {
         return res.status(getStatusCode(error)).json({
             success: false,
-            message: error.message || "Failed to fetch cities"
+            message: error.message || "Failed to fetch cities",
         });
     }
 };
 export const getAllCitiesAdmin = async (req, res) => {
     try {
-        const { searchTerm, cityFilter, stateIdFilter, countryFilter, limit, page, isActive, sortBy, sortOrder } = req.query;
+        const { searchTerm, cityFilter, stateIdFilter, countryFilter, limit, page, isActive, sortBy, sortOrder, } = req.query;
         const activeStatus = isActive === "true" ? true : isActive === "false" ? false : undefined;
         const result = await CityService.findCity({
             limit: limit ? Number(limit) : 40,

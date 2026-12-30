@@ -7,10 +7,12 @@ export interface GetFamilyTreeActivitiesQuery {
     familyMemberId?: string;
     performedBy?: string;
     bookingId?: string;
+    searchTerm?: string;
     page?: number;
     limit?: number;
 }
 export interface GetFamilyMemberActivitiesQuery {
+    searchTerm?: string;
     page?: number;
     limit?: number;
 }
@@ -86,6 +88,7 @@ interface UnlinkFamilyRelationshipPayload {
     relationshipToMember: FamilyLinkRelation;
 }
 declare class FamilyTreeService {
+    private static buildActivitySearchFilter;
     private static treeMemberFilter;
     private static wouldCreateAncestorCycle;
     private static createRelationshipLinkedActivity;

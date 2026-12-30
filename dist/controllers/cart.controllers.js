@@ -201,7 +201,9 @@ export const updateCartNotes = async (req, res) => {
 export const recalculateCart = async (req, res) => {
     try {
         const owner = getCartOwner(req);
-        const result = await CartService.recalculateCart(owner, req.params.cartId, { persist: true });
+        const result = await CartService.recalculateCart(owner, req.params.cartId, {
+            persist: true,
+        });
         res.status(200).json({
             success: true,
             message: "Cart recalculated successfully",
@@ -245,7 +247,7 @@ export const checkoutCart = async (req, res) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Unauthorized"
+                message: "Unauthorized",
             });
         }
         const checkout = await CartService.checkoutCart(userId, req.params.cartId);
@@ -385,7 +387,7 @@ export const exportCartsCsv = async (req, res) => {
         }
         return res.status(400).json({
             success: false,
-            message: error.message || "Failed to export carts"
+            message: error.message || "Failed to export carts",
         });
     }
 };

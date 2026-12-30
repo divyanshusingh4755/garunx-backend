@@ -3,11 +3,22 @@ import { Role } from "../types/rbac.js";
 import type { HydratedDocument, Types } from "mongoose";
 import mongoose from "mongoose";
 import { ApprovalStatus, AvailabilityStatus, VerificationStatus, type Caste, type Gender, type Gotra } from "../types/enums.js";
+export declare const ADMIN_USER_EXPORT_COLUMNS: readonly ["fullName", "email", "phoneNumber", "rbacRoles", "isActive", "createdAt"];
+export type AdminUserExportColumn = (typeof ADMIN_USER_EXPORT_COLUMNS)[number];
 export declare class RefreshAuthError extends Error {
     readonly statusCode: 403 | 409;
     constructor(statusCode: 403 | 409, message: string);
 }
 declare class AuthService {
+    private static getManageableAdmin;
+    static updateAdminProfile(actorId: string, adminId: string, fullName: string): Promise<{
+        success: boolean;
+        message: string;
+    }>;
+    static updateAdminStatus(actorId: string, adminId: string, isActive: boolean): Promise<{
+        success: boolean;
+        message: string;
+    }>;
     private static registrationOtpTestMode;
     private static invalidateUserCache;
     private static sendAuthNotificationSafely;
@@ -101,7 +112,7 @@ declare class AuthService {
     }> & {
         __v: number;
     }>;
-    static deactivateUser(userId: string, status: boolean): Promise<mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
+    static deactivateUser(userId: string, status: boolean, authorizedRoles: Role[]): Promise<mongoose.Document<unknown, {}, IUser, {}, mongoose.DefaultSchemaOptions> & IUser & Required<{
         _id: Types.ObjectId;
     }> & {
         __v: number;
@@ -141,7 +152,7 @@ declare class AuthService {
     } & {
         id: string;
     }>;
-    static updateVerificationStatus(userId: string, type: "document" | "bank", status: VerificationStatus.APPROVED | VerificationStatus.REJECTED, rejectionReason?: string): Promise<(IUser & Required<{
+    static updateVerificationStatus(userId: string, type: "document" | "bank", status: VerificationStatus.APPROVED | VerificationStatus.REJECTED, rejectionReason: string | undefined, authorizedRoles: Role[]): Promise<(IUser & Required<{
         _id: Types.ObjectId;
     }> & {
         __v: number;
@@ -219,7 +230,11 @@ declare class AuthService {
     }> & {
         __v: number;
     }>;
-    static exportUsersToCsv(userIds: string[]): Promise<{
+    static exportUsersToCsv(userIds: string[], authorizedRoles: Role[]): Promise<{
+        csv: string;
+        total: number;
+    }>;
+    static exportAdminUsersToCsv(userIds: string[], columns?: AdminUserExportColumn[]): Promise<{
         csv: string;
         total: number;
     }>;

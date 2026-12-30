@@ -8,6 +8,7 @@ import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
 import { State } from "../models/state.model.js";
 import { City } from "../models/city.model.js";
+import { escapeCsv } from "../utils/csv.js";
 const createHttpError = (message, statusCode) => {
     const error = new Error(message);
     error.statusCode = statusCode;
@@ -38,7 +39,11 @@ export class LocationService {
         }
     }
     static async createLocation(data) {
-        await this.validateHierarchy({ country: data.country, stateId: data.stateId, cityId: data.cityId });
+        await this.validateHierarchy({
+            country: data.country,
+            stateId: data.stateId,
+            cityId: data.cityId,
+        });
         const location = await Location.create(data);
         await this.invalidateLocationCache();
         return location;
@@ -46,24 +51,46 @@ export class LocationService {
     static applyStringFilter(filterValue) {
         if (!filterValue?.trim())
             return undefined;
-        const values = filterValue.split(",").map((value) => value.trim()).filter(Boolean);
+        const values = filterValue
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean);
         return values.length > 0 ? { $in: values } : undefined;
     }
     static applyObjectIdFilter(filterValue) {
         if (!filterValue?.trim())
             return undefined;
-        const values = filterValue.split(",").map((value) => value.trim()).filter((value) => Types.ObjectId.isValid(value)).map((value) => new Types.ObjectId(value));
+        const values = filterValue
+            .split(",")
+            .map((value) => value.trim())
+            .filter((value) => Types.ObjectId.isValid(value))
+            .map((value) => new Types.ObjectId(value));
         return values.length > 0 ? { $in: values } : undefined;
     }
     static async findLocation(params) {
-        const { searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit = 40, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit = 40, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc", } = params;
         const safeLimit = Math.min(Math.max(limit, 1), 100);
         const safePage = Math.max(page, 1);
-        const allowedSortFields = new Set(["name", "country", "pincode", "createdAt", "updatedAt",]);
+        const allowedSortFields = new Set(["name", "country", "pincode", "createdAt", "updatedAt"]);
         const term = searchTerm?.trim();
         const isTextSearch = Boolean(term && term.length > 4);
-        const safeSortBy = isTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.locationList({ searchTerm, countryFilter, stateIdFilter, cityIdFilter, pincodeFilter, limit: safeLimit, page: safePage, isActive, sortBy: safeSortBy, sortOrder });
+        const safeSortBy = isTextSearch && sortBy === "relevance"
+            ? "relevance"
+            : allowedSortFields.has(sortBy)
+                ? sortBy
+                : "createdAt";
+        const cacheKey = CacheKeys.locationList({
+            searchTerm,
+            countryFilter,
+            stateIdFilter,
+            cityIdFilter,
+            pincodeFilter,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.LOCATION_LIST,
@@ -110,8 +137,15 @@ export class LocationService {
                         sortCriteria.createdAt = -1;
                     }
                 }
-                const [data, total,] = await Promise.all([
-                    Location.find(query).populate("stateId", "name").populate("cityId", "name").sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+                sortCriteria._id = sortOrder === "asc" ? 1 : -1;
+                const [data, total] = await Promise.all([
+                    Location.find(query)
+                        .populate("stateId", "name")
+                        .populate("cityId", "name")
+                        .sort(sortCriteria)
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean(),
                     Location.countDocuments(query),
                 ]);
                 const formattedData = data.map((location) => ({
@@ -128,20 +162,27 @@ export class LocationService {
                     location: location.location,
                 }));
                 return {
-                    data: formattedData, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data: formattedData,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
     }
     static async updateLocation(locationId, updateData) {
-        const existingLocation = await Location.findById(locationId).select("country stateId cityId").lean();
+        const existingLocation = await Location.findById(locationId)
+            .select("country stateId cityId")
+            .lean();
         if (!existingLocation) {
             throw createHttpError("Location not found", 404);
         }
         const country = updateData.country ?? existingLocation.country;
         const stateId = updateData.stateId ?? existingLocation.stateId.toString();
         const cityId = updateData.cityId ?? existingLocation.cityId.toString();
-        if (updateData.country !== undefined || updateData.stateId !== undefined || updateData.cityId !== undefined) {
+        if (updateData.country !== undefined ||
+            updateData.stateId !== undefined ||
+            updateData.cityId !== undefined) {
             await this.validateHierarchy({ country, stateId, cityId });
         }
         const updatedLocation = await Location.findByIdAndUpdate(locationId, { $set: updateData }, { new: true, runValidators: true }).lean();
@@ -153,7 +194,9 @@ export class LocationService {
     }
     static async getDeactivationImpact(locationId) {
         const targetId = new Types.ObjectId(locationId);
-        const linkedLocationQuery = { locations: { $elemMatch: { locationId: targetId, isActive: true } } };
+        const linkedLocationQuery = {
+            locations: { $elemMatch: { locationId: targetId, isActive: true } },
+        };
         const [services, packages] = await Promise.all([
             Service.find(linkedLocationQuery, { _id: 1, name: 1 }).lean(),
             Package.find(linkedLocationQuery, { _id: 1, name: 1 }).lean(),
@@ -186,7 +229,10 @@ export class LocationService {
                 const updatePayload = {
                     $set: { "locations.$[loc].isActive": false },
                 };
-                const options = { session, arrayFilters: [{ "loc.locationId": targetId, "loc.isActive": true },] };
+                const options = {
+                    session,
+                    arrayFilters: [{ "loc.locationId": targetId, "loc.isActive": true }],
+                };
                 await Promise.all([
                     Service.updateMany({ locations: { $elemMatch: { locationId: targetId, isActive: true } } }, updatePayload, options),
                     Package.updateMany({ locations: { $elemMatch: { locationId: targetId, isActive: true } } }, updatePayload, options),
@@ -218,7 +264,10 @@ export class LocationService {
             key: CacheKeys.locationDetail(locationId),
             ttlSeconds: CACHE_TTL_SECONDS.LOCATION_DETAIL,
             loader: async () => {
-                const location = await Location.findById(locationId).populate("stateId", "name").populate("cityId", "name").lean();
+                const location = await Location.findById(locationId)
+                    .populate("stateId", "name")
+                    .populate("cityId", "name")
+                    .lean();
                 if (!location) {
                     throw createHttpError("Location not found", 404);
                 }
@@ -237,7 +286,10 @@ export class LocationService {
                     throw createHttpError("Invalid location ID", 400);
                 }
                 const objectIds = locationIds.map((id) => new Types.ObjectId(id));
-                const locations = await Location.find({ _id: { $in: objectIds }, isActive: true }).populate("stateId", "name").populate("cityId", "name").lean();
+                const locations = await Location.find({ _id: { $in: objectIds }, isActive: true })
+                    .populate("stateId", "name")
+                    .populate("cityId", "name")
+                    .lean();
                 if (locations.length === 0) {
                     throw createHttpError("Locations not found", 404);
                 }
@@ -258,31 +310,47 @@ export class LocationService {
         });
     }
     static async exportLocationsToCsv(locationIds) {
-        const uniqueLocationIds = [...new Set(locationIds),];
+        const uniqueLocationIds = [...new Set(locationIds)];
         const locations = await Location.find({ _id: { $in: uniqueLocationIds } })
-            .select(["name", "country", "stateId", "cityId", "fullAddress", "pincode", "image", "description", "isActive", "location", "createdAt", "updatedAt",].join(" "))
+            .select([
+            "name",
+            "country",
+            "stateId",
+            "cityId",
+            "fullAddress",
+            "pincode",
+            "image",
+            "description",
+            "isActive",
+            "location",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
             .populate({ path: "stateId", select: "name gstCode" })
             .populate({ path: "cityId", select: "name" })
             .lean();
         if (locations.length === 0) {
             throw new Error("No locations found for export");
         }
-        // Protect CSV values both from malformed CSV and spreadsheet formula injection.
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            let stringValue = String(value);
-            // Excel / spreadsheet applications may interpret these prefixes as formulas.
-            if (/^[=+\-@]/.test(stringValue)) {
-                stringValue = `'${stringValue}`;
-            }
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
-        const headers = ["Location ID", "Location Name", "Country", "State ID", "State Name", "GST Code", "City ID", "City Name", "Full Address", "Pincode", "Longitude", "Latitude", "Image", "Description", "Active", "Created At", "Updated At",];
+        const headers = [
+            "Location ID",
+            "Location Name",
+            "Country",
+            "State ID",
+            "State Name",
+            "GST Code",
+            "City ID",
+            "City Name",
+            "Full Address",
+            "Pincode",
+            "Longitude",
+            "Latitude",
+            "Image",
+            "Description",
+            "Active",
+            "Created At",
+            "Updated At",
+        ];
         const rows = locations.map((location) => {
             const state = location.stateId;
             const city = location.cityId;
@@ -306,7 +374,10 @@ export class LocationService {
                 location.updatedAt ? new Date(location.updatedAt).toISOString() : "",
             ];
         });
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(",")),].join("\n");
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         // UTF-8 BOM helps Excel correctly recognize UTF-8 location/address text.
         const csvWithBom = `\uFEFF${csv}`;
         return { csv: csvWithBom, total: locations.length };

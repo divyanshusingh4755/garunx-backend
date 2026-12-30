@@ -111,14 +111,18 @@ bannerSchema.pre("validate", function () {
   this.redirect ??= { type: "NONE" };
 
   if (["SERVICE", "PACKAGE", "CATEGORY", "PRODUCT"].includes(redirectType)) {
-    if (!this.redirect.refId) { throw new Error("refId is required for this redirect type"); }
+    if (!this.redirect.refId) {
+      throw new Error("refId is required for this redirect type");
+    }
 
     delete this.redirect.url;
     return;
   }
 
   if (redirectType === "URL") {
-    if (!this.redirect.url?.trim()) { throw new Error("url is required when redirect type is URL"); }
+    if (!this.redirect.url?.trim()) {
+      throw new Error("url is required when redirect type is URL");
+    }
 
     delete this.redirect.refId;
     return;

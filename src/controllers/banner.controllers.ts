@@ -3,15 +3,29 @@ import { BannerService } from "../services/banner.service.js";
 import type { IBanner } from "../models/banner.model.js";
 
 const getErrorStatus = (error: unknown): number => {
-  if (error instanceof Error && error.message === "Banner not found") { return 404 }
+  if (error instanceof Error && error.message === "Banner not found") {
+    return 404;
+  }
   return 400;
 };
 
-const getErrorMessage = (error: unknown, fallback: string): string => { return error instanceof Error ? error.message : fallback };
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  return error instanceof Error ? error.message : fallback;
+};
 
 export const createBanner = async (req: Request, res: Response) => {
   try {
-    const { name, description, buttonText, placement, format, image, displayOrder, isActive, redirect } = req.body;
+    const {
+      name,
+      description,
+      buttonText,
+      placement,
+      format,
+      image,
+      displayOrder,
+      isActive,
+      redirect,
+    } = req.body;
 
     const banner = await BannerService.createBanner({
       name,
@@ -110,7 +124,17 @@ export const toggleBannerStatus = async (req: Request, res: Response) => {
 
 export const getAllBanners = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, placement, format, redirectType, isActive, limit, page, sortBy, sortOrder } = req.query;
+    const {
+      searchTerm,
+      placement,
+      format,
+      redirectType,
+      isActive,
+      limit,
+      page,
+      sortBy,
+      sortOrder,
+    } = req.query;
     const parsedLimit = typeof limit === "number" ? limit : Number(limit);
     const parsedPage = typeof page === "number" ? page : Number(page);
 
@@ -118,7 +142,9 @@ export const getAllBanners = async (req: Request, res: Response) => {
       typeof searchTerm === "string" ? searchTerm : undefined,
       typeof placement === "string" ? placement : undefined,
       typeof format === "string" ? format : undefined,
-      typeof redirectType === "string" ? (redirectType as | "NONE" | "SERVICE" | "PACKAGE" | "CATEGORY" | "PRODUCT" | "URL") : undefined,
+      typeof redirectType === "string"
+        ? (redirectType as "NONE" | "SERVICE" | "PACKAGE" | "CATEGORY" | "PRODUCT" | "URL")
+        : undefined,
       Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20,
       Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1,
       isActive === "true" ? true : isActive === "false" ? false : undefined,
@@ -140,7 +166,8 @@ export const getAllBanners = async (req: Request, res: Response) => {
 
 export const getPublicBanners = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, placement, format, redirectType, limit, page, sortBy, sortOrder } = req.query;
+    const { searchTerm, placement, format, redirectType, limit, page, sortBy, sortOrder } =
+      req.query;
 
     const parsedLimit = typeof limit === "number" ? limit : Number(limit);
     const parsedPage = typeof page === "number" ? page : Number(page);
@@ -149,7 +176,9 @@ export const getPublicBanners = async (req: Request, res: Response) => {
       typeof searchTerm === "string" ? searchTerm : undefined,
       typeof placement === "string" ? placement : undefined,
       typeof format === "string" ? format : undefined,
-      typeof redirectType === "string" ? (redirectType as | "NONE" | "SERVICE" | "PACKAGE" | "CATEGORY" | "PRODUCT" | "URL") : undefined,
+      typeof redirectType === "string"
+        ? (redirectType as "NONE" | "SERVICE" | "PACKAGE" | "CATEGORY" | "PRODUCT" | "URL")
+        : undefined,
       Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20,
       Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1,
       true, // IMPORTANT: public only active

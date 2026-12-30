@@ -1,7 +1,7 @@
 import { Server } from "socket.io";
 import { allowedOrigins } from "../config/cors.js";
 import { verifyAccessToken, hasLiveAccess } from "../utils/accessToken.js";
-import { registerBookingUnreadCountHandlers, registerConversationHandlers, registerDeliveryHandlers, registerMessageHandlers, registerPresenceHandlers, registerReadHandlers, registerTypingHandlers } from "./handlers/conversation.handler.js";
+import { registerBookingUnreadCountHandlers, registerConversationHandlers, registerDeliveryHandlers, registerMessageHandlers, registerPresenceHandlers, registerReadHandlers, registerTypingHandlers, } from "./handlers/conversation.handler.js";
 import { getUserRoom } from "./socket.rooms.js";
 import { addUserSocket, removeUserSocket } from "./socket.presence.js";
 import { ChatConversationService } from "../services/chatconversation.service.js";
@@ -17,7 +17,7 @@ export const initializeSocket = (httpServer) => {
                 callback(new Error("Not allowed by CORS"));
             },
             credentials: true,
-        }
+        },
     });
     setSocketServer(io);
     io.use(async (socket, next) => {

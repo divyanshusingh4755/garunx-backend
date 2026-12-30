@@ -46,7 +46,7 @@ export const authenticate = async (req, res, next) => {
         if (error instanceof Error && error.message === "JWT_ACCESS_SECRET is not configured") {
             res.status(500).json({
                 success: false,
-                message: "Authentication configuration error"
+                message: "Authentication configuration error",
             });
             return;
         }
@@ -98,7 +98,7 @@ export const optionalAuthenticate = async (req, res, next) => {
         if (error instanceof Error && error.message === "JWT_ACCESS_SECRET is not configured") {
             res.status(500).json({
                 success: false,
-                message: "Authentication configuration error"
+                message: "Authentication configuration error",
             });
             return;
         }

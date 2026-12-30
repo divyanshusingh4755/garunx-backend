@@ -7,14 +7,20 @@ const TTL_SECONDS = 60;
 const counters = { hits: 0, misses: 0, mismatches: 0, errors: 0, skipped: 0, invalidations: 0 };
 export function canonicalSnapshot(access) {
     return JSON.stringify({
-        userId: access.userId, role: access.role,
-        roles: access.roles.map(({ key, name }) => ({ key, name })).sort((a, b) => a.key.localeCompare(b.key) || a.name.localeCompare(b.name)),
-        permissions: [...access.permissions].sort(), capabilities: [...access.capabilities].sort(),
-        isSuperAdmin: access.isSuperAdmin
+        userId: access.userId,
+        role: access.role,
+        roles: access.roles
+            .map(({ key, name }) => ({ key, name }))
+            .sort((a, b) => a.key.localeCompare(b.key) || a.name.localeCompare(b.name)),
+        permissions: [...access.permissions].sort(),
+        capabilities: [...access.capabilities].sort(),
+        isSuperAdmin: access.isSuperAdmin,
     });
 }
 function namespaceKey() {
-    return `rbac:shadow:v2:${createHash("sha256").update(process.env.RBAC_CACHE_NAMESPACE || "garunx").digest("hex")}`;
+    return `rbac:shadow:v2:${createHash("sha256")
+        .update(process.env.RBAC_CACHE_NAMESPACE || "garunx")
+        .digest("hex")}`;
 }
 export class AuthorizationCacheService {
     // Global generation rotation avoids enumerating keys or missing shared roles.
@@ -28,12 +34,21 @@ export class AuthorizationCacheService {
         }
         const operation = `invalidate:${randomUUID()}`;
         pending.add(operation);
-        void redisCacheClient.set(`${namespaceKey()}:generation`, randomUUID())
-            .then(() => { counters.invalidations++; })
-            .catch(() => { counters.errors++; })
-            .finally(() => { pending.delete(operation); });
+        void redisCacheClient
+            .set(`${namespaceKey()}:generation`, randomUUID())
+            .then(() => {
+            counters.invalidations++;
+        })
+            .catch(() => {
+            counters.errors++;
+        })
+            .finally(() => {
+            pending.delete(operation);
+        });
     }
-    static metrics() { return { ...counters }; }
+    static metrics() {
+        return { ...counters };
+    }
     static observe(access) {
         if (process.env.RBAC_CACHE_SHADOW !== "true")
             return;
@@ -52,7 +67,7 @@ export class AuthorizationCacheService {
         pending.add(key);
         void (async () => {
             try {
-                const generation = await redisCacheClient.get(`${prefix}:generation`) ?? "initial";
+                const generation = (await redisCacheClient.get(`${prefix}:generation`)) ?? "initial";
                 const snapshotKey = `${key}:${generation}`;
                 const cached = await redisCacheClient.get(snapshotKey);
                 if (cached === null)

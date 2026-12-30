@@ -12,7 +12,12 @@ export function checkFamilyTreeIntegrity(members) {
     const selfMembers = members.filter((m) => m.relation === "SELF");
     if (selfMembers.length > 1) {
         for (const member of selfMembers) {
-            add({ code: "MULTIPLE_SELF", severity: "ERROR", memberId: member.id, message: "Multiple active SELF members exist" });
+            add({
+                code: "MULTIPLE_SELF",
+                severity: "ERROR",
+                memberId: member.id,
+                message: "Multiple active SELF members exist",
+            });
         }
     }
     for (const member of members) {
@@ -32,31 +37,65 @@ export function checkFamilyTreeIntegrity(members) {
             if (!id)
                 continue;
             if (id === member.id) {
-                add({ code: "SELF_PARENT", severity: "ERROR", memberId: member.id, message: `Member cannot be their own ${type.toLowerCase()}` });
+                add({
+                    code: "SELF_PARENT",
+                    severity: "ERROR",
+                    memberId: member.id,
+                    message: `Member cannot be their own ${type.toLowerCase()}`,
+                });
                 continue;
             }
             const parent = byId.get(id);
             if (!parent) {
-                add({ code: "MISSING_PARENT", severity: "ERROR", memberId: member.id, relatedMemberId: id, message: `${type} references a missing or deleted member` });
+                add({
+                    code: "MISSING_PARENT",
+                    severity: "ERROR",
+                    memberId: member.id,
+                    relatedMemberId: id,
+                    message: `${type} references a missing or deleted member`,
+                });
                 continue;
             }
             const gender = parent.gender?.toUpperCase();
             if ((type === "FATHER" && gender === "FEMALE") || (type === "MOTHER" && gender === "MALE")) {
-                add({ code: "INVALID_PARENT_GENDER", severity: "ERROR", memberId: member.id, relatedMemberId: id, message: `${type} has a conflicting gender` });
+                add({
+                    code: "INVALID_PARENT_GENDER",
+                    severity: "ERROR",
+                    memberId: member.id,
+                    relatedMemberId: id,
+                    message: `${type} has a conflicting gender`,
+                });
             }
         }
         for (const spouseId of new Set(member.spouseIds)) {
             if (spouseId === member.id) {
-                add({ code: "SELF_SPOUSE", severity: "ERROR", memberId: member.id, message: "Member cannot be their own spouse" });
+                add({
+                    code: "SELF_SPOUSE",
+                    severity: "ERROR",
+                    memberId: member.id,
+                    message: "Member cannot be their own spouse",
+                });
                 continue;
             }
             const spouse = byId.get(spouseId);
             if (!spouse) {
-                add({ code: "MISSING_SPOUSE", severity: "WARNING", memberId: member.id, relatedMemberId: spouseId, message: "Spouse references a missing or deleted member" });
+                add({
+                    code: "MISSING_SPOUSE",
+                    severity: "WARNING",
+                    memberId: member.id,
+                    relatedMemberId: spouseId,
+                    message: "Spouse references a missing or deleted member",
+                });
                 continue;
             }
             if (!spouse.spouseIds.includes(member.id)) {
-                add({ code: "ASYMMETRIC_SPOUSE", severity: "WARNING", memberId: member.id, relatedMemberId: spouseId, message: "Spouse relationship is not reciprocal" });
+                add({
+                    code: "ASYMMETRIC_SPOUSE",
+                    severity: "WARNING",
+                    memberId: member.id,
+                    relatedMemberId: spouseId,
+                    message: "Spouse relationship is not reciprocal",
+                });
             }
         }
     }
@@ -73,7 +112,13 @@ export function checkFamilyTreeIntegrity(members) {
             if (!parentId || !byId.has(parentId))
                 continue;
             if (active.has(parentId)) {
-                add({ code: "ANCESTRY_CYCLE", severity: "ERROR", memberId: id, relatedMemberId: parentId, message: "Cycle detected in parent ancestry" });
+                add({
+                    code: "ANCESTRY_CYCLE",
+                    severity: "ERROR",
+                    memberId: id,
+                    relatedMemberId: parentId,
+                    message: "Cycle detected in parent ancestry",
+                });
             }
             else {
                 visit(parentId);

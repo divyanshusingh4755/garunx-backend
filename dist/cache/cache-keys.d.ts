@@ -283,10 +283,12 @@ export declare const CacheKeys: {
     readonly referralHistory: (userId: string, params: {
         page: number;
         limit: number;
+        searchTerm?: string | undefined;
     }) => string;
     readonly referralRewardList: (params: {
         userId?: string | undefined;
         status?: string | undefined;
+        searchTerm?: string | undefined;
         page: number;
         limit: number;
     }) => string;
@@ -320,6 +322,7 @@ export declare const CacheKeys: {
     readonly myBookingReview: (bookingId: string, userId: string) => string;
     readonly myReviewList: (params: {
         userId: string;
+        searchTerm?: string | undefined;
         rating?: number | undefined;
         direction?: string | undefined;
         limit: number;
@@ -329,6 +332,7 @@ export declare const CacheKeys: {
     }) => string;
     readonly coordinatorReviewList: (params: {
         coordinatorId: string;
+        searchTerm?: string | undefined;
         rating?: number | undefined;
         limit: number;
         page: number;
@@ -341,6 +345,7 @@ export declare const CacheKeys: {
     readonly coordinatorReviewListPattern: () => string;
     readonly userQueryMyList: (params: {
         requesterId: string;
+        searchTerm?: string | undefined;
         status?: string | undefined;
         category?: string | undefined;
         limit: number;

@@ -15,11 +15,13 @@ export declare class ChatMessageService {
         images?: string[];
         replyToMessageId?: string;
     }): Promise<SendMessageResult>;
+    private static buildMessageSearchFilter;
     static getMessages(params: {
         conversationId: string;
         requestedBy: string;
         cursor?: string;
         limit?: number;
+        searchTerm?: string;
     }): Promise<{
         messages: import("../socket/socket.dto.js").ChatMessageSocketDto[];
         nextCursor: string | null;

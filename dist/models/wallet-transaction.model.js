@@ -5,23 +5,31 @@ const walletTransactionSchema = new Schema({
         type: Schema.Types.ObjectId,
         ref: "Wallet",
         required: true,
-        index: true
+        index: true,
     },
     ownerId: {
         type: Schema.Types.ObjectId,
         ref: "User",
         required: true,
-        index: true
+        index: true,
     },
     ownerRole: {
         type: String,
         enum: [Role.USER, Role.COORDINATOR],
         required: true,
-        index: true
+        index: true,
     },
     type: {
         type: String,
-        enum: ["BOOKING_REFUND", "FAMILY_RESEARCH_REFUND", "COORDINATOR_EARNING", "WITHDRAWAL", "WITHDRAWAL_REVERSAL", "ADMIN_CREDIT", "ADMIN_DEBIT"],
+        enum: [
+            "BOOKING_REFUND",
+            "FAMILY_RESEARCH_REFUND",
+            "COORDINATOR_EARNING",
+            "WITHDRAWAL",
+            "WITHDRAWAL_REVERSAL",
+            "ADMIN_CREDIT",
+            "ADMIN_DEBIT",
+        ],
         required: true,
         index: true,
     },
@@ -29,12 +37,12 @@ const walletTransactionSchema = new Schema({
         type: String,
         enum: ["CREDIT", "DEBIT"],
         required: true,
-        index: true
+        index: true,
     },
     amount: {
         type: Number,
         required: true,
-        min: 0.01
+        min: 0.01,
     },
     balanceBefore: {
         type: Number,
@@ -44,7 +52,7 @@ const walletTransactionSchema = new Schema({
     balanceAfter: {
         type: Number,
         required: true,
-        min: 0
+        min: 0,
     },
     bookingId: {
         type: Schema.Types.ObjectId,
@@ -65,7 +73,7 @@ const walletTransactionSchema = new Schema({
         required: true,
         trim: true,
         unique: true,
-        index: true
+        index: true,
     },
     reference: {
         type: String,
@@ -74,19 +82,19 @@ const walletTransactionSchema = new Schema({
     description: {
         type: String,
         trim: true,
-        maxLength: 500
+        maxLength: 500,
     },
     createdBy: {
         type: Schema.Types.ObjectId,
         ref: "User",
-        index: true
+        index: true,
     },
 }, {
     timestamps: {
         createdAt: true,
         updatedAt: false,
     },
-    versionKey: false
+    versionKey: false,
 });
 walletTransactionSchema.index({ walletId: 1, createdAt: -1 });
 walletTransactionSchema.index({ ownerId: 1, ownerRole: 1, createdAt: -1 });

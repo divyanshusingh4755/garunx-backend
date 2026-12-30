@@ -1,9 +1,13 @@
 import { TaxJurisdiction } from "../types/tax.types.js";
 export class TaxCalculatorService {
-    static round(value) { return Math.round((value + Number.EPSILON) * 100) / 100; }
-    static validateAmount(fieldName, value) { if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-        throw new Error(`${fieldName} must be a valid non-negative number`);
-    } }
+    static round(value) {
+        return Math.round((value + Number.EPSILON) * 100) / 100;
+    }
+    static validateAmount(fieldName, value) {
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+            throw new Error(`${fieldName} must be a valid non-negative number`);
+        }
+    }
     static validateProfile(profile) {
         this.validateAmount("profile.totalRate", profile.totalRate);
         if (profile.totalRate > 100) {
@@ -32,7 +36,9 @@ export class TaxCalculatorService {
     static resolveJurisdiction(supplierStateCode, placeOfSupplyStateCode) {
         const supplierCode = this.normalizeStateCode("Supplier state code", supplierStateCode);
         const placeOfSupplyCode = this.normalizeStateCode("Place of supply state code", placeOfSupplyStateCode);
-        return supplierCode === placeOfSupplyCode ? TaxJurisdiction.INTRA_STATE : TaxJurisdiction.INTER_STATE;
+        return supplierCode === placeOfSupplyCode
+            ? TaxJurisdiction.INTRA_STATE
+            : TaxJurisdiction.INTER_STATE;
     }
     static calculateLineTax(input) {
         const { amount, profile, supplierStateCode, placeOfSupplyStateCode } = input;
@@ -47,7 +53,19 @@ export class TaxCalculatorService {
         const jurisdiction = this.resolveJurisdiction(supplierStateCode, placeOfSupplyStateCode);
         // EXEMPT, NIL_RATED and NON_GST lines retain their net line amount as the base, but do not produce GST.
         if (profile.treatment !== "TAXABLE") {
-            return { profile, jurisdiction, taxableAmount: netAmount, cgstRate: 0, cgstAmount: 0, sgstRate: 0, sgstAmount: 0, igstRate: 0, igstAmount: 0, totalTax: 0, finalAmount: netAmount };
+            return {
+                profile,
+                jurisdiction,
+                taxableAmount: netAmount,
+                cgstRate: 0,
+                cgstAmount: 0,
+                sgstRate: 0,
+                sgstAmount: 0,
+                igstRate: 0,
+                igstAmount: 0,
+                totalTax: 0,
+                finalAmount: netAmount,
+            };
         }
         const totalApplicableRate = profile.totalRate;
         const rawTaxableAmount = profile.priceMode === "INCLUSIVE" ? netAmount / (1 + totalApplicableRate / 100) : netAmount;
@@ -72,7 +90,19 @@ export class TaxCalculatorService {
                 igstAmount = roundedTotalTax;
             }
             const totalTax = this.round(cgstAmount + sgstAmount + igstAmount);
-            return { profile, jurisdiction, taxableAmount: this.round(netAmount - totalTax), cgstRate: this.round(cgstRate), cgstAmount, sgstRate: this.round(sgstRate), sgstAmount, igstRate: this.round(igstRate), igstAmount, totalTax, finalAmount: netAmount };
+            return {
+                profile,
+                jurisdiction,
+                taxableAmount: this.round(netAmount - totalTax),
+                cgstRate: this.round(cgstRate),
+                cgstAmount,
+                sgstRate: this.round(sgstRate),
+                sgstAmount,
+                igstRate: this.round(igstRate),
+                igstAmount,
+                totalTax,
+                finalAmount: netAmount,
+            };
         }
         // Exclusive pricing.
         const taxableAmount = this.round(rawTaxableAmount);
@@ -89,7 +119,19 @@ export class TaxCalculatorService {
             igstAmount = this.round(rawTaxAmount);
         }
         const totalTax = this.round(cgstAmount + sgstAmount + igstAmount);
-        return { profile, jurisdiction, taxableAmount, cgstRate: this.round(cgstRate), cgstAmount, sgstRate: this.round(sgstRate), sgstAmount, igstRate: this.round(igstRate), igstAmount, totalTax, finalAmount: this.round(taxableAmount + totalTax) };
+        return {
+            profile,
+            jurisdiction,
+            taxableAmount,
+            cgstRate: this.round(cgstRate),
+            cgstAmount,
+            sgstRate: this.round(sgstRate),
+            sgstAmount,
+            igstRate: this.round(igstRate),
+            igstAmount,
+            totalTax,
+            finalAmount: this.round(taxableAmount + totalTax),
+        };
     }
 }
 //# sourceMappingURL=tax-calculator.service.js.map

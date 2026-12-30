@@ -4,7 +4,9 @@ const getErrorStatus = (error) => {
     if (!(error instanceof Error)) {
         return 400;
     }
-    if (error.message === "Policy not found" || error.message.includes("policy not found") || error.message === "No policies found for export") {
+    if (error.message === "Policy not found" ||
+        error.message.includes("policy not found") ||
+        error.message === "No policies found for export") {
         return 404;
     }
     return 400;
@@ -19,7 +21,10 @@ export const createPolicy = async (req, res) => {
         });
     }
     catch (error) {
-        if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+        if (typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === 11000) {
             return res.status(409).json({
                 success: false,
                 message: "A policy version was created concurrently. Please retry.",

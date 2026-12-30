@@ -5,6 +5,7 @@ import { escapeRegex } from "../utils/escapeRegex.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 
 type CreateComponentItemInput = {
   name: string;
@@ -12,19 +13,19 @@ type CreateComponentItemInput = {
   isActive?: boolean;
 };
 
-type ComponentItemUpdate = Partial<
-  Pick<IComponentItem, "name" | "price">
->;
+type ComponentItemUpdate = Partial<Pick<IComponentItem, "name" | "price">>;
 
 const createHttpError = (message: string, statusCode: number) => {
-  const error = new Error(message) as Error & { statusCode: number; };
+  const error = new Error(message) as Error & { statusCode: number };
   error.statusCode = statusCode;
   return error;
 };
 
 export class ComponentItemService {
   private static async invalidateComponentItemCache(componentItemId?: string): Promise<void> {
-    const operations: Promise<unknown>[] = [RedisCacheService.deleteByPattern(CacheKeys.componentItemListPattern())];
+    const operations: Promise<unknown>[] = [
+      RedisCacheService.deleteByPattern(CacheKeys.componentItemListPattern()),
+    ];
 
     if (componentItemId) {
       operations.push(RedisCacheService.delete(CacheKeys.componentItemDetail(componentItemId)));
@@ -34,16 +35,22 @@ export class ComponentItemService {
   }
 
   private static async invalidateAffectedServiceCaches(componentItemId: string): Promise<void> {
-    const mappings = await ServiceComponent.find({ items: { $elemMatch: { itemId: new Types.ObjectId(componentItemId) } } }).select("serviceId").lean();
+    const mappings = await ServiceComponent.find({
+      items: { $elemMatch: { itemId: new Types.ObjectId(componentItemId) } },
+    })
+      .select("serviceId")
+      .lean();
     const serviceIds = [...new Set(mappings.map((mapping) => mapping.serviceId.toString()))];
 
-    await Promise.all(serviceIds.flatMap((serviceId) => [
-      RedisCacheService.delete(CacheKeys.serviceFull(serviceId)),
-      RedisCacheService.deleteByPattern(CacheKeys.serviceFullByCitiesPattern(serviceId)),
-      RedisCacheService.deleteByPattern(CacheKeys.serviceResolvedPricingByServicePattern(serviceId)),
-      RedisCacheService.deleteByPattern(CacheKeys.serviceComponentsByServicePattern(serviceId)),
-    ],
-    ),
+    await Promise.all(
+      serviceIds.flatMap((serviceId) => [
+        RedisCacheService.delete(CacheKeys.serviceFull(serviceId)),
+        RedisCacheService.deleteByPattern(CacheKeys.serviceFullByCitiesPattern(serviceId)),
+        RedisCacheService.deleteByPattern(
+          CacheKeys.serviceResolvedPricingByServicePattern(serviceId),
+        ),
+        RedisCacheService.deleteByPattern(CacheKeys.serviceComponentsByServicePattern(serviceId)),
+      ]),
     );
   }
 
@@ -63,8 +70,14 @@ export class ComponentItemService {
 
   static async updateComponentItem(componentItemId: string, updateData: ComponentItemUpdate) {
     try {
-      const componentItem = await ComponentItem.findByIdAndUpdate(componentItemId, { $set: updateData }, { new: true, runValidators: true }).lean();
-      if (!componentItem) { throw createHttpError("Component item not found", 404); }
+      const componentItem = await ComponentItem.findByIdAndUpdate(
+        componentItemId,
+        { $set: updateData },
+        { new: true, runValidators: true },
+      ).lean();
+      if (!componentItem) {
+        throw createHttpError("Component item not found", 404);
+      }
 
       await Promise.all([
         this.invalidateComponentItemCache(componentItemId),
@@ -73,7 +86,9 @@ export class ComponentItemService {
 
       return componentItem;
     } catch (error: any) {
-      if (error?.code === 11000) { throw createHttpError("Component item already exists", 409); }
+      if (error?.code === 11000) {
+        throw createHttpError("Component item already exists", 409);
+      }
       throw error;
     }
   }
@@ -85,21 +100,49 @@ export class ComponentItemService {
 
       loader: async () => {
         const componentItem = await ComponentItem.findById(componentItemId).lean();
-        if (!componentItem) { throw createHttpError("Component item not found", 404); }
+        if (!componentItem) {
+          throw createHttpError("Component item not found", 404);
+        }
         return componentItem;
       },
     });
   }
 
-  static async getAllComponentItems(params: { searchTerm?: string; limit?: number; page?: number; isActive?: boolean; sortBy?: string; sortOrder?: "asc" | "desc"; }) {
-    const { searchTerm, limit = 20, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc" } = params;
+  static async getAllComponentItems(params: {
+    searchTerm?: string;
+    limit?: number;
+    page?: number;
+    isActive?: boolean;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  }) {
+    const {
+      searchTerm,
+      limit = 20,
+      page = 1,
+      isActive,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = params;
     const safeLimit = Math.min(Math.max(limit, 1), 100);
     const safePage = Math.max(page, 1);
     const term = searchTerm?.trim();
     const isTextSearch = Boolean(term && term.length > 4);
     const allowedSortFields = new Set(["name", "price", "isActive", "createdAt", "updatedAt"]);
-    const safeSortBy = isTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-    const cacheKey = CacheKeys.componentItemList({ searchTerm: term, limit: safeLimit, page: safePage, isActive, sortBy: safeSortBy, sortOrder });
+    const safeSortBy =
+      isTextSearch && sortBy === "relevance"
+        ? "relevance"
+        : allowedSortFields.has(sortBy)
+          ? sortBy
+          : "createdAt";
+    const cacheKey = CacheKeys.componentItemList({
+      searchTerm: term,
+      limit: safeLimit,
+      page: safePage,
+      isActive,
+      sortBy: safeSortBy,
+      sortOrder,
+    });
 
     return RedisCacheService.getOrSet({
       key: cacheKey,
@@ -108,7 +151,9 @@ export class ComponentItemService {
         const skip = (safePage - 1) * safeLimit;
         const query: QueryFilter<IComponentItem> = {};
 
-        if (typeof isActive === "boolean") { query.isActive = isActive; }
+        if (typeof isActive === "boolean") {
+          query.isActive = isActive;
+        }
         if (term) {
           if (isTextSearch) {
             query.$text = { $search: term };
@@ -118,22 +163,33 @@ export class ComponentItemService {
         }
 
         let projection: Record<string, unknown> | undefined;
-        let sortCriteria: Record<string, SortOrder | { $meta: "textScore"; }>;
+        let sortCriteria: Record<string, SortOrder | { $meta: "textScore" }>;
         if (isTextSearch && safeSortBy === "relevance") {
           projection = { score: { $meta: "textScore" } };
           sortCriteria = { score: { $meta: "textScore" } };
         } else {
           sortCriteria = { [safeSortBy]: sortOrder === "asc" ? 1 : -1 };
-          if (safeSortBy !== "createdAt") { sortCriteria.createdAt = -1; }
+          if (safeSortBy !== "createdAt") {
+            sortCriteria.createdAt = -1;
+          }
         }
 
+        sortCriteria._id = -1;
+
         const [componentItems, total] = await Promise.all([
-          ComponentItem.find(query, projection).sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+          ComponentItem.find(query, projection)
+            .sort(sortCriteria)
+            .skip(skip)
+            .limit(safeLimit)
+            .lean(),
           ComponentItem.countDocuments(query),
         ]);
 
         return {
-          data: componentItems, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+          data: componentItems,
+          total,
+          page: safePage,
+          totalPages: Math.ceil(total / safeLimit),
         };
       },
     });
@@ -150,9 +206,17 @@ export class ComponentItemService {
     return { affectedServiceComponentsCount: affected.length, affected };
   }
 
-  static async updateComponentItemStatus(componentItemId: string, isActive: boolean, confirmed = false) {
-    const componentItem = await ComponentItem.findById(componentItemId).select("_id isActive").lean();
-    if (!componentItem) { throw createHttpError("Component item not found", 404); }
+  static async updateComponentItemStatus(
+    componentItemId: string,
+    isActive: boolean,
+    confirmed = false,
+  ) {
+    const componentItem = await ComponentItem.findById(componentItemId)
+      .select("_id isActive")
+      .lean();
+    if (!componentItem) {
+      throw createHttpError("Component item not found", 404);
+    }
 
     if (componentItem.isActive === isActive) {
       return { success: true, unchanged: true, componentItem };
@@ -165,8 +229,14 @@ export class ComponentItemService {
       }
     }
 
-    const updatedComponentItem = await ComponentItem.findByIdAndUpdate(componentItemId, { $set: { isActive } }, { new: true, runValidators: true }).lean();
-    if (!updatedComponentItem) { throw createHttpError("Component item not found", 404); }
+    const updatedComponentItem = await ComponentItem.findByIdAndUpdate(
+      componentItemId,
+      { $set: { isActive } },
+      { new: true, runValidators: true },
+    ).lean();
+    if (!updatedComponentItem) {
+      throw createHttpError("Component item not found", 404);
+    }
 
     await Promise.all([
       this.invalidateComponentItemCache(componentItemId),
@@ -178,28 +248,28 @@ export class ComponentItemService {
 
   static async exportComponentItemsToCsv(componentItemIds: string[]) {
     const uniqueIds = [...new Set(componentItemIds)];
-    const componentItems = await ComponentItem.find({ _id: { $in: uniqueIds } }).select("_id name price isActive createdAt updatedAt").lean();
+    const componentItems = await ComponentItem.find({ _id: { $in: uniqueIds } })
+      .select("_id name price isActive createdAt updatedAt")
+      .lean();
     if (componentItems.length === 0) {
       throw createHttpError("No component items found for export", 404);
     }
 
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) {
-        return "";
-      }
-
-      const stringValue = String(value);
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
-      }
-      return stringValue;
-    };
-
     const headers = ["Component Item ID", "Name", "Price", "Active", "Created At", "Updated At"];
 
-    const rows = componentItems.map((item) => [item._id.toString(), item.name, item.price ?? "", item.isActive ? "Yes" : "No", item.createdAt ? new Date(item.createdAt).toISOString() : "", item.updatedAt ? new Date(item.updatedAt).toISOString() : ""]);
+    const rows = componentItems.map((item) => [
+      item._id.toString(),
+      item.name,
+      item.price ?? "",
+      item.isActive ? "Yes" : "No",
+      item.createdAt ? new Date(item.createdAt).toISOString() : "",
+      item.updatedAt ? new Date(item.updatedAt).toISOString() : "",
+    ]);
 
-    const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((row) => row.map(escapeCsv).join(",")),
+    ].join("\n");
 
     return { csv, total: componentItems.length };
   }

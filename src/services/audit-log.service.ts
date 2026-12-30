@@ -12,7 +12,11 @@ export interface AuditEvent {
 }
 
 function identifier(value: string, max: number): string {
-  if (typeof value !== "string" || value.length > max || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(value)) {
+  if (
+    typeof value !== "string" ||
+    value.length > max ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(value)
+  ) {
     throw new Error("Invalid audit identifier");
   }
   return value;
@@ -23,7 +27,8 @@ export class AuditLogService {
   // For critical mutations pass the same MongoDB transaction session and propagate failures.
   static async record(event: AuditEvent, session?: ClientSession): Promise<void> {
     if (event.actorRole !== "SYSTEM" && !event.actorId) throw new Error("Audit actor required");
-    if (event.actorId && !/^[a-fA-F0-9]{24}$/.test(event.actorId)) throw new Error("Invalid audit actor");
+    if (event.actorId && !/^[a-fA-F0-9]{24}$/.test(event.actorId))
+      throw new Error("Invalid audit actor");
     const document = new AuditLog({
       actorId: event.actorId ? new Types.ObjectId(event.actorId) : undefined,
       actorRole: event.actorRole,

@@ -11,7 +11,10 @@ const parseIdList = (value) => {
     if (typeof value !== "string") {
         return undefined;
     }
-    const ids = value.split(",").map((id) => id.trim()).filter(Boolean);
+    const ids = value
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean);
     return ids.length ? ids : undefined;
 };
 export const createPackage = async (req, res) => {
@@ -92,7 +95,7 @@ export const getAllPackages = async (req, res) => {
         const { searchTerm, categoryId, locationId, tierId, limit, page, sortBy, sortOrder } = req.query;
         const parsedLimit = parsePositiveInteger(limit, 20, 100);
         const parsedPage = parsePositiveInteger(page, 1);
-        const { data, total, page: currentPage, totalPages } = await PackageService.findPackages(searchTerm, categoryId, locationId, tierId, parsedLimit, parsedPage, true, // isActive
+        const { data, total, page: currentPage, totalPages, } = await PackageService.findPackages(searchTerm, categoryId, locationId, tierId, parsedLimit, parsedPage, true, // isActive
         true, // isComplete
         sortBy || "name", sortOrder || "asc");
         return res.status(200).json({
@@ -112,12 +115,12 @@ export const getAllPackages = async (req, res) => {
 };
 export const getAllPackagesAdmin = async (req, res) => {
     try {
-        const { searchTerm, categoryId, locationId, tierId, limit, page, isActive, isComplete, sortBy, sortOrder } = req.query;
+        const { searchTerm, categoryId, locationId, tierId, limit, page, isActive, isComplete, sortBy, sortOrder, } = req.query;
         const activeBool = isActive === "true" ? true : isActive === "false" ? false : undefined;
         const completeBool = isComplete === "true" ? true : isComplete === "false" ? false : undefined;
         const parsedLimit = parsePositiveInteger(limit, 20, 100);
         const parsedPage = parsePositiveInteger(page, 1);
-        const { data, total, page: currentPage, totalPages } = await PackageService.findPackages(searchTerm, categoryId, locationId, tierId, parsedLimit, parsedPage, activeBool, completeBool, sortBy || "name", sortOrder || "asc");
+        const { data, total, page: currentPage, totalPages, } = await PackageService.findPackages(searchTerm, categoryId, locationId, tierId, parsedLimit, parsedPage, activeBool, completeBool, sortBy || "name", sortOrder || "asc");
         return res.status(200).json({
             success: true,
             data,
@@ -129,8 +132,7 @@ export const getAllPackagesAdmin = async (req, res) => {
     catch (error) {
         return res.status(400).json({
             success: false,
-            message: error.message ||
-                "Failed to fetch packages",
+            message: error.message || "Failed to fetch packages",
         });
     }
 };
@@ -311,7 +313,7 @@ export const getPackagesByLocation = async (req, res) => {
                 message: "Search term cannot exceed 200 characters",
             });
         }
-        const { data, total, page: currentPage, totalPages } = await PackageService.getPackagesByLocation(cityIdArray, categoryIdArray, parsedLimit, parsedPage, 
+        const { data, total, page: currentPage, totalPages, } = await PackageService.getPackagesByLocation(cityIdArray, categoryIdArray, parsedLimit, parsedPage, 
         // USER endpoint: never expose hidden packages.
         true, true, sortBy || "name", sortOrder === "desc" ? "desc" : "asc", normalizedSearchTerm);
         return res.status(200).json({
@@ -340,7 +342,11 @@ export const exportPackagesToCsv = async (req, res) => {
         return res.status(200).send(`\uFEFF${csv}`);
     }
     catch (error) {
-        const status = typeof error?.statusCode === "number" ? error.statusCode : error?.message === "No packages found for export" ? 404 : 500;
+        const status = typeof error?.statusCode === "number"
+            ? error.statusCode
+            : error?.message === "No packages found for export"
+                ? 404
+                : 500;
         return res.status(status).json({
             success: false,
             message: error.message || "Failed to export packages",

@@ -33,6 +33,7 @@ interface CancelWithdrawalParams {
 interface WithdrawalListParams {
     ownerId: string;
     ownerRole: WalletOwnerRole;
+    searchTerm?: string;
     status?: string;
     page?: number;
     limit?: number;
@@ -41,6 +42,7 @@ interface AdminWithdrawalListParams {
     status?: string;
     ownerRole?: WalletOwnerRole;
     ownerId?: string;
+    searchTerm?: string;
     page?: number;
     limit?: number;
     sortOrder?: "asc" | "desc";

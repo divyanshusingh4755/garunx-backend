@@ -12,7 +12,13 @@ export const notificationChatPushWorker = new Worker(NOTIFICATION_QUEUE_NAMES.CH
         data: { type: "CHAT_MESSAGE", conversationId, messageId, senderId, bookingId },
     });
 }, { connection: redisWorkerConnection, concurrency: 20 });
-notificationChatPushWorker.on("completed", (job) => { console.log(`[CHAT PUSH] Completed: ${job.id}`); });
-notificationChatPushWorker.on("failed", (job, error) => { console.error(`[CHAT PUSH] Failed: ${job?.id}`, error.message); });
-notificationChatPushWorker.on("error", (error) => { console.error("[CHAT PUSH] Worker error:", error); });
+notificationChatPushWorker.on("completed", (job) => {
+    console.log(`[CHAT PUSH] Completed: ${job.id}`);
+});
+notificationChatPushWorker.on("failed", (job, error) => {
+    console.error(`[CHAT PUSH] Failed: ${job?.id}`, error.message);
+});
+notificationChatPushWorker.on("error", (error) => {
+    console.error("[CHAT PUSH] Worker error:", error);
+});
 //# sourceMappingURL=notification-chat-push.worker.js.map

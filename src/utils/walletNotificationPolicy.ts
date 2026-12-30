@@ -27,13 +27,18 @@ export const WITHDRAWAL_EVENT_CODES = {
 } as const;
 
 export const FINANCIAL_EMAIL_CODES: ReadonlySet<string> = new Set([
-  ...Object.values(WALLET_CODES), ...Object.keys(WITHDRAWAL_STATES),
+  ...Object.values(WALLET_CODES),
+  ...Object.keys(WITHDRAWAL_STATES),
 ]);
 
 export function walletTemplate(type: string, direction: string): string | null {
   // Booking refunds already have PAYMENT_REFUNDED email. A withdrawal debit is handled
   // by WITHDRAWAL_PAID, not by a second wallet debit notification.
-  if (type === "BOOKING_REFUND" && direction === "CREDIT" || type === "WITHDRAWAL" && direction === "DEBIT") return null;
+  if (
+    (type === "BOOKING_REFUND" && direction === "CREDIT") ||
+    (type === "WITHDRAWAL" && direction === "DEBIT")
+  )
+    return null;
   if (!Object.hasOwn(WALLET_CODES, type)) throw new Error("Unsupported wallet transaction type");
   const expected = type === "ADMIN_DEBIT" ? "DEBIT" : "CREDIT";
   if (direction !== expected) throw new Error("Invalid wallet transaction direction");
@@ -41,18 +46,27 @@ export function walletTemplate(type: string, direction: string): string | null {
 }
 
 export function withdrawalState(code: string): string | undefined {
-  return Object.hasOwn(WITHDRAWAL_STATES, code) ? WITHDRAWAL_STATES[code as keyof typeof WITHDRAWAL_STATES] : undefined;
+  return Object.hasOwn(WITHDRAWAL_STATES, code)
+    ? WITHDRAWAL_STATES[code as keyof typeof WITHDRAWAL_STATES]
+    : undefined;
 }
 
 export function formatWalletAmount(amount: number): string {
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Invalid financial notification amount");
-  return new Intl.NumberFormat("en-IN", {style:"currency",currency:"INR"}).format(amount);
+  if (!Number.isFinite(amount) || amount <= 0)
+    throw new Error("Invalid financial notification amount");
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(amount);
 }
 
 export function hasWithdrawalApproval(roles: unknown): boolean {
   if (!Array.isArray(roles)) return false;
-  return roles.some(role => role?.isActive === true &&
-    ((role.isSystem === true && role.key === "SUPER_ADMIN") ||
-      (Array.isArray(role.permissions) && role.permissions.some((p: {isActive?: boolean; key?: string} | null) =>
-        p?.isActive === true && p.key === "wallet.withdrawal.approve"))));
+  return roles.some(
+    (role) =>
+      role?.isActive === true &&
+      ((role.isSystem === true && role.key === "SUPER_ADMIN") ||
+        (Array.isArray(role.permissions) &&
+          role.permissions.some(
+            (p: { isActive?: boolean; key?: string } | null) =>
+              p?.isActive === true && p.key === "wallet.withdrawal.approve",
+          ))),
+  );
 }

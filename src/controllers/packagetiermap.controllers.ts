@@ -31,7 +31,10 @@ export const getServicesByPackageAndTier = async (req: Request, res: Response) =
   try {
     const { packageId, tierId } = req.params;
 
-    const data = await PackageTierMapService.getServicesByPackageAndTier(packageId as string, tierId as string);
+    const data = await PackageTierMapService.getServicesByPackageAndTier(
+      packageId as string,
+      tierId as string,
+    );
 
     return res.status(200).json({
       success: true,

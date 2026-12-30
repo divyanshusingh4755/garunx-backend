@@ -2,16 +2,29 @@ import type { Request, Response } from "express";
 import { CityService } from "../services/city.service.js";
 
 const getStatusCode = (error: any): number => {
-  if (typeof error?.statusCode === "number") { return error.statusCode }
-  if (error?.name === "ValidationError") { return 400 }
-  if (error?.code === 11000) { return 409 }
+  if (typeof error?.statusCode === "number") {
+    return error.statusCode;
+  }
+  if (error?.name === "ValidationError") {
+    return 400;
+  }
+  if (error?.code === 11000) {
+    return 409;
+  }
   return 500;
 };
 
 export const createCity = async (req: Request, res: Response) => {
   try {
     const { name, country, stateId, image, description, location } = req.body;
-    const city = await CityService.createCity({ name, country, stateId, image, description, location });
+    const city = await CityService.createCity({
+      name,
+      country,
+      stateId,
+      image,
+      description,
+      location,
+    });
 
     return res.status(201).json({
       success: true,
@@ -44,7 +57,8 @@ export const updateCity = async (req: Request, res: Response) => {
 
 export const getAllCity = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, cityFilter, stateIdFilter, countryFilter, limit, page, sortBy, sortOrder } = req.query;
+    const { searchTerm, cityFilter, stateIdFilter, countryFilter, limit, page, sortBy, sortOrder } =
+      req.query;
 
     const result = await CityService.findCity({
       limit: limit ? Number(limit) : 40,
@@ -69,14 +83,24 @@ export const getAllCity = async (req: Request, res: Response) => {
   } catch (error: any) {
     return res.status(getStatusCode(error)).json({
       success: false,
-      message: error.message || "Failed to fetch cities"
+      message: error.message || "Failed to fetch cities",
     });
   }
 };
 
 export const getAllCitiesAdmin = async (req: Request, res: Response) => {
   try {
-    const { searchTerm, cityFilter, stateIdFilter, countryFilter, limit, page, isActive, sortBy, sortOrder } = req.query;
+    const {
+      searchTerm,
+      cityFilter,
+      stateIdFilter,
+      countryFilter,
+      limit,
+      page,
+      isActive,
+      sortBy,
+      sortOrder,
+    } = req.query;
     const activeStatus = isActive === "true" ? true : isActive === "false" ? false : undefined;
 
     const result = await CityService.findCity({

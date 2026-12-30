@@ -36,7 +36,9 @@ export const redisCacheClient = createClient({
     ...(redisUsername && { username: redisUsername }),
     ...(redisPassword && { password: redisPassword }),
 });
-redisCacheClient.on("error", (error) => { console.error("[REDIS CACHE] Client error:", error); });
+redisCacheClient.on("error", (error) => {
+    console.error("[REDIS CACHE] Client error:", error);
+});
 export const ensureRedisCacheConnection = async () => {
     if (redisCacheClient.isReady) {
         return true;
@@ -50,7 +52,12 @@ export const ensureRedisCacheConnection = async () => {
             return false;
         }
     }
-    connectPromise = redisCacheClient.connect().then(() => undefined).finally(() => { connectPromise = null; });
+    connectPromise = redisCacheClient
+        .connect()
+        .then(() => undefined)
+        .finally(() => {
+        connectPromise = null;
+    });
     try {
         await connectPromise;
         return redisCacheClient.isReady;

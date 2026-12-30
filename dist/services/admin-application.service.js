@@ -8,26 +8,21 @@ import { Role } from "../types/rbac.js";
 import { generateUniqueCode } from "../utils/generateUniqueCode.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 export class AdminApplicationService {
     static async submit(input) {
         const email = input.email.trim().toLowerCase();
         const phoneNumber = input.phoneNumber?.trim();
         const existingAdmin = await User.exists({
             role: Role.ADMIN,
-            $or: [
-                { email },
-                ...(phoneNumber ? [{ phoneNumber }] : []),
-            ],
+            $or: [{ email }, ...(phoneNumber ? [{ phoneNumber }] : [])],
         });
         if (existingAdmin) {
             throw new Error("Account already exists");
         }
         const existingApplication = await AdminApplication.exists({
             status: "PENDING",
-            $or: [
-                { email },
-                ...(phoneNumber ? [{ phoneNumber }] : []),
-            ],
+            $or: [{ email }, ...(phoneNumber ? [{ phoneNumber }] : [])],
         });
         if (existingApplication) {
             throw new Error("Application already pending");
@@ -47,11 +42,71 @@ export class AdminApplicationService {
             status: application.status,
         };
     }
-    static async list(status = "PENDING") {
-        return AdminApplication.find({ status })
-            .select("-passwordHash")
-            .sort({ createdAt: -1 })
-            .lean();
+    static async list(status = "PENDING", options = {}) {
+        const { page = 1, limit = 17, searchTerm = "" } = options;
+        if (!["PENDING", "APPROVED", "REJECTED"].includes(status)) {
+            throw new Error("Invalid application status");
+        }
+        const safePage = Number.isSafeInteger(page) && page > 0 && page <= 1000000 ? page : 1;
+        const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 17;
+        const skip = (safePage - 1) * safeLimit;
+        // Mandatory application status filter.
+        const filter = {
+            status,
+        };
+        // Server-side search.
+        const term = searchTerm.trim();
+        if (term.length > 100) {
+            throw new Error("searchTerm cannot exceed 100 characters");
+        }
+        if (term) {
+            const regex = new RegExp(escapeRegex(term), "i");
+            const conditions = [
+                { fullName: regex },
+                { email: regex },
+                { phoneNumber: regex },
+            ];
+            // Exact application ID search.
+            if (/^[a-fA-F0-9]{24}$/.test(term)) {
+                conditions.push({
+                    _id: new Types.ObjectId(term),
+                });
+            }
+            // Preserve partial application ID search.
+            else if (/^[a-fA-F0-9]{1,23}$/.test(term)) {
+                conditions.push({
+                    $expr: {
+                        $regexMatch: {
+                            input: {
+                                $toString: "$_id",
+                            },
+                            regex: escapeRegex(term),
+                            options: "i",
+                        },
+                    },
+                });
+            }
+            filter.$or = conditions;
+        }
+        const [data, total] = await Promise.all([
+            AdminApplication.find(filter)
+                .select("-passwordHash")
+                .sort({
+                createdAt: -1,
+                _id: -1,
+            })
+                .skip(skip)
+                .limit(safeLimit)
+                .lean(),
+            AdminApplication.countDocuments(filter),
+        ]);
+        return {
+            data,
+            total,
+            currentPage: safePage,
+            limit: safeLimit,
+            totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+        };
     }
     static async decide(applicationId, adminId, decision) {
         if (!Types.ObjectId.isValid(applicationId) || !Types.ObjectId.isValid(adminId)) {
@@ -72,9 +127,7 @@ export class AdminApplicationService {
                     role: Role.ADMIN,
                     $or: [
                         { email: application.email },
-                        ...(application.phoneNumber
-                            ? [{ phoneNumber: application.phoneNumber }]
-                            : []),
+                        ...(application.phoneNumber ? [{ phoneNumber: application.phoneNumber }] : []),
                     ],
                 }).session(session);
                 if (existing) {
@@ -101,9 +154,7 @@ export class AdminApplicationService {
                         isOtpVerified: true,
                         isComplete: true,
                         isActive: true,
-                        userReference: `GX-${counter.seq
-                            .toString()
-                            .padStart(4, "0")}`,
+                        userReference: `GX-${counter.seq.toString().padStart(4, "0")}`,
                         referralCode: `REF-${generateUniqueCode()}`,
                     },
                 ], { session });

@@ -24,13 +24,13 @@ export const getMyWallet = async (req, res) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Authenticated user not found"
+                message: "Authenticated user not found",
             });
         }
         if (role !== Role.USER && role !== Role.COORDINATOR) {
             return res.status(403).json({
                 success: false,
-                message: "Wallet is only available for USER or COORDINATOR"
+                message: "Wallet is only available for USER or COORDINATOR",
             });
         }
         const data = await WalletService.getMyWallet(userId, role);
@@ -39,7 +39,7 @@ export const getMyWallet = async (req, res) => {
     catch (error) {
         return res.status(getErrorStatus(error.message)).json({
             success: false,
-            message: error.message || "Failed to fetch wallet"
+            message: error.message || "Failed to fetch wallet",
         });
     }
 };
@@ -50,37 +50,40 @@ export const getMyWalletTransactions = async (req, res) => {
         if (!userId) {
             return res.status(401).json({
                 success: false,
-                message: "Authenticated user not found"
+                message: "Authenticated user not found",
             });
         }
         if (role !== Role.USER && role !== Role.COORDINATOR) {
             return res.status(403).json({
                 success: false,
-                message: "Wallet is only available for USER or COORDINATOR"
+                message: "Wallet is only available for USER or COORDINATOR",
             });
         }
-        const { page, limit, type, direction, sortOrder } = req.query;
+        const { page, limit, type, direction, sortOrder, searchTerm } = req.query;
         const parsedPage = parsePositiveInteger(page, 1);
         const parsedLimit = parsePositiveInteger(limit, 20, 100);
         const result = await WalletService.getMyTransactions(userId, role, {
             page: parsedPage,
             limit: parsedLimit,
+            ...(typeof searchTerm === "string" && searchTerm.trim()
+                ? { searchTerm: searchTerm.trim() }
+                : {}),
             ...(typeof type === "string" && type.trim() ? { type: type.trim() } : {}),
             ...(typeof direction === "string" && direction.trim() ? { direction: direction.trim() } : {}),
-            sortOrder: sortOrder || "desc"
+            sortOrder: sortOrder || "desc",
         });
         return res.status(200).json({
             success: true,
             data: result.data,
             total: result.total,
             currentPage: result.page,
-            totalPages: result.totalPages
+            totalPages: result.totalPages,
         });
     }
     catch (error) {
         return res.status(getErrorStatus(error.message)).json({
             success: false,
-            message: error.message || "Failed to fetch wallet transactions"
+            message: error.message || "Failed to fetch wallet transactions",
         });
     }
 };

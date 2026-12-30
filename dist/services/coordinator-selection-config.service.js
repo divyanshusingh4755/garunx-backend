@@ -1,4 +1,4 @@
-import { CoordinatorSelectionConfig } from "../models/coordinator-selection-config.model.js";
+import { CoordinatorSelectionConfig, } from "../models/coordinator-selection-config.model.js";
 const DEFAULT_SETTINGS = {
     matchCaste: false,
     matchGotra: false,
@@ -10,7 +10,10 @@ const DEFAULT_SETTINGS = {
 };
 export class CoordinatorSelectionConfigService {
     static async getEffectiveConfig() {
-        const config = await CoordinatorSelectionConfig.findOne({ key: "DEFAULT", isActive: true }).lean();
+        const config = await CoordinatorSelectionConfig.findOne({
+            key: "DEFAULT",
+            isActive: true,
+        }).lean();
         // Important: Booking flow must continue working even before admin creates the first config.
         if (!config) {
             return DEFAULT_SETTINGS;
@@ -28,7 +31,13 @@ export class CoordinatorSelectionConfigService {
     static async getAdminConfig() {
         const config = await CoordinatorSelectionConfig.findOne({ key: "DEFAULT" }).lean();
         if (!config) {
-            return { key: "DEFAULT", ...DEFAULT_SETTINGS, isActive: true, createdAt: null, updatedAt: null };
+            return {
+                key: "DEFAULT",
+                ...DEFAULT_SETTINGS,
+                isActive: true,
+                createdAt: null,
+                updatedAt: null,
+            };
         }
         return config;
     }

@@ -8,7 +8,10 @@ export class SocialAuthError extends Error {
 }
 const client = new OAuth2Client();
 export async function verifyGoogleIdentity(idToken) {
-    const audiences = (process.env.GOOGLE_OAUTH_CLIENT_IDS ?? "").split(",").map(v => v.trim()).filter(Boolean);
+    const audiences = (process.env.GOOGLE_OAUTH_CLIENT_IDS ?? "")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean);
     if (!audiences.length)
         throw new SocialAuthError("Google sign-in is not configured.", 503);
     const ticket = await client.verifyIdToken({ idToken, audience: audiences }).catch(() => {

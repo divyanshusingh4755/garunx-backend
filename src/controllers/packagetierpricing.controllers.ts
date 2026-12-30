@@ -3,13 +3,31 @@ import { PackageTierPricingService } from "../services/packagetierpricing.servic
 import { HttpError } from "../utils/httpError.js";
 
 const getStatusCode = (error: unknown): number => {
-  if (error instanceof HttpError) { return error.statusCode; }
-  if (typeof error === "object" && error !== null && "name" in error && (error as { name?: unknown; }).name === "ValidationError") { return 400; }
-  if (typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown; }).code === 11000) { return 409; }
+  if (error instanceof HttpError) {
+    return error.statusCode;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name?: unknown }).name === "ValidationError"
+  ) {
+    return 400;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === 11000
+  ) {
+    return 409;
+  }
   return 500;
 };
 
-const getErrorMessage = (error: unknown, fallback: string): string => { return error instanceof Error ? error.message : fallback; };
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  return error instanceof Error ? error.message : fallback;
+};
 
 export const bulkUpsertPackageTierPricing = async (req: Request, res: Response) => {
   try {
@@ -23,11 +41,14 @@ export const bulkUpsertPackageTierPricing = async (req: Request, res: Response) 
   }
 };
 
-
 export const resolvePackagePricing = async (req: Request, res: Response) => {
   try {
-    const { packageId, tierId, locationId } = req.query
-    const data = await PackageTierPricingService.resolvePricing(packageId as string, tierId as string, locationId as string);
+    const { packageId, tierId, locationId } = req.query;
+    const data = await PackageTierPricingService.resolvePricing(
+      packageId as string,
+      tierId as string,
+      locationId as string,
+    );
 
     return res.status(200).json({
       success: true,

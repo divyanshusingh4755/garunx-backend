@@ -2,14 +2,20 @@ import type { Request, Response } from "express";
 import { TierService } from "../services/tier.service.js";
 
 const getErrorStatus = (message: string) => {
-  if (message === "Tier not found") { return 404; }
-  if (message.includes("already exists") || message.includes("duplicate")) { return 409; }
+  if (message === "Tier not found") {
+    return 404;
+  }
+  if (message.includes("already exists") || message.includes("duplicate")) {
+    return 409;
+  }
   return 400;
 };
 
 const parsePositiveInteger = (value: unknown, fallback: number, maximum?: number) => {
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) { return fallback; }
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return fallback;
+  }
   return maximum ? Math.min(parsed, maximum) : parsed;
 };
 
@@ -94,7 +100,12 @@ export const getAllTier = async (req: Request, res: Response) => {
     const parsedLimit = parsePositiveInteger(limit, 40, 100);
     const parsedPage = parsePositiveInteger(page, 1);
 
-    const { data, total, page: currentPage, totalPages } = await TierService.findTiers(
+    const {
+      data,
+      total,
+      page: currentPage,
+      totalPages,
+    } = await TierService.findTiers(
       parsedLimit,
       parsedPage,
       (sortBy as string) || "createdAt",
@@ -125,7 +136,12 @@ export const getAllTierAdmin = async (req: Request, res: Response) => {
     const parsedPage = parsePositiveInteger(page, 1);
     const activeStatus = isActive === "true" ? true : isActive === "false" ? false : undefined;
 
-    const { data, total, page: currentPage, totalPages } = await TierService.findTiers(
+    const {
+      data,
+      total,
+      page: currentPage,
+      totalPages,
+    } = await TierService.findTiers(
       parsedLimit,
       parsedPage,
       (sortBy as string) || "createdAt",
@@ -149,7 +165,7 @@ export const getAllTierAdmin = async (req: Request, res: Response) => {
   }
 };
 
-export const exportTiersCsv = async (req: Request, res: Response,) => {
+export const exportTiersCsv = async (req: Request, res: Response) => {
   try {
     const { tierIds }: { tierIds: string[] } = req.body;
 
@@ -170,7 +186,7 @@ export const exportTiersCsv = async (req: Request, res: Response,) => {
 
     return res.status(400).json({
       success: false,
-      message: error.message || "Failed to export tiers"
+      message: error.message || "Failed to export tiers",
     });
   }
 };

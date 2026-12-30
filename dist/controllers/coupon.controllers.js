@@ -11,7 +11,7 @@ const getErrorStatus = (error) => {
 };
 export const createCoupon = async (req, res) => {
     try {
-        const { name, couponCode, applicableOn, services, packages, assignedUserId, discount, discountType, usageLimit, validFrom, validTill, minOrderAmount, maxDiscountAmount, isFirstOrderOnly } = req.body;
+        const { name, couponCode, applicableOn, services, packages, assignedUserId, discount, discountType, usageLimit, validFrom, validTill, minOrderAmount, maxDiscountAmount, isFirstOrderOnly, } = req.body;
         const couponData = {
             name,
             couponCode,
@@ -54,7 +54,20 @@ export const updateCoupon = async (req, res) => {
     try {
         const { id } = req.params;
         const updateData = {};
-        const directFields = ["name", "couponCode", "applicableOn", "services", "packages", "assignedUserId", "discount", "discountType", "usageLimit", "minOrderAmount", "maxDiscountAmount", "isFirstOrderOnly"];
+        const directFields = [
+            "name",
+            "couponCode",
+            "applicableOn",
+            "services",
+            "packages",
+            "assignedUserId",
+            "discount",
+            "discountType",
+            "usageLimit",
+            "minOrderAmount",
+            "maxDiscountAmount",
+            "isFirstOrderOnly",
+        ];
         for (const field of directFields) {
             if (Object.prototype.hasOwnProperty.call(req.body, field)) {
                 Object.assign(updateData, { [field]: req.body[field] });
@@ -161,7 +174,9 @@ export const getAllCoupons = async (req, res) => {
         const { searchTerm, isActive, assignedUserId, applicableOn, limit, page, sortBy, sortOrder } = req.query;
         const parsedLimit = typeof limit === "number" ? limit : Number(limit);
         const parsedPage = typeof page === "number" ? page : Number(page);
-        const result = await CouponService.findCoupons(typeof searchTerm === "string" ? searchTerm : undefined, Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20, Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1, isActive === "true" ? true : isActive === "false" ? false : undefined, typeof assignedUserId === "string" ? assignedUserId : undefined, typeof applicableOn === "string" || Array.isArray(applicableOn) ? applicableOn : undefined, typeof sortBy === "string" ? sortBy : "createdAt", sortOrder === "asc" ? "asc" : "desc");
+        const result = await CouponService.findCoupons(typeof searchTerm === "string" ? searchTerm : undefined, Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20, Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1, isActive === "true" ? true : isActive === "false" ? false : undefined, typeof assignedUserId === "string" ? assignedUserId : undefined, typeof applicableOn === "string" || Array.isArray(applicableOn)
+            ? applicableOn
+            : undefined, typeof sortBy === "string" ? sortBy : "createdAt", sortOrder === "asc" ? "asc" : "desc");
         return res.status(200).json({
             success: true,
             ...result,
@@ -183,12 +198,22 @@ export const getAvailableCoupons = async (req, res) => {
                 message: "Unauthorized access",
             });
         }
-        const { serviceId, packageId, amount } = req.query;
+        const { serviceId, packageId, amount, searchTerm } = req.query;
+        const normalizedSearchTerm = typeof searchTerm === "string" ? searchTerm.trim() : "";
         const coupons = await CouponService.getAvailableCoupons({
             userId,
-            ...(typeof serviceId === "string" && { serviceId }),
-            ...(typeof packageId === "string" && { packageId }),
-            ...(amount !== undefined && { orderAmount: Number(amount) }),
+            ...(typeof serviceId === "string" && {
+                serviceId,
+            }),
+            ...(typeof packageId === "string" && {
+                packageId,
+            }),
+            ...(amount !== undefined && {
+                orderAmount: Number(amount),
+            }),
+            ...(normalizedSearchTerm && {
+                searchTerm: normalizedSearchTerm,
+            }),
         });
         return res.status(200).json({
             success: true,

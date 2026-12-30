@@ -8,7 +8,7 @@ export var ChatMessageType;
 const isHttpUrl = (value) => {
     try {
         const parsed = new URL(value);
-        return (parsed.protocol === "http:" || parsed.protocol === "https:");
+        return parsed.protocol === "http:" || parsed.protocol === "https:";
     }
     catch {
         return false;
@@ -93,7 +93,7 @@ chatMessageSchema.pre("validate", function () {
     }
 });
 chatMessageSchema.index({ conversationId: 1, createdAt: -1, _id: -1 });
-chatMessageSchema.index({ conversationId: 1, senderId: 1, clientMessageId: 1 }, { unique: true, });
+chatMessageSchema.index({ conversationId: 1, senderId: 1, clientMessageId: 1 }, { unique: true });
 chatMessageSchema.index({ bookingId: 1, createdAt: -1, _id: -1 });
 export const ChatMessage = model("ChatMessage", chatMessageSchema);
 //# sourceMappingURL=chatmessage.model.js.map

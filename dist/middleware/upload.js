@@ -1,5 +1,10 @@
 import { HttpError } from "../utils/httpError.js";
-const extensions = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf" };
+const extensions = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "application/pdf": ".pdf",
+};
 import { randomUUID } from "node:crypto";
 import multer from "multer";
 import multerS3 from "multer-s3";

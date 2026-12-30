@@ -20,7 +20,12 @@ export interface ResolvedFamilyTreeAccess {
   bookingReference?: string;
 }
 
-export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOwnerId, allowSharedGraph = false }: ResolveTreeOwnerParams): Promise<ResolvedFamilyTreeAccess> => {
+export const resolveFamilyTreeOwnerId = async ({
+  actorId,
+  actorRole,
+  requestedOwnerId,
+  allowSharedGraph = false,
+}: ResolveTreeOwnerParams): Promise<ResolvedFamilyTreeAccess> => {
   if (!Types.ObjectId.isValid(actorId)) {
     throw new Error("Invalid authenticated user ID");
   }
@@ -47,7 +52,11 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
     throw new Error("You are not authorized to manage this family tree");
   }
 
-  const targetUser = await User.findOne({ _id: new Types.ObjectId(requestedOwnerId), isActive: true, role: Role.USER })
+  const targetUser = await User.findOne({
+    _id: new Types.ObjectId(requestedOwnerId),
+    isActive: true,
+    role: Role.USER,
+  })
     .select("_id")
     .lean();
 
@@ -57,13 +66,15 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
 
   const targetUserId = targetUser._id.toString();
 
-  const bookingContext: { bookingId?: string; bookingReference?: string; } = {};
+  const bookingContext: { bookingId?: string; bookingReference?: string } = {};
 
   // Validate Coordinator authorization first.
   if (normalizedActorRole === Role.COORDINATOR) {
     const coordinator = await User.exists({
-      _id: new Types.ObjectId(actorId), role: Role.COORDINATOR,
-      isActive: true, isOtpVerified: true,
+      _id: new Types.ObjectId(actorId),
+      role: Role.COORDINATOR,
+      isActive: true,
+      isOtpVerified: true,
     });
     if (!coordinator) throw new Error("Not authorized: Coordinator account is no longer active");
     const activeBooking = await Booking.findOne({
@@ -71,7 +82,7 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
       isDeleted: false,
       status: "IN_PROGRESS",
       "assignment.status": "ACCEPTED",
-      "assignment.assignedCoordinatorId": new Types.ObjectId(actorId)
+      "assignment.assignedCoordinatorId": new Types.ObjectId(actorId),
     })
       .select("_id bookingReference")
       .sort({ scheduledAt: -1, createdAt: -1 })
@@ -104,12 +115,17 @@ export const resolveFamilyTreeOwnerId = async ({ actorId, actorRole, requestedOw
   }
 
   // Preserve existing Coordinator mutation restrictions.
-  const linkedMember = await FamilyMember.findOne({ linkedUserId: targetUser._id, ownerId: { $ne: targetUser._id } })
+  const linkedMember = await FamilyMember.findOne({
+    linkedUserId: targetUser._id,
+    ownerId: { $ne: targetUser._id },
+  })
     .select("_id")
     .lean();
 
   if (linkedMember) {
-    throw new Error("Not authorized to manage this shared family tree through a joined member booking");
+    throw new Error(
+      "Not authorized to manage this shared family tree through a joined member booking",
+    );
   }
 
   return {

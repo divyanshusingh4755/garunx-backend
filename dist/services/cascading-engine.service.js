@@ -15,7 +15,9 @@ export class ServiceCascadingEngine {
         }
         const session = await mongoose.startSession();
         try {
-            await session.withTransaction(async () => { await this.runInSession(serviceId, session); });
+            await session.withTransaction(async () => {
+                await this.runInSession(serviceId, session);
+            });
         }
         finally {
             await session.endSession();
@@ -121,16 +123,24 @@ export class ServiceCascadingEngine {
             ],
         }, { session });
         // Valid pricing requires a matching ServiceComponent for tier + component.
-        const components = await ServiceComponent.find({ serviceId: service._id }).session(session).select("tierId componentId").lean();
+        const components = await ServiceComponent.find({ serviceId: service._id })
+            .session(session)
+            .select("tierId componentId")
+            .lean();
         const validComponentKeys = new Set(components.map((component) => `${component.tierId.toString()}_${component.componentId.toString()}`));
-        const pricing = await ServicePricing.find({ serviceId: service._id }).session(session).select("_id tierId locationId componentId").lean();
+        const pricing = await ServicePricing.find({ serviceId: service._id })
+            .session(session)
+            .select("_id tierId locationId componentId")
+            .lean();
         const deleteIds = [];
         for (const pricingRow of pricing) {
             const tierId = pricingRow.tierId.toString();
             const locationId = pricingRow.locationId.toString();
             const componentId = pricingRow.componentId.toString();
             const componentKey = `${tierId}_${componentId}`;
-            if (!validTierIds.has(tierId) || !validLocationIds.has(locationId) || !validComponentKeys.has(componentKey)) {
+            if (!validTierIds.has(tierId) ||
+                !validLocationIds.has(locationId) ||
+                !validComponentKeys.has(componentKey)) {
                 deleteIds.push(pricingRow._id);
             }
         }
@@ -148,7 +158,10 @@ export class ServiceCascadingEngine {
         if (service.tiers.length === 0) {
             issues.push("No tiers configured");
         }
-        const componentQuery = ServiceComponent.find({ serviceId: service._id, isRequired: true }).select("tierId componentId isRequired");
+        const componentQuery = ServiceComponent.find({
+            serviceId: service._id,
+            isRequired: true,
+        }).select("tierId componentId isRequired");
         if (session) {
             componentQuery.session(session);
         }
@@ -158,8 +171,13 @@ export class ServiceCascadingEngine {
         }
         // Required components must still exist and be globally active.
         if (requiredComponents.length > 0) {
-            const requiredComponentIds = [...new Set(requiredComponents.map((component) => component.componentId.toString()))];
-            const activeComponentQuery = Component.countDocuments({ _id: { $in: requiredComponentIds }, isActive: true });
+            const requiredComponentIds = [
+                ...new Set(requiredComponents.map((component) => component.componentId.toString())),
+            ];
+            const activeComponentQuery = Component.countDocuments({
+                _id: { $in: requiredComponentIds },
+                isActive: true,
+            });
             if (session) {
                 activeComponentQuery.session(session);
             }
@@ -217,11 +235,19 @@ export class ServiceCascadingEngine {
         return evaluation.isComplete;
     }
     static async computeStartingPrice(service, session) {
-        const requiredComponents = await ServiceComponent.find({ serviceId: service._id, isRequired: true }).session(session).select("tierId componentId").lean();
+        const requiredComponents = await ServiceComponent.find({
+            serviceId: service._id,
+            isRequired: true,
+        })
+            .session(session)
+            .select("tierId componentId")
+            .lean();
         if (requiredComponents.length === 0) {
             return 0;
         }
-        const activeLocationIds = new Set(service.locations.filter((location) => location.isActive).map((location) => location.locationId.toString()));
+        const activeLocationIds = new Set(service.locations
+            .filter((location) => location.isActive)
+            .map((location) => location.locationId.toString()));
         if (activeLocationIds.size === 0) {
             return 0;
         }
@@ -229,7 +255,10 @@ export class ServiceCascadingEngine {
         if (validTierIds.size === 0) {
             return 0;
         }
-        const pricing = await ServicePricing.find({ serviceId: service._id, isActive: true }).session(session).select("tierId locationId componentId price").lean();
+        const pricing = await ServicePricing.find({ serviceId: service._id, isActive: true })
+            .session(session)
+            .select("tierId locationId componentId price")
+            .lean();
         const pricingMap = new Map();
         for (const row of pricing) {
             const tierId = row.tierId.toString();

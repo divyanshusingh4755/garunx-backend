@@ -23,6 +23,8 @@ interface ModerateReviewInput {
 }
 export declare class ReviewService {
     private static invalidateReviewCache;
+    private static normalizeReviewSearch;
+    private static buildReviewSearchFilter;
     private static safePagination;
     private static getSortCriteria;
     private static adjustRatingAggregate;
@@ -76,6 +78,7 @@ export declare class ReviewService {
     }>;
     static getMyReviews(params: {
         userId: string;
+        searchTerm?: string;
         rating?: number;
         direction?: ReviewDirection;
         limit?: number;
@@ -95,6 +98,7 @@ export declare class ReviewService {
     }>;
     static getMyReceivedReviews(params: {
         userId: string;
+        searchTerm?: string;
         rating?: number;
         limit?: number;
         page?: number;
@@ -121,6 +125,7 @@ export declare class ReviewService {
     }>;
     static getCoordinatorReviews(params: {
         coordinatorId: string;
+        searchTerm?: string;
         rating?: number;
         limit?: number;
         page?: number;

@@ -5,7 +5,7 @@ import { familyTreeEmailContent } from "../utils/familyTreeEmail.js";
 import { FINANCIAL_EMAIL_CODES } from "../utils/walletNotificationPolicy.js";
 import { isFinancialEmailEligible } from "./wallet-notification-access.service.js";
 import { Booking } from "../models/booking.model.js";
-import { BOOKING_EMAIL_CODES, isCurrentReminder, receiptParagraphs } from "../utils/bookingEmail.js";
+import { BOOKING_EMAIL_CODES, isCurrentReminder, receiptParagraphs, } from "../utils/bookingEmail.js";
 import { renderEmail } from "../utils/emailLayout.js";
 import { Types } from "mongoose";
 import { Notification } from "../models/notification.model.js";
@@ -20,18 +20,27 @@ import { EmailService } from "../utils/sendEmail.js";
 import { NotificationDeviceService } from "./notification-device.service.js";
 import { NotificationPreferenceService } from "./notification-preference.service.js";
 import { NotificationQueueService } from "./notification-queue.service.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 export class NotificationService {
     static isCategoryEnabled(params) {
         const { category, preferences } = params;
         switch (category) {
-            case "BOOKING": return preferences.categories.booking;
-            case "PAYMENT": return preferences.categories.payment;
-            case "QUERY": return preferences.categories.query;
-            case "REVIEW": return preferences.categories.review;
-            case "PROMOTIONAL": return preferences.categories.promotional;
-            case "APP_UPDATE": return preferences.categories.appUpdate;
-            case "NEW_FEATURE": return preferences.categories.newFeature;
-            case "SYSTEM": return false;
+            case "BOOKING":
+                return preferences.categories.booking;
+            case "PAYMENT":
+                return preferences.categories.payment;
+            case "QUERY":
+                return preferences.categories.query;
+            case "REVIEW":
+                return preferences.categories.review;
+            case "PROMOTIONAL":
+                return preferences.categories.promotional;
+            case "APP_UPDATE":
+                return preferences.categories.appUpdate;
+            case "NEW_FEATURE":
+                return preferences.categories.newFeature;
+            case "SYSTEM":
+                return false;
         }
     }
     static async emitUnreadCount(userId) {
@@ -40,11 +49,16 @@ export class NotificationService {
             return;
         }
         const recipientId = typeof userId === "string" ? new Types.ObjectId(userId) : userId;
-        const unreadCount = await Notification.countDocuments({ recipientId, isRead: false, isDeleted: false, showInApp: true });
+        const unreadCount = await Notification.countDocuments({
+            recipientId,
+            isRead: false,
+            isDeleted: false,
+            showInApp: true,
+        });
         io.to(getUserRoom(recipientId.toString())).emit("notification:unread-count", { unreadCount });
     }
     static async createNotification(params) {
-        const { recipientId, recipientRole, title, message, type, referenceId, dedupeKey, emailRequested = false, pushRequested = false, templateCode, emailSubject, emailBody, pushTitle, pushMessage, showInApp = true } = params;
+        const { recipientId, recipientRole, title, message, type, referenceId, dedupeKey, emailRequested = false, pushRequested = false, templateCode, emailSubject, emailBody, pushTitle, pushMessage, showInApp = true, } = params;
         if (!Types.ObjectId.isValid(recipientId)) {
             throw new Error("Invalid recipient ID");
         }
@@ -79,7 +93,10 @@ export class NotificationService {
         }
         catch (error) {
             if (dedupeKey && error instanceof mongo.MongoServerError && error.code === 11000) {
-                const existingNotification = await Notification.findOne({ recipientId: new Types.ObjectId(recipientId), dedupeKey });
+                const existingNotification = await Notification.findOne({
+                    recipientId: new Types.ObjectId(recipientId),
+                    dedupeKey,
+                });
                 if (existingNotification) {
                     return { notification: existingNotification, created: false };
                 }
@@ -99,7 +116,7 @@ export class NotificationService {
         return { notification, created: true };
     }
     static async getMyNotifications(params) {
-        const { userId, page = 1, limit = 20, isRead, type } = params;
+        const { userId, page = 1, limit = 20, isRead, type, searchTerm } = params;
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
@@ -107,21 +124,50 @@ export class NotificationService {
         const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
         const skip = (safePage - 1) * safeLimit;
         const recipientId = new Types.ObjectId(userId);
-        const query = { recipientId, isDeleted: false, showInApp: true };
+        // Mandatory recipient and visibility scope.
+        const query = {
+            recipientId,
+            isDeleted: false,
+            showInApp: true,
+        };
+        // Existing read/unread filter.
         if (typeof isRead === "boolean") {
             query.isRead = isRead;
         }
+        // Existing notification type filter.
         if (type) {
             query.type = type;
         }
-        const [notifications, total, unreadCount,] = await Promise.all([
-            Notification.find(query).sort({ createdAt: -1 }).skip(skip).limit(safeLimit),
+        // Server-side search.
+        const normalizedSearch = searchTerm?.trim();
+        if (normalizedSearch) {
+            const regex = new RegExp(escapeRegex(normalizedSearch), "i");
+            query.$or = [{ title: regex }, { message: regex }, { type: regex }];
+        }
+        const [notifications, total, unreadCount] = await Promise.all([
+            Notification.find(query)
+                .sort({
+                createdAt: -1,
+                _id: -1,
+            })
+                .skip(skip)
+                .limit(safeLimit),
             Notification.countDocuments(query),
-            Notification.countDocuments({ recipientId, isRead: false, isDeleted: false, showInApp: true }),
+            Notification.countDocuments({
+                recipientId,
+                isRead: false,
+                isDeleted: false,
+                showInApp: true,
+            }),
         ]);
         return {
             notifications,
-            pagination: { page: safePage, limit: safeLimit, total, totalPages: Math.ceil(total / safeLimit) },
+            pagination: {
+                page: safePage,
+                limit: safeLimit,
+                total,
+                totalPages: Math.ceil(total / safeLimit),
+            },
             unreadCount,
         };
     }
@@ -129,7 +175,12 @@ export class NotificationService {
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
-        const unreadCount = await Notification.countDocuments({ recipientId: new Types.ObjectId(userId), isRead: false, isDeleted: false, showInApp: true });
+        const unreadCount = await Notification.countDocuments({
+            recipientId: new Types.ObjectId(userId),
+            isRead: false,
+            isDeleted: false,
+            showInApp: true,
+        });
         return { unreadCount };
     }
     static async markAsRead(params) {
@@ -146,7 +197,10 @@ export class NotificationService {
         }
         const io = getSocketServer();
         if (io && notification.readAt) {
-            io.to(getUserRoom(userId)).emit("notification:read", { notificationId: notification._id.toString(), readAt: notification.readAt.toISOString() });
+            io.to(getUserRoom(userId)).emit("notification:read", {
+                notificationId: notification._id.toString(),
+                readAt: notification.readAt.toISOString(),
+            });
             await this.emitUnreadCount(notification.recipientId);
         }
         return notification;
@@ -178,7 +232,9 @@ export class NotificationService {
         }
         const io = getSocketServer();
         if (io) {
-            io.to(getUserRoom(userId)).emit("notification:deleted", { notificationId: notification._id.toString() });
+            io.to(getUserRoom(userId)).emit("notification:deleted", {
+                notificationId: notification._id.toString(),
+            });
             await this.emitUnreadCount(notification.recipientId);
         }
         return { message: "Notification deleted successfully" };
@@ -189,7 +245,7 @@ export class NotificationService {
             throw new Error("Invalid reference ID");
         }
         // 1. Find active users for selected audience
-        const userQuery = { isActive: true, };
+        const userQuery = { isActive: true };
         if (audience !== "ALL") {
             userQuery.role = audience;
         }
@@ -200,12 +256,14 @@ export class NotificationService {
         // 2. Load notification preferences for all recipients
         const userPreferences = await Promise.all(users.map(async (user) => {
             const preferences = await NotificationPreferenceService.getOrCreatePreferences(user._id.toString());
-            return { user, preferences, };
+            return { user, preferences };
         }));
         // 3. Prepare notifications
-        const notifications = userPreferences.filter(({ preferences }) => {
-            return (preferences.channels.inApp || preferences.channels.push);
-        }).map(({ user, preferences }) => {
+        const notifications = userPreferences
+            .filter(({ preferences }) => {
+            return preferences.channels.inApp || preferences.channels.push;
+        })
+            .map(({ user, preferences }) => {
             const pushEnabled = preferences.channels.push === true;
             const showInApp = preferences.channels.inApp === true;
             return {
@@ -217,13 +275,13 @@ export class NotificationService {
                 showInApp,
                 pushDelivery: {
                     status: pushEnabled ? "PENDING" : "NOT_REQUESTED",
-                    ...(pushEnabled && { title, message, }),
+                    ...(pushEnabled && { title, message }),
                 },
-                ...(referenceId && { referenceId: new Types.ObjectId(referenceId), }),
+                ...(referenceId && { referenceId: new Types.ObjectId(referenceId) }),
             };
         });
         if (!notifications.length) {
-            return { totalRecipients: 0, pushQueued: 0, };
+            return { totalRecipients: 0, pushQueued: 0 };
         }
         // 4. Bulk insert notifications
         const result = await Notification.insertMany(notifications);
@@ -253,13 +311,20 @@ export class NotificationService {
                 }
             }
         }
-        return { totalRecipients: result.length, pushQueued, };
+        return { totalRecipients: result.length, pushQueued };
     }
     static async createFromTemplate(params) {
-        const { recipientId, recipientRole, templateCode, variables = {}, referenceId, dedupeKey, channels = {} } = params;
+        const { recipientId, recipientRole, templateCode, variables = {}, referenceId, dedupeKey, channels = {}, } = params;
         // 1. Render notification template
-        const fixedEmail = familyTreeEmailContent(templateCode) ?? supportEmailContent(templateCode) ?? couponEmailContent(templateCode);
-        const rendered = await NotificationTemplateService.renderTemplate({ templateCode, variables, includeEmail: channels.email === true && !fixedEmail, includePush: channels.push === true });
+        const fixedEmail = familyTreeEmailContent(templateCode) ??
+            supportEmailContent(templateCode) ??
+            couponEmailContent(templateCode);
+        const rendered = await NotificationTemplateService.renderTemplate({
+            templateCode,
+            variables,
+            includeEmail: channels.email === true && !fixedEmail,
+            includePush: channels.push === true,
+        });
         const emailSubject = fixedEmail?.title ?? rendered.emailSubject;
         const emailBody = fixedEmail?.paragraphs.join("\n") ?? rendered.emailBody;
         let showInApp = channels.inApp !== false;
@@ -270,7 +335,10 @@ export class NotificationService {
             const categoryEnabled = this.isCategoryEnabled({ category: rendered.category, preferences });
             if (!categoryEnabled) {
                 return {
-                    notification: null, created: false, skipped: true, skipReason: "CATEGORY_DISABLED",
+                    notification: null,
+                    created: false,
+                    skipped: true,
+                    skipReason: "CATEGORY_DISABLED",
                     delivery: { inApp: false, email: false, push: false },
                 };
             }
@@ -280,10 +348,13 @@ export class NotificationService {
         }
         // Explicit marketing consent is independent of the existing default-enabled categories.
         // Only supported coupon templates may send promotional email; custom marketing templates stay in-app/push.
-        if (effectiveEmail && (rendered.category === "PROMOTIONAL" || PROMOTION_EMAIL_CODES.has(rendered.code))) {
-            effectiveEmail = rendered.category === "PROMOTIONAL" && rendered.preferenceMode === "OPTIONAL" &&
-                PROMOTION_EMAIL_CODES.has(rendered.code) &&
-                await (await import("./promotion-email-access.service.js")).hasPromotionalConsent(recipientId.toString());
+        if (effectiveEmail &&
+            (rendered.category === "PROMOTIONAL" || PROMOTION_EMAIL_CODES.has(rendered.code))) {
+            effectiveEmail =
+                rendered.category === "PROMOTIONAL" &&
+                    rendered.preferenceMode === "OPTIONAL" &&
+                    PROMOTION_EMAIL_CODES.has(rendered.code) &&
+                    (await (await import("./promotion-email-access.service.js")).hasPromotionalConsent(recipientId.toString()));
         }
         if (!showInApp && !effectiveEmail && !effectivePush) {
             return {
@@ -403,20 +474,23 @@ export class NotificationService {
         const code = notification.templateCode ?? "";
         const isBookingEmail = BOOKING_EMAIL_CODES.has(code);
         const isFinancialEmail = FINANCIAL_EMAIL_CODES.has(code);
-        if (isFinancialEmail && (user.role !== notification.recipientRole ||
-            !await isFinancialEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole))) {
+        if (isFinancialEmail &&
+            (user.role !== notification.recipientRole ||
+                !(await isFinancialEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole)))) {
             await this.markEmailDeliveryFailed(notificationId, new Error("Financial email skipped: recipient or transaction state no longer eligible"));
             return { skipped: true, reason: "FINANCIAL_EMAIL_OUTDATED" };
         }
         const researchEmail = researchEmailTemplate(code);
-        if (researchEmail && (user.role !== notification.recipientRole ||
-            !await (await import("./family-research-email-access.service.js")).isResearchEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole, user.email))) {
+        if (researchEmail &&
+            (user.role !== notification.recipientRole ||
+                !(await (await import("./family-research-email-access.service.js")).isResearchEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole, user.email)))) {
             await this.markEmailDeliveryFailed(notificationId, new Error("Research email skipped: recipient or request no longer eligible"));
             return { skipped: true, reason: "RESEARCH_EMAIL_OUTDATED" };
         }
         const familyEmail = familyTreeEmailContent(code);
-        if (familyEmail && (user.role !== notification.recipientRole ||
-            !await (await import("./family-tree-notification-access.service.js")).isFamilyTreeEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), user.email, notification.recipientRole))) {
+        if (familyEmail &&
+            (user.role !== notification.recipientRole ||
+                !(await (await import("./family-tree-notification-access.service.js")).isFamilyTreeEmailEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), user.email, notification.recipientRole)))) {
             await this.markEmailDeliveryFailed(notificationId, new Error("Family tree email skipped: recipient or request no longer eligible"));
             return { skipped: true, reason: "FAMILY_TREE_EMAIL_OUTDATED" };
         }
@@ -438,17 +512,29 @@ export class NotificationService {
         }
         const safeEmail = familyEmail ?? supportEmail ?? promotionEmail;
         const paragraphs = safeEmail?.paragraphs ?? body.split(/\r?\n/).filter(Boolean);
-        if (isBookingEmail && (code === "BOOKING_CONFIRMED" || code === "COORDINATOR_BOOKING_ASSIGNED" || code.endsWith("_REMINDER"))) {
+        if (isBookingEmail &&
+            (code === "BOOKING_CONFIRMED" ||
+                code === "COORDINATOR_BOOKING_ASSIGNED" ||
+                code.endsWith("_REMINDER"))) {
             // Only select fields needed for the receipt/reminder. Never load beneficiary credentials or gateway secrets.
-            const booking = notification.referenceId ? await Booking.findOne({ _id: notification.referenceId, isDeleted: false })
-                .select("userId bookingReference status scheduledAt paymentExpiresAt payment.status payment.amountPaid payment.currency payment.paidAt assignment.assignedCoordinatorId").lean() : null;
+            const booking = notification.referenceId
+                ? await Booking.findOne({ _id: notification.referenceId, isDeleted: false })
+                    .select("userId bookingReference status scheduledAt paymentExpiresAt payment.status payment.amountPaid payment.currency payment.paidAt assignment.assignedCoordinatorId")
+                    .lean()
+                : null;
             const recipientId = notification.recipientId.toString();
             const coordinatorMessage = code === "COORDINATOR_BOOKING_24_HOUR_REMINDER" || code === "COORDINATOR_BOOKING_ASSIGNED";
-            const ownsBooking = booking && (coordinatorMessage
-                ? notification.recipientRole === Role.COORDINATOR && booking.assignment?.assignedCoordinatorId?.toString() === recipientId
-                : notification.recipientRole === Role.USER && booking.userId?.toString() === recipientId);
+            const ownsBooking = booking &&
+                (coordinatorMessage
+                    ? notification.recipientRole === Role.COORDINATOR &&
+                        booking.assignment?.assignedCoordinatorId?.toString() === recipientId
+                    : notification.recipientRole === Role.USER && booking.userId?.toString() === recipientId);
             const expectedTime = Number(notification.dedupeKey?.split(":").at(-1));
-            if (!booking || !ownsBooking || (code === "COORDINATOR_BOOKING_ASSIGNED" && booking.status !== "ASSIGNED") || (code.endsWith("_REMINDER") && !isCurrentReminder(code, booking.status, booking.payment.status, code === "PAYMENT_EXPIRY_REMINDER" ? booking.paymentExpiresAt : booking.scheduledAt, expectedTime))) {
+            if (!booking ||
+                !ownsBooking ||
+                (code === "COORDINATOR_BOOKING_ASSIGNED" && booking.status !== "ASSIGNED") ||
+                (code.endsWith("_REMINDER") &&
+                    !isCurrentReminder(code, booking.status, booking.payment.status, code === "PAYMENT_EXPIRY_REMINDER" ? booking.paymentExpiresAt : booking.scheduledAt, expectedTime))) {
                 // Existing FAILED state is reused to show the reason in the admin UI; a manual retry checks freshness again.
                 await this.markEmailDeliveryFailed(notificationId, new Error("Booking email skipped: booking no longer eligible or reminder outdated"));
                 return { skipped: true, reason: "BOOKING_EMAIL_OUTDATED" };
@@ -467,7 +553,17 @@ export class NotificationService {
             },
         });
         // IMPORTANT: Do NOT swallow provider errors here. If sendEmail throws, let it reach the BullMQ worker so BullMQ can retry.
-        const result = await EmailService.sendEmail({ to: user.email, subject: safeEmail?.title ?? subject, ...((code.startsWith("AUTH_") || isBookingEmail || isFinancialEmail || safeEmail || researchEmail) ? renderEmail({ title: safeEmail?.title ?? subject, paragraphs }) : { html: body }) });
+        const result = await EmailService.sendEmail({
+            to: user.email,
+            subject: safeEmail?.title ?? subject,
+            ...(code.startsWith("AUTH_") ||
+                isBookingEmail ||
+                isFinancialEmail ||
+                safeEmail ||
+                researchEmail
+                ? renderEmail({ title: safeEmail?.title ?? subject, paragraphs })
+                : { html: body }),
+        });
         await Notification.updateOne({ _id: notification._id }, {
             $set: {
                 "emailDelivery.status": "SENT",
@@ -538,7 +634,11 @@ export class NotificationService {
                     "pushDelivery.skippedAt": new Date(),
                     "pushDelivery.skipReason": "NO_ACTIVE_DEVICES",
                 },
-                $unset: { "pushDelivery.sentAt": "", "pushDelivery.failedAt": "", "pushDelivery.error": "" },
+                $unset: {
+                    "pushDelivery.sentAt": "",
+                    "pushDelivery.failedAt": "",
+                    "pushDelivery.error": "",
+                },
             });
             return { skipped: true, reason: "NO_ACTIVE_DEVICES" };
         }
@@ -624,9 +724,26 @@ export class NotificationService {
             "Promotional email skipped: consent or coupon no longer eligible",
             "Booking email skipped: booking no longer eligible or reminder outdated",
         ]);
-        const code = message.startsWith("Email delivery failed: ") ? message.slice("Email delivery failed: ".length) : "";
-        const errorMessage = allowed.has(message) || ["SMTP_CONFIG", "SMTP_AUTH", "SMTP_NETWORK", "SMTP_TEMPORARY", "SMTP_REJECTED", "SMTP_UNKNOWN", "INVALID_INPUT", "PROCESSING_FAILED", "DELIVERY_BUSY", "STALE_OR_INELIGIBLE", "ALREADY_ACCEPTED", "ACCEPTANCE_UNCERTAIN"].includes(code)
-            ? message : "Failed to send email";
+        const code = message.startsWith("Email delivery failed: ")
+            ? message.slice("Email delivery failed: ".length)
+            : "";
+        const errorMessage = allowed.has(message) ||
+            [
+                "SMTP_CONFIG",
+                "SMTP_AUTH",
+                "SMTP_NETWORK",
+                "SMTP_TEMPORARY",
+                "SMTP_REJECTED",
+                "SMTP_UNKNOWN",
+                "INVALID_INPUT",
+                "PROCESSING_FAILED",
+                "DELIVERY_BUSY",
+                "STALE_OR_INELIGIBLE",
+                "ALREADY_ACCEPTED",
+                "ACCEPTANCE_UNCERTAIN",
+            ].includes(code)
+            ? message
+            : "Failed to send email";
         await Notification.updateOne({ _id: notificationId, "emailDelivery.status": { $nin: ["SENT", "NOT_REQUESTED"] } }, {
             $set: {
                 "emailDelivery.status": "FAILED",
@@ -636,8 +753,14 @@ export class NotificationService {
         });
     }
     static async markPushDeliveryFailed(notificationId, error) {
-        const errorMessage = error instanceof Error && error.message === "Push delivery failed for all active devices" ? error.message : "Failed to send push notification";
-        await Notification.updateOne({ _id: notificationId, isDeleted: false, "pushDelivery.status": { $in: ["PENDING", "RETRYING"] } }, {
+        const errorMessage = error instanceof Error && error.message === "Push delivery failed for all active devices"
+            ? error.message
+            : "Failed to send push notification";
+        await Notification.updateOne({
+            _id: notificationId,
+            isDeleted: false,
+            "pushDelivery.status": { $in: ["PENDING", "RETRYING"] },
+        }, {
             $set: {
                 "pushDelivery.status": "FAILED",
                 "pushDelivery.failedAt": new Date(),
@@ -691,12 +814,14 @@ export class NotificationService {
         }
         // Partial delivery cannot be retried safely without per-device receipts.
         const notification = await Notification.findOneAndUpdate({
-            _id: notificationId, isDeleted: false, "pushDelivery.status": "FAILED",
+            _id: notificationId,
+            isDeleted: false,
+            "pushDelivery.status": "FAILED",
             "pushDelivery.title": { $exists: true, $nin: [null, ""] },
-            "pushDelivery.message": { $exists: true, $nin: [null, ""] }
+            "pushDelivery.message": { $exists: true, $nin: [null, ""] },
         }, {
             $set: { "pushDelivery.status": "RETRYING" },
-            $unset: { "pushDelivery.failedAt": "", "pushDelivery.error": "" }
+            $unset: { "pushDelivery.failedAt": "", "pushDelivery.error": "" },
         }, { new: true });
         if (!notification) {
             throw new Error("Only failed push notifications with valid content can be retried");
@@ -708,9 +833,10 @@ export class NotificationService {
         catch {
             await Notification.updateOne({ _id: notification._id, "pushDelivery.status": "RETRYING" }, {
                 $set: {
-                    "pushDelivery.status": "FAILED", "pushDelivery.failedAt": new Date(),
-                    "pushDelivery.error": "Failed to queue push retry"
-                }
+                    "pushDelivery.status": "FAILED",
+                    "pushDelivery.failedAt": new Date(),
+                    "pushDelivery.error": "Failed to queue push retry",
+                },
             });
             throw new Error("Failed to queue push retry");
         }

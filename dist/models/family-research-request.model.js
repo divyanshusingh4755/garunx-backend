@@ -252,10 +252,7 @@ familyResearchRequestSchema.index({
     unique: true,
     partialFilterExpression: {
         status: {
-            $in: [
-                "PENDING_PAYMENT",
-                "IN_PROGRESS",
-            ],
+            $in: ["PENDING_PAYMENT", "IN_PROGRESS"],
         },
     },
 });

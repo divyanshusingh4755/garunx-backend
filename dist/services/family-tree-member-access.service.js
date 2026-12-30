@@ -6,7 +6,8 @@ export class FamilyTreeMemberAccessService {
         if (this.isJoinedUser(context))
             return false;
         const role = context.actorRole.trim().toUpperCase();
-        return ((role === "ADMIN" && context.source === "ADMIN_MANUAL") || (role === "COORDINATOR" && context.source === "COORDINATOR_BOOKING"));
+        return ((role === "ADMIN" && context.source === "ADMIN_MANUAL") ||
+            (role === "COORDINATOR" && context.source === "COORDINATOR_BOOKING"));
     }
     static async getLinkedMember(context, session) {
         const member = await FamilyMember.findOne({
@@ -48,7 +49,8 @@ export class FamilyTreeMemberAccessService {
             throw new Error("Not authorized to modify another user's linked member");
         }
         // Existing spouse directly connected to SELF.
-        const isSpouse = self.spouseIds.some((id) => id.equals(target._id)) && target.spouseIds.some((id) => id.equals(self._id));
+        const isSpouse = self.spouseIds.some((id) => id.equals(target._id)) &&
+            target.spouseIds.some((id) => id.equals(self._id));
         if (isSpouse) {
             return;
         }
@@ -103,23 +105,20 @@ export class FamilyTreeMemberAccessService {
         const hasDescendants = await FamilyMember.exists({
             ownerId: self.ownerId,
             isDeleted: false,
-            $or: [
-                { fatherId: target._id },
-                { motherId: target._id },
-            ],
+            $or: [{ fatherId: target._id }, { motherId: target._id }],
         }).session(session);
         if (hasDescendants) {
             throw new Error("Cannot delete a member with surviving descendants");
         }
         // A spouse may only be connected to the linked SELF. A child must not have spouse relationships.
-        const hasRestrictedSpouseLinks = target.spouseIds.some((spouseId) => { return (!isOwnSpouse || !spouseId.equals(self._id)); });
+        const hasRestrictedSpouseLinks = target.spouseIds.some((spouseId) => {
+            return !isOwnSpouse || !spouseId.equals(self._id);
+        });
         const incomingSpouseFilter = {
             ownerId: self.ownerId,
             isDeleted: false,
             spouseIds: target._id,
-            ...(isOwnSpouse
-                ? { _id: { $ne: self._id } }
-                : {}),
+            ...(isOwnSpouse ? { _id: { $ne: self._id } } : {}),
         };
         const hasRestrictedIncomingSpouseLinks = await FamilyMember.exists(incomingSpouseFilter).session(session);
         if (hasRestrictedSpouseLinks || hasRestrictedIncomingSpouseLinks) {
@@ -131,15 +130,16 @@ export class FamilyTreeMemberAccessService {
         }
     }
     static isJoinedUser(context) {
-        return (context.source === "CUSTOMER_SELF" ||
+        return ((context.source === "CUSTOMER_SELF" ||
             (context.source === "COORDINATOR_BOOKING" && Boolean(context.delegatedCustomerId))) &&
-            (context.delegatedCustomerId ?? context.actorId) !== context.ownerId;
+            (context.delegatedCustomerId ?? context.actorId) !== context.ownerId);
     }
     static isDirectSpouse(self, target) {
-        return (self.spouseIds.some((id) => id.equals(target._id)) && target.spouseIds.some((id) => id.equals(self._id)));
+        return (self.spouseIds.some((id) => id.equals(target._id)) &&
+            target.spouseIds.some((id) => id.equals(self._id)));
     }
     static isDirectChild(self, target) {
-        return (Boolean(target.fatherId?.equals(self._id)) || Boolean(target.motherId?.equals(self._id)));
+        return Boolean(target.fatherId?.equals(self._id)) || Boolean(target.motherId?.equals(self._id));
     }
     static async assertCanManageRelationship(context, familyMember, relatedMember, relationship, operation, session) {
         // Preserve owner, admin and coordinator authorization.
@@ -241,7 +241,8 @@ export class FamilyTreeMemberAccessService {
         }
         const isOwnChild = Boolean(target.fatherId?.equals(self._id)) || Boolean(target.motherId?.equals(self._id));
         // Verify preserved reciprocal spouse references.
-        const isOwnSpouse = self.spouseIds.some((id) => id.equals(target._id)) && target.spouseIds.some((id) => id.equals(self._id));
+        const isOwnSpouse = self.spouseIds.some((id) => id.equals(target._id)) &&
+            target.spouseIds.some((id) => id.equals(self._id));
         // Only own spouse or direct children.
         if (!isOwnChild && !isOwnSpouse) {
             throw new Error("Not authorized to restore members outside your permitted branch");

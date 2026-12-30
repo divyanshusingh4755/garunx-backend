@@ -12,7 +12,9 @@ const createHttpError = (message, statusCode) => {
 };
 export class SubServiceComponentService {
     static async invalidateSubServiceComponentCache(subServiceComponentId) {
-        const operations = [RedisCacheService.deleteByPattern(CacheKeys.subServiceComponentListPattern())];
+        const operations = [
+            RedisCacheService.deleteByPattern(CacheKeys.subServiceComponentListPattern()),
+        ];
         if (subServiceComponentId) {
             operations.push(RedisCacheService.delete(CacheKeys.subServiceComponentDetail(subServiceComponentId)));
         }
@@ -33,7 +35,12 @@ export class SubServiceComponentService {
         if (!filterValue?.trim()) {
             return undefined;
         }
-        const values = filterValue.split(",").map((value) => value.trim()).filter(Boolean).filter((value) => Types.ObjectId.isValid(value)).map((value) => new Types.ObjectId(value));
+        const values = filterValue
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean)
+            .filter((value) => Types.ObjectId.isValid(value))
+            .map((value) => new Types.ObjectId(value));
         return values.length > 0 ? { $in: values } : undefined;
     }
     static async createSubServiceComponent(payload) {
@@ -58,12 +65,15 @@ export class SubServiceComponentService {
         return subServiceComponent;
     }
     static async findSubServiceComponents(params) {
-        const { searchTerm, serviceId, limit = 40, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { searchTerm, serviceId, limit = 40, page = 1, isActive, sortBy = "createdAt", sortOrder = "desc", } = params;
         const safeLimit = Math.min(Math.max(limit, 1), 100);
         const safePage = Math.max(page, 1);
         // Validate every supplied service ID before generating a cache key.
         if (serviceId?.trim()) {
-            const serviceIds = serviceId.split(",").map((value) => value.trim()).filter(Boolean);
+            const serviceIds = serviceId
+                .split(",")
+                .map((value) => value.trim())
+                .filter(Boolean);
             const hasInvalidId = serviceIds.some((id) => !Types.ObjectId.isValid(id));
             if (hasInvalidId) {
                 throw createHttpError("Invalid service ID", 400);
@@ -72,8 +82,20 @@ export class SubServiceComponentService {
         const term = searchTerm?.trim();
         const isTextSearch = Boolean(term && term.length > 4);
         const allowedSortFields = new Set(["name", "createdAt", "updatedAt", "isActive"]);
-        const safeSortBy = isTextSearch && sortBy === "relevance" ? "relevance" : allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.subServiceComponentList({ searchTerm: term, serviceId, limit: safeLimit, page: safePage, isActive, sortBy: safeSortBy, sortOrder });
+        const safeSortBy = isTextSearch && sortBy === "relevance"
+            ? "relevance"
+            : allowedSortFields.has(sortBy)
+                ? sortBy
+                : "createdAt";
+        const cacheKey = CacheKeys.subServiceComponentList({
+            searchTerm: term,
+            serviceId,
+            limit: safeLimit,
+            page: safePage,
+            isActive,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.SUB_SERVICE_COMPONENT_LIST,
@@ -108,11 +130,19 @@ export class SubServiceComponentService {
                     }
                 }
                 const [data, total] = await Promise.all([
-                    SubServiceComponent.find(query, projection).populate("serviceId", "name serviceReference isActive").sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
-                    SubServiceComponent.countDocuments(query)
+                    SubServiceComponent.find(query, projection)
+                        .populate("serviceId", "name serviceReference isActive")
+                        .sort(sortCriteria)
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean(),
+                    SubServiceComponent.countDocuments(query),
                 ]);
                 return {
-                    data, total, page: safePage, totalPages: Math.ceil(total / safeLimit),
+                    data,
+                    total,
+                    page: safePage,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -131,15 +161,29 @@ export class SubServiceComponentService {
         if (updateData.description !== undefined) {
             normalizedUpdate.description = updateData.description.trim();
         }
-        const existing = await SubServiceComponent.findById(subServiceComponentId).select("serviceId").lean();
+        const existing = await SubServiceComponent.findById(subServiceComponentId)
+            .select("serviceId")
+            .lean();
         if (!existing) {
             throw createHttpError("Sub Service Component not found", 404);
         }
-        const updatedSubServiceComponent = await SubServiceComponent.findByIdAndUpdate(subServiceComponentId, { $set: normalizedUpdate }, { new: true, runValidators: true }).populate("serviceId", "name serviceReference isActive").lean();
+        const updatedSubServiceComponent = await SubServiceComponent.findByIdAndUpdate(subServiceComponentId, { $set: normalizedUpdate }, { new: true, runValidators: true })
+            .populate("serviceId", "name serviceReference isActive")
+            .lean();
         if (!updatedSubServiceComponent) {
             throw createHttpError("Sub Service Component not found", 404);
         }
-        const affectedServiceIds = [existing.serviceId.toString(), ...(updatedSubServiceComponent.serviceId ? [typeof updatedSubServiceComponent.serviceId === "object" && "_id" in updatedSubServiceComponent.serviceId ? updatedSubServiceComponent.serviceId._id.toString() : updatedSubServiceComponent.serviceId] : [])];
+        const affectedServiceIds = [
+            existing.serviceId.toString(),
+            ...(updatedSubServiceComponent.serviceId
+                ? [
+                    typeof updatedSubServiceComponent.serviceId === "object" &&
+                        "_id" in updatedSubServiceComponent.serviceId
+                        ? updatedSubServiceComponent.serviceId._id.toString()
+                        : updatedSubServiceComponent.serviceId,
+                ]
+                : []),
+        ];
         await Promise.all([
             this.invalidateSubServiceComponentCache(subServiceComponentId),
             this.invalidateParentServiceCache(affectedServiceIds),
@@ -147,14 +191,18 @@ export class SubServiceComponentService {
         return updatedSubServiceComponent;
     }
     static async toggleSubServiceComponent(subServiceComponentId, status) {
-        const existing = await SubServiceComponent.findById(subServiceComponentId).select("_id isActive serviceId").lean();
+        const existing = await SubServiceComponent.findById(subServiceComponentId)
+            .select("_id isActive serviceId")
+            .lean();
         if (!existing) {
             throw createHttpError("Sub Service Component not found", 404);
         }
         if (existing.isActive === status) {
             return { ...existing, unchanged: true };
         }
-        const updatedSubServiceComponent = await SubServiceComponent.findByIdAndUpdate(subServiceComponentId, { $set: { isActive: status } }, { new: true, runValidators: true }).populate("serviceId", "name serviceReference isActive").lean();
+        const updatedSubServiceComponent = await SubServiceComponent.findByIdAndUpdate(subServiceComponentId, { $set: { isActive: status } }, { new: true, runValidators: true })
+            .populate("serviceId", "name serviceReference isActive")
+            .lean();
         if (!updatedSubServiceComponent) {
             throw createHttpError("Sub Service Component not found", 404);
         }
@@ -172,7 +220,10 @@ export class SubServiceComponentService {
             key: CacheKeys.subServiceComponentDetail(subServiceComponentId),
             ttlSeconds: CACHE_TTL_SECONDS.SUB_SERVICE_COMPONENT_DETAIL,
             loader: async () => {
-                const subServiceComponent = await SubServiceComponent.findById(subServiceComponentId).populate("serviceId", "name serviceReference isActive").lean().exec();
+                const subServiceComponent = await SubServiceComponent.findById(subServiceComponentId)
+                    .populate("serviceId", "name serviceReference isActive")
+                    .lean()
+                    .exec();
                 if (!subServiceComponent) {
                     throw createHttpError("Sub Service Component not found", 404);
                 }

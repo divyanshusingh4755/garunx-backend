@@ -2,7 +2,7 @@ import { AuditLogService } from "./audit-log.service.js";
 import { Booking } from "../models/booking.model.js";
 import { bookingRangeForLeaveLabel } from "../utils/coordinatorBookingDate.js";
 import { verifyGoogleIdentity, SocialAuthError } from "../utils/googleAuth.js";
-import { normalizeIndianPhone, phoneAliases, sendRegistrationSms, SmsDeliveryError } from "../utils/sendSms.js";
+import { normalizeIndianPhone, phoneAliases, sendRegistrationSms, SmsDeliveryError, } from "../utils/sendSms.js";
 import { AccountEmailService } from "./account-email.service.js";
 import bcrypt from "bcrypt";
 import { User } from "../models/user.model.js";
@@ -13,19 +13,30 @@ import { Session } from "../models/session.model.js";
 import { Counter } from "../models/counter.model.js";
 import crypto from "crypto";
 import { EmailService, EmailDeliveryError } from "../utils/sendEmail.js";
-import { generateOtp, otpDigest, generateGrant, grantDigest, OTP_TTL_MS, OTP_COOLDOWN_MS, OTP_MAX_ATTEMPTS, GRANT_TTL_MS } from "../utils/emailOtp.js";
+import { generateOtp, otpDigest, generateGrant, grantDigest, OTP_TTL_MS, OTP_COOLDOWN_MS, OTP_MAX_ATTEMPTS, GRANT_TTL_MS, } from "../utils/emailOtp.js";
 import { generateUniqueCode } from "../utils/generateUniqueCode.js";
-import { ApprovalStatus, AvailabilityStatus, VerificationStatus } from "../types/enums.js";
+import { ApprovalStatus, AvailabilityStatus, VerificationStatus, } from "../types/enums.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
 import { BookingService } from "./booking.service.js";
 import { NotificationService } from "./notification.service.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { RbacRole } from "../models/role.model.js";
+import { escapeCsv } from "../utils/csv.js";
+import { HttpError } from "../utils/httpError.js";
 // Prefix distinguishes hashed credentials from legacy JWTs during migration.
 const refreshDigest = (token) => crypto.createHash("sha256").update(token).digest("hex");
 const storedRefreshToken = (token) => `sha256:${refreshDigest(token)}`;
 const matchesRefreshToken = (stored, token) => stored === storedRefreshToken(token) || stored === token;
+export const ADMIN_USER_EXPORT_COLUMNS = [
+    "fullName",
+    "email",
+    "phoneNumber",
+    "rbacRoles",
+    "isActive",
+    "createdAt",
+];
 export class RefreshAuthError extends Error {
     statusCode;
     constructor(statusCode, message) {
@@ -34,6 +45,119 @@ export class RefreshAuthError extends Error {
     }
 }
 class AuthService {
+    static async getManageableAdmin(actorId, adminId, session) {
+        if (!mongoose.isValidObjectId(actorId) || !mongoose.isValidObjectId(adminId)) {
+            throw new HttpError(400, "Invalid administrator ID");
+        }
+        const query = User.findOne({
+            _id: adminId,
+            role: Role.ADMIN,
+        }).select("_id fullName isActive rbacRoles");
+        if (session) {
+            query.session(session);
+        }
+        const admin = await query.lean();
+        if (!admin) {
+            throw new HttpError(404, "Administrator not found");
+        }
+        const protectedRoleQuery = RbacRole.exists({
+            _id: {
+                $in: admin.rbacRoles || [],
+            },
+            $or: [{ isSystem: true }, { key: "SUPER_ADMIN" }],
+        });
+        if (session) {
+            protectedRoleQuery.session(session);
+        }
+        const protectedRole = await protectedRoleQuery;
+        if (protectedRole) {
+            throw new HttpError(403, "Protected system administrator cannot be modified");
+        }
+        return admin;
+    }
+    static async updateAdminProfile(actorId, adminId, fullName) {
+        if (typeof fullName !== "string" ||
+            fullName.trim().length < 2 ||
+            fullName.trim().length > 100) {
+            throw new HttpError(400, "Full name must contain between 2 and 100 characters");
+        }
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                const admin = await this.getManageableAdmin(actorId, adminId, session);
+                const result = await User.updateOne({
+                    _id: admin._id,
+                    role: Role.ADMIN,
+                }, {
+                    $set: {
+                        fullName: fullName.trim(),
+                    },
+                }, {
+                    session,
+                    runValidators: true,
+                });
+                if (result.matchedCount !== 1) {
+                    throw new HttpError(404, "Administrator not found");
+                }
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+        await this.invalidateUserCache(adminId);
+        return {
+            success: true,
+            message: "Administrator profile updated successfully",
+        };
+    }
+    static async updateAdminStatus(actorId, adminId, isActive) {
+        if (typeof isActive !== "boolean") {
+            throw new HttpError(400, "Account status must be boolean");
+        }
+        if (actorId.toLowerCase() === adminId.toLowerCase()) {
+            throw new HttpError(403, "You cannot change your own administrator account status");
+        }
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                const admin = await this.getManageableAdmin(actorId, adminId, session);
+                const result = await User.updateOne({
+                    _id: admin._id,
+                    role: Role.ADMIN,
+                }, {
+                    $set: {
+                        isActive,
+                    },
+                }, {
+                    session,
+                    runValidators: true,
+                });
+                if (result.matchedCount !== 1) {
+                    throw new HttpError(404, "Administrator not found");
+                }
+                if (!isActive) {
+                    await Session.deleteMany({
+                        userId: admin._id,
+                    }, {
+                        session,
+                    });
+                }
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+        await Promise.all([
+            this.invalidateUserCache(adminId),
+            RedisCacheService.delete(CacheKeys.rbacUserAccess(adminId)),
+        ]);
+        return {
+            success: true,
+            message: isActive
+                ? "Administrator activated successfully"
+                : "Administrator deactivated successfully and all sessions revoked",
+        };
+    }
     static registrationOtpTestMode() {
         return process.env.NODE_ENV !== "production" && process.env.OTP_TEST_MODE === "true";
     }
@@ -68,10 +192,16 @@ class AuthService {
         const refreshToken = jwt.sign({ userId: user._id, familyId, jti: crypto.randomUUID() }, process.env.JWT_REFRESH_SECRET, { expiresIn: "30d" });
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
         // A user agent is descriptive metadata, not a unique device identity.
-        await Session.create([{
-                userId: user._id, refreshToken: storedRefreshToken(refreshToken), familyId, expiresAt,
-                deviceInfo: userAgent || "unknown", ...(ip && { ipAddress: ip }),
-            }], mongoSession ? { session: mongoSession } : {});
+        await Session.create([
+            {
+                userId: user._id,
+                refreshToken: storedRefreshToken(refreshToken),
+                familyId,
+                expiresAt,
+                deviceInfo: userAgent || "unknown",
+                ...(ip && { ipAddress: ip }),
+            },
+        ], mongoSession ? { session: mongoSession } : {});
         const userObject = user.toObject();
         delete userObject.password;
         delete userObject.otp;
@@ -99,7 +229,10 @@ class AuthService {
             const finalNumber = phoneNumber ? normalizeIndianPhone(phoneNumber) : undefined;
             const identity = finalEmail ?? `sms:${finalNumber}`;
             const query = finalEmail ? { email: finalEmail, role } : { phoneNumber: finalNumber, role };
-            const matches = await User.find(finalEmail ? query : { role, phoneNumber: { $in: phoneAliases(finalNumber) } }).select("+otpExpiresAt").limit(2).session(session);
+            const matches = await User.find(finalEmail ? query : { role, phoneNumber: { $in: phoneAliases(finalNumber) } })
+                .select("+otpExpiresAt")
+                .limit(2)
+                .session(session);
             if (matches.length > 1)
                 throw new Error("Duplicate accounts require support assistance");
             const existingUser = matches[0];
@@ -112,8 +245,11 @@ class AuthService {
                 throw new Error("Account is already registered. Please login instead.");
             if (existingUser?.isOtpVerified)
                 throw new Error("Registration already verified. Please complete your profile or request a new OTP.");
-            if (existingUser?.otpExpiresAt && existingUser.otpExpiresAt.getTime() > Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) {
-                throw Object.assign(new Error("Please wait before requesting another code"), { statusCode: 429 });
+            if (existingUser?.otpExpiresAt &&
+                existingUser.otpExpiresAt.getTime() > Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) {
+                throw Object.assign(new Error("Please wait before requesting another code"), {
+                    statusCode: 429,
+                });
             }
             // Hash Password
             let hashedPassword;
@@ -184,7 +320,15 @@ class AuthService {
                     if (existing.googleSubject || existing.isEmailVerified !== true || !existing.isComplete) {
                         throw new SocialAuthError("Account already exists. Sign in using your existing method or contact support to link Google.", 409);
                     }
-                    user = await User.findOneAndUpdate({ _id: existing._id, role, email: identity.email, isActive: true, isEmailVerified: true, isComplete: true, googleSubject: { $exists: false } }, { $set: { googleSubject: identity.subject } }, { new: true, runValidators: true });
+                    user = await User.findOneAndUpdate({
+                        _id: existing._id,
+                        role,
+                        email: identity.email,
+                        isActive: true,
+                        isEmailVerified: true,
+                        isComplete: true,
+                        googleSubject: { $exists: false },
+                    }, { $set: { googleSubject: identity.subject } }, { new: true, runValidators: true });
                     if (!user)
                         throw new SocialAuthError("Account changed. Please retry.", 409);
                 }
@@ -192,18 +336,46 @@ class AuthService {
                     const counter = await Counter.findOneAndUpdate({ id: "userId" }, { $inc: { seq: 1 } }, { new: true, upsert: true });
                     if (!counter)
                         throw new Error("Unable to allocate user reference");
-                    user = await User.create({ role, email: identity.email, googleSubject: identity.subject, isEmailVerified: true, isOtpVerified: true, isComplete: false, userReference: `GX-${counter.seq.toString().padStart(4, "0")}`, referralCode: `REF-${generateUniqueCode()}` });
+                    user = await User.create({
+                        role,
+                        email: identity.email,
+                        googleSubject: identity.subject,
+                        isEmailVerified: true,
+                        isOtpVerified: true,
+                        isComplete: false,
+                        userReference: `GX-${counter.seq.toString().padStart(4, "0")}`,
+                        referralCode: `REF-${generateUniqueCode()}`,
+                    });
                 }
             }
             if (!user.isActive)
                 throw new SocialAuthError("Account is deactivated.", 403);
             if (!user.isComplete) {
                 const registrationToken = generateGrant();
-                const updated = await User.findOneAndUpdate({ _id: user._id, googleSubject: identity.subject, isActive: true, isComplete: false }, { $set: { isOtpVerified: true, isEmailVerified: true, otp: grantDigest("profile", registrationToken), otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS), otpAttempts: 0 } }, { new: true });
+                const updated = await User.findOneAndUpdate({ _id: user._id, googleSubject: identity.subject, isActive: true, isComplete: false }, {
+                    $set: {
+                        isOtpVerified: true,
+                        isEmailVerified: true,
+                        otp: grantDigest("profile", registrationToken),
+                        otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS),
+                        otpAttempts: 0,
+                    },
+                }, { new: true });
                 if (!updated)
                     throw new SocialAuthError("Account changed. Please retry.", 409);
                 await this.invalidateUserCache(updated._id.toString());
-                return { user: { _id: updated._id, userId: updated._id, email: updated.email, role: updated.role, isComplete: false, isOtpVerified: true }, registrationToken, isNewUser: true };
+                return {
+                    user: {
+                        _id: updated._id,
+                        userId: updated._id,
+                        email: updated.email,
+                        role: updated.role,
+                        isComplete: false,
+                        isOtpVerified: true,
+                    },
+                    registrationToken,
+                    isNewUser: true,
+                };
             }
             await this.invalidateUserCache(user._id.toString());
             const sessionData = await this.generateUserSession(user, userAgent, ip);
@@ -229,7 +401,13 @@ class AuthService {
                     await User.updateOne({ _id: userId, otp: digest }, { $set: { otp: null, otpExpiresAt: null } });
                 }
                 else {
-                    await User.updateOne({ _id: userId, resetPasswordToken: digest }, { $set: { resetPasswordToken: null, resetPasswordExpires: null, isResetVerified: false } });
+                    await User.updateOne({ _id: userId, resetPasswordToken: digest }, {
+                        $set: {
+                            resetPasswordToken: null,
+                            resetPasswordExpires: null,
+                            isResetVerified: false,
+                        },
+                    });
                 }
             }
             catch {
@@ -249,14 +427,25 @@ class AuthService {
             const registrationToken = generateGrant();
             const filter = {
                 _id: account._id,
-                ...(account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null }),
+                ...(account.email
+                    ? { email: account.email }
+                    : { phoneNumber: account.phoneNumber, email: null }),
                 role: account.role,
                 isComplete: false,
                 isActive: true,
                 otpExpiresAt: { $gt: new Date() },
                 otpAttempts: { $lt: OTP_MAX_ATTEMPTS },
             };
-            const result = await User.updateOne({ ...filter, otp: digest }, { $set: { isOtpVerified: true, ...(account.email ? { isEmailVerified: true } : { verifiedPhoneNumber: account.phoneNumber }), otp: grantDigest("profile", registrationToken), otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS) } });
+            const result = await User.updateOne({ ...filter, otp: digest }, {
+                $set: {
+                    isOtpVerified: true,
+                    ...(account.email
+                        ? { isEmailVerified: true }
+                        : { verifiedPhoneNumber: account.phoneNumber }),
+                    otp: grantDigest("profile", registrationToken),
+                    otpExpiresAt: new Date(Date.now() + GRANT_TTL_MS),
+                },
+            });
             if (result.matchedCount !== 1) {
                 await User.updateOne({ ...filter, otp: { $regex: "^register:v1:" } }, { $inc: { otpAttempts: 1 } });
                 throw invalid();
@@ -269,7 +458,12 @@ class AuthService {
         }
         if (!email)
             throw invalid();
-        const accounts = await User.find({ email: email.toLowerCase(), isActive: true, isComplete: true, ...(role && { role }) }).limit(2);
+        const accounts = await User.find({
+            email: email.toLowerCase(),
+            isActive: true,
+            isComplete: true,
+            ...(role && { role }),
+        }).limit(2);
         // Older callers may omit role only when there is exactly one account.
         if (accounts.length !== 1)
             throw invalid();
@@ -279,8 +473,24 @@ class AuthService {
             throw invalid();
         const digest = otpDigest("reset", accountEmail, account.role, otp);
         const resetToken = generateGrant();
-        const filter = { _id: account._id, email: accountEmail, role: account.role, isActive: true, isComplete: true, resetPasswordExpires: { $gt: new Date() }, resetOtpAttempts: { $lt: OTP_MAX_ATTEMPTS }, isResetVerified: false };
-        const user = await User.findOneAndUpdate({ ...filter, resetPasswordToken: digest }, { $set: { isResetVerified: true, isEmailVerified: true, resetPasswordToken: grantDigest("reset", resetToken), resetPasswordExpires: new Date(Date.now() + GRANT_TTL_MS) } }, { new: true, includeResultMetadata: false });
+        const filter = {
+            _id: account._id,
+            email: accountEmail,
+            role: account.role,
+            isActive: true,
+            isComplete: true,
+            resetPasswordExpires: { $gt: new Date() },
+            resetOtpAttempts: { $lt: OTP_MAX_ATTEMPTS },
+            isResetVerified: false,
+        };
+        const user = await User.findOneAndUpdate({ ...filter, resetPasswordToken: digest }, {
+            $set: {
+                isResetVerified: true,
+                isEmailVerified: true,
+                resetPasswordToken: grantDigest("reset", resetToken),
+                resetPasswordExpires: new Date(Date.now() + GRANT_TTL_MS),
+            },
+        }, { new: true, includeResultMetadata: false });
         if (!user) {
             await User.updateOne({ ...filter, resetPasswordToken: { $regex: "^reset:v1:" } }, { $inc: { resetOtpAttempts: 1 } });
             throw invalid();
@@ -298,21 +508,49 @@ class AuthService {
             const digest = otpDigest("register", identity, account.role, otp);
             const filter = {
                 _id: account._id,
-                ...(account.email ? { email: account.email } : { phoneNumber: account.phoneNumber, email: null }),
+                ...(account.email
+                    ? { email: account.email }
+                    : { phoneNumber: account.phoneNumber, email: null }),
                 isComplete: false,
                 isActive: true,
                 $and: [
-                    { $or: [{ otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) } }] },
-                    { $or: [{ isOtpVerified: false }, { otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date() } }] },
+                    {
+                        $or: [
+                            { otpExpiresAt: null },
+                            { otpExpiresAt: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) } },
+                        ],
+                    },
+                    {
+                        $or: [
+                            { isOtpVerified: false },
+                            { otpExpiresAt: null },
+                            { otpExpiresAt: { $lte: new Date() } },
+                        ],
+                    },
                 ],
             };
-            const result = await User.updateOne(filter, { $set: { otp: digest, otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0, isOtpVerified: false } });
+            const result = await User.updateOne(filter, {
+                $set: {
+                    otp: digest,
+                    otpExpiresAt: new Date(Date.now() + OTP_TTL_MS),
+                    otpAttempts: 0,
+                    isOtpVerified: false,
+                },
+            });
             if (result.matchedCount !== 1)
-                throw Object.assign(new Error("Please wait before requesting another code"), { statusCode: 429 });
+                throw Object.assign(new Error("Please wait before requesting another code"), {
+                    statusCode: 429,
+                });
             const testMode = this.registrationOtpTestMode() && account.role !== Role.ADMIN;
             if (!testMode)
                 await this.deliverOtp(userId, identity, account.role, otp, digest, "register");
-            return { success: true, message: testMode ? "Test verification code generated" : "A new verification code has been sent to your registered contact", ...(testMode ? { testOtp: otp } : {}) };
+            return {
+                success: true,
+                message: testMode
+                    ? "Test verification code generated"
+                    : "A new verification code has been sent to your registered contact",
+                ...(testMode ? { testOtp: otp } : {}),
+            };
         }
         if (email && role)
             return this.forgotPassword(email, role);
@@ -326,16 +564,36 @@ class AuthService {
             throw new Error("Password is required for manual login");
         }
         const normalizedIdentifier = identifier.trim();
-        const phoneCandidates = /^(?:\+91|91)?[6-9]\d{9}$/.test(normalizedIdentifier) ? phoneAliases(normalizedIdentifier) : [normalizedIdentifier];
-        const users = await User.find({ role, $or: [{ email: normalizedIdentifier.toLowerCase() }, { phoneNumber: { $in: phoneCandidates } }] }).select("+password").limit(2);
+        const phoneCandidates = /^(?:\+91|91)?[6-9]\d{9}$/.test(normalizedIdentifier)
+            ? phoneAliases(normalizedIdentifier)
+            : [normalizedIdentifier];
+        const users = await User.find({
+            role,
+            $or: [
+                { email: normalizedIdentifier.toLowerCase() },
+                { phoneNumber: { $in: phoneCandidates } },
+            ],
+        })
+            .select("+password")
+            .limit(2);
         const user = users.length === 1 ? users[0] : null;
         if (!user || !user.password) {
-            await AuditLogService.record({ actorRole: "SYSTEM", action: "security.login.invalid_credentials", resourceType: "authentication", outcome: "DENIED" }).catch(() => console.error("Security audit write failed"));
+            await AuditLogService.record({
+                actorRole: "SYSTEM",
+                action: "security.login.invalid_credentials",
+                resourceType: "authentication",
+                outcome: "DENIED",
+            }).catch(() => console.error("Security audit write failed"));
             throw new Error("Invalid Credentials");
         }
         const isMatch = await bcrypt.compare(password, user.password);
         if (!isMatch) {
-            await AuditLogService.record({ actorRole: "SYSTEM", action: "security.login.invalid_credentials", resourceType: "authentication", outcome: "DENIED" }).catch(() => console.error("Security audit write failed"));
+            await AuditLogService.record({
+                actorRole: "SYSTEM",
+                action: "security.login.invalid_credentials",
+                resourceType: "authentication",
+                outcome: "DENIED",
+            }).catch(() => console.error("Security audit write failed"));
             throw new Error("Invalid credentials");
         }
         // Status & Completeness Checks
@@ -361,8 +619,14 @@ class AuthService {
             if (!process.env.JWT_REFRESH_SECRET || !process.env.JWT_ACCESS_SECRET)
                 throw new Error("Authentication configuration missing");
             // Verify JWT string
-            const decoded = jwt.verify(oldRefreshToken, process.env.JWT_REFRESH_SECRET, { algorithms: ["HS256"] });
-            if (!decoded || typeof decoded.userId !== "string" || !/^[a-fA-F0-9]{24}$/.test(decoded.userId) || typeof decoded.familyId !== "string" || !decoded.familyId)
+            const decoded = jwt.verify(oldRefreshToken, process.env.JWT_REFRESH_SECRET, {
+                algorithms: ["HS256"],
+            });
+            if (!decoded ||
+                typeof decoded.userId !== "string" ||
+                !/^[a-fA-F0-9]{24}$/.test(decoded.userId) ||
+                typeof decoded.familyId !== "string" ||
+                !decoded.familyId)
                 throw new RefreshAuthError(403, "Invalid refresh token payload");
             const family = { userId: decoded.userId, familyId: decoded.familyId };
             const digest = refreshDigest(oldRefreshToken);
@@ -372,22 +636,35 @@ class AuthService {
             if (!matchesRefreshToken(session.refreshToken, oldRefreshToken)) {
                 // A bounded conflict window suppresses false revocation only. It never
                 // returns credentials or accepts a previously rotated token.
-                if (session.previousRefreshDigest === digest && session.rotatedAt &&
+                if (session.previousRefreshDigest === digest &&
+                    session.rotatedAt &&
                     Date.now() - session.rotatedAt.getTime() < 5000) {
                     throw new RefreshAuthError(409, "Refresh already rotated. Use the latest token.");
                 }
                 // Compare-and-delete prevents a stale read from revoking a changed session.
-                const revoked = await Session.deleteOne({ _id: session._id, refreshToken: session.refreshToken, expiresAt: { $gt: new Date() } });
+                const revoked = await Session.deleteOne({
+                    _id: session._id,
+                    refreshToken: session.refreshToken,
+                    expiresAt: { $gt: new Date() },
+                });
                 if (revoked.deletedCount !== 1)
                     throw new RefreshAuthError(409, "Refresh already rotated. Use the latest token.");
-                await AuditLogService.record({ actorRole: "SYSTEM", action: "security.refresh.reuse_detected", resourceType: "user", resourceId: decoded.userId, outcome: "SUCCESS" }).catch(() => console.error("Security audit write failed"));
+                await AuditLogService.record({
+                    actorRole: "SYSTEM",
+                    action: "security.refresh.reuse_detected",
+                    resourceType: "user",
+                    resourceId: decoded.userId,
+                    outcome: "SUCCESS",
+                }).catch(() => console.error("Security audit write failed"));
                 const affectedUser = await User.findById(decoded.userId).select("_id role email");
                 if (affectedUser) {
                     await this.sendAuthNotificationSafely({
-                        recipientId: affectedUser._id.toString(), recipientRole: affectedUser.role,
+                        recipientId: affectedUser._id.toString(),
+                        recipientRole: affectedUser.role,
                         templateCode: "AUTH_SECURITY_SESSION_REVOKED",
                         dedupeKey: `AUTH:SECURITY:REFRESH_REUSE:${decoded.familyId}`,
-                        email: Boolean(affectedUser.email), push: true,
+                        email: Boolean(affectedUser.email),
+                        push: true,
                     });
                 }
                 throw new RefreshAuthError(403, "Security Alert: Refresh token reuse detected. Affected session revoked");
@@ -401,10 +678,13 @@ class AuthService {
             // Rotation: Replace old token with the new one in the same session document
             const rotated = await Session.updateOne({ _id: session._id, refreshToken: session.refreshToken, expiresAt: { $gt: new Date() } }, {
                 $set: {
-                    refreshToken: storedRefreshToken(newRefreshToken), previousRefreshDigest: digest, rotatedAt: new Date(), deviceInfo: userAgent,
+                    refreshToken: storedRefreshToken(newRefreshToken),
+                    previousRefreshDigest: digest,
+                    rotatedAt: new Date(),
+                    deviceInfo: userAgent,
                     ipAddress: ip ?? session.ipAddress ?? "unknown",
-                    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-                }
+                    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+                },
             });
             if (rotated.modifiedCount !== 1) {
                 throw new RefreshAuthError(409, "Refresh already rotated. Use the latest token.");
@@ -413,7 +693,10 @@ class AuthService {
         }
         catch (error) {
             if (error.name === "TokenExpiredError") {
-                await Session.deleteOne({ refreshToken: { $in: [oldRefreshToken, storedRefreshToken(oldRefreshToken)] }, expiresAt: { $lte: new Date() } });
+                await Session.deleteOne({
+                    refreshToken: { $in: [oldRefreshToken, storedRefreshToken(oldRefreshToken)] },
+                    expiresAt: { $lte: new Date() },
+                });
             }
             if (error instanceof jwt.JsonWebTokenError)
                 throw new RefreshAuthError(403, "Invalid or expired refresh token");
@@ -425,16 +708,27 @@ class AuthService {
             return { success: true };
         let decoded;
         try {
-            decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET, { algorithms: ["HS256"] });
+            decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET, {
+                algorithms: ["HS256"],
+            });
         }
         catch (error) {
             if (error instanceof jwt.JsonWebTokenError)
                 return { success: true };
             throw error;
         }
-        if (!decoded || typeof decoded.userId !== "string" || !/^[a-fA-F0-9]{24}$/.test(decoded.userId) || typeof decoded.familyId !== "string" || !decoded.familyId)
+        if (!decoded ||
+            typeof decoded.userId !== "string" ||
+            !/^[a-fA-F0-9]{24}$/.test(decoded.userId) ||
+            typeof decoded.familyId !== "string" ||
+            !decoded.familyId)
             return { success: true };
-        const current = { userId: decoded.userId, familyId: decoded.familyId, refreshToken: { $in: [refreshToken, storedRefreshToken(refreshToken)] }, expiresAt: { $gt: new Date() } };
+        const current = {
+            userId: decoded.userId,
+            familyId: decoded.familyId,
+            refreshToken: { $in: [refreshToken, storedRefreshToken(refreshToken)] },
+            expiresAt: { $gt: new Date() },
+        };
         // A stale or revoked credential must not authorize global logout.
         const revoked = await Session.deleteOne(current);
         if (allDevices === true && revoked.deletedCount === 1) {
@@ -447,13 +741,40 @@ class AuthService {
         const otp = generateOtp();
         const digest = otpDigest("reset", normalized, role, otp);
         const user = await User.findOneAndUpdate({
-            email: normalized, role, isActive: true, isComplete: true,
+            email: normalized,
+            role,
+            isActive: true,
+            isComplete: true,
             $and: [
-                { $or: [{ resetPasswordExpires: null }, { resetPasswordExpires: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) } }] },
-                { $or: [{ isResetVerified: false }, { resetPasswordExpires: null }, { resetPasswordExpires: { $lte: new Date() } }, { resetPasswordToken: { $not: /^reset:grant:v1:/ } }] },
+                {
+                    $or: [
+                        { resetPasswordExpires: null },
+                        {
+                            resetPasswordExpires: { $lte: new Date(Date.now() + OTP_TTL_MS - OTP_COOLDOWN_MS) },
+                        },
+                    ],
+                },
+                {
+                    $or: [
+                        { isResetVerified: false },
+                        { resetPasswordExpires: null },
+                        { resetPasswordExpires: { $lte: new Date() } },
+                        { resetPasswordToken: { $not: /^reset:grant:v1:/ } },
+                    ],
+                },
             ],
-        }, { $set: { resetPasswordToken: digest, resetPasswordExpires: new Date(Date.now() + OTP_TTL_MS), resetOtpAttempts: 0, isResetVerified: false } }, { new: true });
-        const result = { success: true, message: "If an eligible account exists, a reset code will be sent to its email." };
+        }, {
+            $set: {
+                resetPasswordToken: digest,
+                resetPasswordExpires: new Date(Date.now() + OTP_TTL_MS),
+                resetOtpAttempts: 0,
+                isResetVerified: false,
+            },
+        }, { new: true });
+        const result = {
+            success: true,
+            message: "If an eligible account exists, a reset code will be sent to its email.",
+        };
         if (user)
             await this.deliverOtp(user._id.toString(), normalized, role, otp, digest, "reset");
         return result;
@@ -466,9 +787,21 @@ class AuthService {
         try {
             session.startTransaction();
             const updated = await User.findOneAndUpdate({
-                _id: userId, isActive: true, isComplete: true, isResetVerified: true,
-                resetPasswordToken: digest, resetPasswordExpires: { $gt: new Date() },
-            }, { $set: { password, isResetVerified: false, resetPasswordToken: null, resetPasswordExpires: null, resetOtpAttempts: 0 } }, { new: true, session });
+                _id: userId,
+                isActive: true,
+                isComplete: true,
+                isResetVerified: true,
+                resetPasswordToken: digest,
+                resetPasswordExpires: { $gt: new Date() },
+            }, {
+                $set: {
+                    password,
+                    isResetVerified: false,
+                    resetPasswordToken: null,
+                    resetPasswordExpires: null,
+                    resetOtpAttempts: 0,
+                },
+            }, { new: true, session });
             if (!updated)
                 throw new Error("Action unauthorized or session expired. Please verify your OTP again.");
             user = updated;
@@ -531,7 +864,16 @@ class AuthService {
         return { success: true, message: "Password updated sucessfully" };
     }
     static async GetAllUsers(page = 1, limit = 40, role, isComplete, isActive, search, sortBy = "createdAt", sortOrder = "desc") {
-        const cacheKey = CacheKeys.userList({ page, limit, role, isComplete, isActive, search, sortBy, sortOrder });
+        const cacheKey = CacheKeys.userList({
+            page,
+            limit,
+            role,
+            isComplete,
+            isActive,
+            search,
+            sortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.USER_LIST,
@@ -539,9 +881,9 @@ class AuthService {
                 try {
                     const skip = (page - 1) * limit;
                     const filter = {};
-                    if (role) {
-                        filter.role = role;
-                    }
+                    filter.role = role ?? {
+                        $in: [Role.USER, Role.COORDINATOR],
+                    };
                     if (typeof isComplete === "boolean") {
                         filter.isComplete = isComplete;
                     }
@@ -569,10 +911,18 @@ class AuthService {
                     }
                     else {
                         sortCriteria[sortBy] = sortOrder === "desc" ? -1 : 1;
-                        sortCriteria.createdAt = -1;
+                        if (sortBy !== "createdAt") {
+                            sortCriteria.createdAt = -1;
+                        }
                     }
+                    sortCriteria._id = -1;
                     const [users, total] = await Promise.all([
-                        User.find(filter).select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires").sort(sortCriteria).skip(skip).limit(limit).lean(),
+                        User.find(filter)
+                            .select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires")
+                            .sort(sortCriteria)
+                            .skip(skip)
+                            .limit(limit)
+                            .lean(),
                         User.countDocuments(filter),
                     ]);
                     return { users, pagination: { total, page, limit, pages: Math.ceil(total / limit) } };
@@ -584,13 +934,18 @@ class AuthService {
         });
     }
     static async GetUserById(userId) {
-        const cacheKey = CacheKeys.userDetail(userId);
         return RedisCacheService.getOrSet({
-            key: cacheKey,
+            key: CacheKeys.userDetail(userId),
             ttlSeconds: CACHE_TTL_SECONDS.USER_DETAIL,
             loader: async () => {
                 try {
-                    const user = await User.findById(userId).select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires").lean();
+                    const user = await User.findById(userId)
+                        .select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires")
+                        .populate({
+                        path: "coordinatorProfile.serviceableLocations.locationId",
+                        select: "_id name",
+                    })
+                        .lean();
                     if (!user) {
                         throw new Error("User not found with the provided ID");
                     }
@@ -612,7 +967,9 @@ class AuthService {
                     { email: identifier.toLowerCase(), role },
                     { phoneNumber: identifier, role },
                 ],
-            }).select("-password -otp -resetPasswordToken -resetPasswordExpires").lean();
+            })
+                .select("-password -otp -resetPasswordToken -resetPasswordExpires")
+                .lean();
             if (!user) {
                 throw new Error(`No ${role} account found with these credentials.`);
             }
@@ -622,11 +979,16 @@ class AuthService {
             throw new Error(error.message || "Failed to fetch user");
         }
     }
-    static async deactivateUser(userId, status) {
+    static async deactivateUser(userId, status, authorizedRoles) {
         const session = await mongoose.startSession();
         session.startTransaction();
         try {
-            const user = await User.findOneAndUpdate({ _id: userId, role: { $ne: Role.ADMIN } }, { $set: { isActive: status } }, { session, new: true, runValidators: true });
+            const user = await User.findOneAndUpdate({
+                _id: userId,
+                role: {
+                    $in: authorizedRoles.filter((role) => role === Role.USER || role === Role.COORDINATOR),
+                },
+            }, { $set: { isActive: status } }, { session, new: true, runValidators: true });
             if (!user) {
                 throw new Error("User not found");
             }
@@ -658,7 +1020,9 @@ class AuthService {
         const session = await mongoose.startSession();
         session.startTransaction();
         try {
-            const user = await User.findById(userId).select("+otp +otpExpiresAt +password").session(session);
+            const user = await User.findById(userId)
+                .select("+otp +otpExpiresAt +password")
+                .session(session);
             if (!user) {
                 throw new Error("User not found. Please register first.");
             }
@@ -672,7 +1036,10 @@ class AuthService {
                 throw new Error("Account is deactivated");
             const manualGrant = user.otp?.startsWith("profile:grant:v1:");
             if (manualGrant) {
-                if (!registrationToken || user.otp !== grantDigest("profile", registrationToken) || !user.otpExpiresAt || user.otpExpiresAt <= new Date())
+                if (!registrationToken ||
+                    user.otp !== grantDigest("profile", registrationToken) ||
+                    !user.otpExpiresAt ||
+                    user.otpExpiresAt <= new Date())
                     throw new Error("Registration verification expired. Please request a new OTP.");
                 if (!password && !user.password && !user.googleSubject)
                     throw new Error("Please set your password to complete registration");
@@ -685,15 +1052,30 @@ class AuthService {
             if (secondaryEmail && secondaryEmail !== user.email?.toLowerCase() && !addingSecondaryEmail)
                 throw new Error("Email must be verified separately before it can be changed.");
             if (addingSecondaryEmail && secondaryEmail) {
-                const existing = await User.exists({ email: secondaryEmail, role: user.role, _id: { $ne: user._id } }).session(session);
+                const existing = await User.exists({
+                    email: secondaryEmail,
+                    role: user.role,
+                    _id: { $ne: user._id },
+                }).session(session);
                 if (existing)
                     throw new Error("This email is already registered.");
             }
             const secondaryPhone = phoneNumber ? normalizeIndianPhone(phoneNumber) : undefined;
-            const addingSecondaryPhone = Boolean(secondaryPhone && !user.phoneNumber && user.email && user.isEmailVerified === true && manualGrant);
-            if (secondaryPhone && !addingSecondaryPhone && (!user.phoneNumber || secondaryPhone !== normalizeIndianPhone(user.phoneNumber)))
+            const addingSecondaryPhone = Boolean(secondaryPhone &&
+                !user.phoneNumber &&
+                user.email &&
+                user.isEmailVerified === true &&
+                manualGrant);
+            if (secondaryPhone &&
+                !addingSecondaryPhone &&
+                (!user.phoneNumber || secondaryPhone !== normalizeIndianPhone(user.phoneNumber)))
                 throw new Error("Phone number must be verified separately before it can be changed.");
-            if (addingSecondaryPhone && await User.exists({ role: user.role, phoneNumber: { $in: phoneAliases(secondaryPhone) }, _id: { $ne: user._id } }).session(session))
+            if (addingSecondaryPhone &&
+                (await User.exists({
+                    role: user.role,
+                    phoneNumber: { $in: phoneAliases(secondaryPhone) },
+                    _id: { $ne: user._id },
+                }).session(session)))
                 throw new Error("This phone number is already registered.");
             let referredById = null;
             if (referralCode && !user.referredBy) {
@@ -725,7 +1107,11 @@ class AuthService {
                     dob,
                     profileImage,
                     isComplete: true,
-                    ...(addingSecondaryEmail && { email: secondaryEmail, isEmailVerified: false, verifiedPhoneNumber: user.phoneNumber }),
+                    ...(addingSecondaryEmail && {
+                        email: secondaryEmail,
+                        isEmailVerified: false,
+                        verifiedPhoneNumber: user.phoneNumber,
+                    }),
                     ...(addingSecondaryPhone && { phoneNumber: secondaryPhone, verifiedPhoneNumber: null }),
                     otp: null,
                     otpExpiresAt: null,
@@ -814,7 +1200,9 @@ class AuthService {
         }
     }
     static async updateProfile(userId, updateData) {
-        const updatedUser = await User.findByIdAndUpdate(userId, { $set: updateData }, { new: true, runValidators: true }).select("-password -otp -otpExpiresAt -resetPasswordToken -resetPasswordExpires").populate("coordinatorProfile.serviceableLocations.locationId");
+        const updatedUser = await User.findByIdAndUpdate(userId, { $set: updateData }, { new: true, runValidators: true })
+            .select("-password -otp -otpExpiresAt -resetPasswordToken -resetPasswordExpires")
+            .populate("coordinatorProfile.serviceableLocations.locationId");
         if (!updatedUser) {
             throw new Error("User not found");
         }
@@ -868,8 +1256,13 @@ class AuthService {
         await this.invalidateUserCache(userId);
         return updatedUser;
     }
-    static async updateVerificationStatus(userId, type, status, rejectionReason) {
-        const user = await User.findById(userId);
+    static async updateVerificationStatus(userId, type, status, rejectionReason, authorizedRoles) {
+        const user = await User.findOne({
+            _id: userId,
+            role: {
+                $in: authorizedRoles.filter((role) => role === Role.USER || role === Role.COORDINATOR),
+            },
+        });
         if (!user) {
             throw new Error("User not found");
         }
@@ -877,15 +1270,19 @@ class AuthService {
             throw new Error("Rejection reason is required when rejecting verification");
         }
         if (type === "document") {
-            const hasIdentityDocument = Boolean(user.documentVerification?.aadharCard) || Boolean(user.documentVerification?.panCard);
+            const hasIdentityDocument = Boolean(user.documentVerification?.aadharCard) ||
+                Boolean(user.documentVerification?.panCard);
             if (status === VerificationStatus.APPROVED && !hasIdentityDocument) {
                 throw new Error("Identity verification cannot be approved because no Aadhaar or PAN document has been submitted");
             }
             user.documentVerification.status = status;
-            user.documentVerification.rejectionReason = status === VerificationStatus.REJECTED ? rejectionReason.trim() : null;
+            user.documentVerification.rejectionReason =
+                status === VerificationStatus.REJECTED ? rejectionReason.trim() : null;
             user.isDocumentVerified = status === VerificationStatus.APPROVED;
             // Verifying identity documents does not automatically approve the coordinator. Coordinator approval remains a separate admin action.
-            if (status === VerificationStatus.REJECTED && user.role === Role.COORDINATOR && user.coordinatorProfile) {
+            if (status === VerificationStatus.REJECTED &&
+                user.role === Role.COORDINATOR &&
+                user.coordinatorProfile) {
                 user.coordinatorProfile.approvalStatus = ApprovalStatus.PENDING;
                 user.coordinatorProfile.autoAssignmentEnabled = false;
             }
@@ -900,31 +1297,43 @@ class AuthService {
                 throw new Error("Bank verification cannot be approved because complete bank details have not been submitted");
             }
             user.bankDocumentVerification.status = status;
-            user.bankDocumentVerification.rejectionReason = status === VerificationStatus.REJECTED ? rejectionReason.trim() : null;
+            user.bankDocumentVerification.rejectionReason =
+                status === VerificationStatus.REJECTED ? rejectionReason.trim() : null;
             user.isBankDocumentVerified = status === VerificationStatus.APPROVED;
             // Do not change coordinator approval here. Bank verification controls payouts, not the coordinator's permission to work.
         }
         await this.invalidateUserCache(userId);
         await user.save();
         const verificationLabel = type === "document" ? "identity document" : "bank";
-        const verificationDetails = status === VerificationStatus.REJECTED ? `Reason: ${rejectionReason.trim()}` : `Your ${verificationLabel} verification has been approved.`;
+        const verificationDetails = status === VerificationStatus.REJECTED
+            ? `Reason: ${rejectionReason.trim()}`
+            : `Your ${verificationLabel} verification has been approved.`;
         await this.sendAuthNotificationSafely({
             recipientId: user._id.toString(),
             recipientRole: user.role,
             templateCode: "AUTH_VERIFICATION_STATUS_CHANGED",
-            variables: { verificationType: verificationLabel, status: status.toLowerCase(), details: verificationDetails },
+            variables: {
+                verificationType: verificationLabel,
+                status: status.toLowerCase(),
+                details: verificationDetails,
+            },
             dedupeKey: `AUTH:VERIFICATION:${user._id}:${type}:${status}:${user.updatedAt.getTime()}`,
             email: Boolean(user.email),
             push: true,
         });
-        return User.findById(userId).select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires").lean();
+        return User.findById(userId)
+            .select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires")
+            .lean();
     }
     static async getCurrentUser(userId) {
         return RedisCacheService.getOrSet({
             key: CacheKeys.currentUser(userId),
             ttlSeconds: CACHE_TTL_SECONDS.CURRENT_USER,
             loader: async () => {
-                const user = await User.findById(userId).select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires").populate("coordinatorProfile.serviceableLocations.locationId").lean();
+                const user = await User.findById(userId)
+                    .select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires")
+                    .populate("coordinatorProfile.serviceableLocations.locationId")
+                    .lean();
                 if (!user) {
                     throw new Error("User not found");
                 }
@@ -959,7 +1368,8 @@ class AuthService {
             }
         }
         coordinator.coordinatorProfile.approvalStatus = status;
-        coordinator.coordinatorProfile.approvalRejectionReason = status === ApprovalStatus.REJECTED ? rejectionReason.trim() : null;
+        coordinator.coordinatorProfile.approvalRejectionReason =
+            status === ApprovalStatus.REJECTED ? rejectionReason.trim() : null;
         // Only approved coordinators are eligible for automatic assignment.
         coordinator.coordinatorProfile.autoAssignmentEnabled = status === ApprovalStatus.APPROVED;
         // Pending or rejected coordinators cannot receive automatic assignments.
@@ -968,7 +1378,9 @@ class AuthService {
         }
         await coordinator.save();
         await this.invalidateUserCache(coordinatorId);
-        const approvalDetails = status === ApprovalStatus.REJECTED ? `Reason: ${rejectionReason.trim()}` : "Your coordinator account is approved and eligible for assignments.";
+        const approvalDetails = status === ApprovalStatus.REJECTED
+            ? `Reason: ${rejectionReason.trim()}`
+            : "Your coordinator account is approved and eligible for assignments.";
         await this.sendAuthNotificationSafely({
             recipientId: coordinator._id.toString(),
             recipientRole: Role.COORDINATOR,
@@ -978,7 +1390,10 @@ class AuthService {
             email: Boolean(coordinator.email),
             push: true,
         });
-        return User.findById(coordinatorId).select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires").populate("coordinatorProfile.serviceableLocations.locationId").lean();
+        return User.findById(coordinatorId)
+            .select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires")
+            .populate("coordinatorProfile.serviceableLocations.locationId")
+            .lean();
     }
     static async updateCoordinatorAvailability(coordinatorId, availabilityStatus) {
         const coordinator = await User.findOne({ _id: coordinatorId, role: Role.COORDINATOR });
@@ -1024,7 +1439,10 @@ class AuthService {
         }
         await coordinator.save();
         await this.invalidateUserCache(coordinatorId);
-        return { maxDailyBookings: coordinator.coordinatorProfile.maxDailyBookings, autoAssignmentEnabled: coordinator.coordinatorProfile.autoAssignmentEnabled };
+        return {
+            maxDailyBookings: coordinator.coordinatorProfile.maxDailyBookings,
+            autoAssignmentEnabled: coordinator.coordinatorProfile.autoAssignmentEnabled,
+        };
     }
     static async updateCoordinatorServiceableLocations(coordinatorId, serviceableLocations) {
         const coordinator = await User.findOne({ _id: coordinatorId, role: Role.COORDINATOR });
@@ -1034,10 +1452,17 @@ class AuthService {
         if (!coordinator.coordinatorProfile) {
             throw new Error("Coordinator profile has not been created");
         }
-        coordinator.coordinatorProfile.serviceableLocations = serviceableLocations.map((location) => ({ locationId: new mongoose.Types.ObjectId(location.locationId), caste: location.caste ?? [], gotra: location.gotra ?? [] }));
+        coordinator.coordinatorProfile.serviceableLocations = serviceableLocations.map((location) => ({
+            locationId: new mongoose.Types.ObjectId(location.locationId),
+            caste: location.caste ?? [],
+            gotra: location.gotra ?? [],
+        }));
         await coordinator.save();
         await this.invalidateUserCache(coordinatorId);
-        const updatedCoordinator = await User.findById(coordinatorId).select("-password -otp -otpExpiresAt -resetPasswordToken -resetPasswordExpires").populate("coordinatorProfile.serviceableLocations.locationId").lean();
+        const updatedCoordinator = await User.findById(coordinatorId)
+            .select("-password -otp -otpExpiresAt -resetPasswordToken -resetPasswordExpires")
+            .populate("coordinatorProfile.serviceableLocations.locationId")
+            .lean();
         return updatedCoordinator;
     }
     static async getCoordinatorById(coordinatorId) {
@@ -1045,7 +1470,16 @@ class AuthService {
             key: CacheKeys.coordinatorDetail(coordinatorId),
             ttlSeconds: CACHE_TTL_SECONDS.COORDINATOR_DETAIL,
             loader: async () => {
-                const coordinator = await User.findOne({ _id: coordinatorId, role: Role.COORDINATOR }).select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires").populate("coordinatorProfile.serviceableLocations.locationId").lean();
+                const coordinator = await User.findOne({
+                    _id: coordinatorId,
+                    role: Role.COORDINATOR,
+                })
+                    .select("-password -otp -otpExpiresAt " + "-resetPasswordToken -resetPasswordExpires")
+                    .populate({
+                    path: "coordinatorProfile.serviceableLocations.locationId",
+                    select: "_id name",
+                })
+                    .lean();
                 if (!coordinator) {
                     throw new Error("Coordinator not found");
                 }
@@ -1054,8 +1488,21 @@ class AuthService {
         });
     }
     static async getCoordinators(filters) {
-        const { page = 1, limit = 20, approvalStatus, availabilityStatus, locationId, caste, gotra, autoAssignmentEnabled, minimumRating, search, sortBy = "createdAt", sortOrder = "desc" } = filters;
-        const cacheKey = CacheKeys.coordinatorList({ page, limit, approvalStatus, availabilityStatus, locationId, caste, gotra, autoAssignmentEnabled, minimumRating, search, sortBy, sortOrder });
+        const { page = 1, limit = 20, approvalStatus, availabilityStatus, locationId, caste, gotra, autoAssignmentEnabled, minimumRating, search, sortBy = "createdAt", sortOrder = "desc", } = filters;
+        const cacheKey = CacheKeys.coordinatorList({
+            page,
+            limit,
+            approvalStatus,
+            availabilityStatus,
+            locationId,
+            caste,
+            gotra,
+            autoAssignmentEnabled,
+            minimumRating,
+            search,
+            sortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.COORDINATOR_LIST,
@@ -1109,7 +1556,13 @@ class AuthService {
                     sort.createdAt = -1;
                 }
                 const [coordinators, total] = await Promise.all([
-                    User.find(query).select("-password -otp -otpExpiresAt -resetPasswordToken -resetPasswordExpires").populate("coordinatorProfile.serviceableLocations.locationId").sort(sort).skip(skip).limit(limit).lean(),
+                    User.find(query)
+                        .select("-password -otp -otpExpiresAt -resetPasswordToken -resetPasswordExpires")
+                        .populate("coordinatorProfile.serviceableLocations.locationId")
+                        .sort(sort)
+                        .skip(skip)
+                        .limit(limit)
+                        .lean(),
                     User.countDocuments(query),
                 ]);
                 return {
@@ -1131,10 +1584,7 @@ class AuthService {
         const normalizedEmail = email.trim().toLowerCase();
         const existingAdmin = await User.findOne({
             role: Role.ADMIN,
-            $or: [
-                { email: normalizedEmail },
-                ...(phoneNumber ? [{ phoneNumber }] : [])
-            ],
+            $or: [{ email: normalizedEmail }, ...(phoneNumber ? [{ phoneNumber }] : [])],
         }).lean();
         if (existingAdmin) {
             throw new Error("Admin account with this email or phone number already exists");
@@ -1167,9 +1617,16 @@ class AuthService {
         await AccountEmailService.notify(admin._id.toString(), Role.ADMIN, "AUTH_ADMIN_CREATED", admin._id.toString(), Boolean(admin.email));
         return adminObject;
     }
-    static async exportUsersToCsv(userIds) {
+    static async exportUsersToCsv(userIds, authorizedRoles) {
         const uniqueUserIds = [...new Set(userIds)];
-        const users = await User.find({ _id: { $in: uniqueUserIds } })
+        const users = await User.find({
+            _id: {
+                $in: uniqueUserIds,
+            },
+            role: {
+                $in: authorizedRoles.filter((role) => role === Role.USER || role === Role.COORDINATOR),
+            },
+        })
             .select([
             "userReference",
             "fullName",
@@ -1188,29 +1645,149 @@ class AuthService {
             "coordinatorProfile.averageRating",
             "coordinatorProfile.totalCompletedBookings",
             "createdAt",
-        ].join(" ")).lean();
+        ].join(" "))
+            .lean();
         if (users.length === 0) {
             throw new Error("No users found for export");
         }
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n")) {
-                return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-        };
-        const headers = ["User Reference", "Full Name", "Email", "Phone Number", "Role", "Active", "Profile Complete", "OTP Verified", "Document Verified", "Bank Verified", "Document Status", "Bank Status", "Coordinator Approval", "Coordinator Availability", "Average Rating", "Completed Bookings", "Created At"];
-        const rows = users.map((user) => [user.userReference, user.fullName, user.email, user.phoneNumber, user.role, user.isActive, user.isComplete, user.isOtpVerified, user.isDocumentVerified, user.isBankDocumentVerified, user.documentVerification?.status, user.bankDocumentVerification?.status, user.coordinatorProfile?.approvalStatus, user.coordinatorProfile?.availabilityStatus, user.coordinatorProfile?.averageRating, user.coordinatorProfile?.totalCompletedBookings, user.createdAt ? new Date(user.createdAt).toISOString() : ""]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        if (users.length !== uniqueUserIds.length) {
+            throw new Error("One or more users were not found or cannot be exported");
+        }
+        const headers = [
+            "User Reference",
+            "Full Name",
+            "Email",
+            "Phone Number",
+            "Role",
+            "Active",
+            "Profile Complete",
+            "OTP Verified",
+            "Document Verified",
+            "Bank Verified",
+            "Document Status",
+            "Bank Status",
+            "Coordinator Approval",
+            "Coordinator Availability",
+            "Average Rating",
+            "Completed Bookings",
+            "Created At",
+        ];
+        const rows = users.map((user) => [
+            user.userReference,
+            user.fullName,
+            user.email,
+            user.phoneNumber,
+            user.role,
+            user.isActive,
+            user.isComplete,
+            user.isOtpVerified,
+            user.isDocumentVerified,
+            user.isBankDocumentVerified,
+            user.documentVerification?.status,
+            user.bankDocumentVerification?.status,
+            user.coordinatorProfile?.approvalStatus,
+            user.coordinatorProfile?.availabilityStatus,
+            user.coordinatorProfile?.averageRating,
+            user.coordinatorProfile?.totalCompletedBookings,
+            user.createdAt ? new Date(user.createdAt).toISOString() : "",
+        ]);
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: users.length };
+    }
+    static async exportAdminUsersToCsv(userIds, columns = [...ADMIN_USER_EXPORT_COLUMNS]) {
+        if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 1000) {
+            throw new HttpError(400, "Between 1 and 1000 user IDs are required");
+        }
+        if (userIds.some((id) => typeof id !== "string" || !/^[a-fA-F0-9]{24}$/.test(id))) {
+            throw new HttpError(400, "Invalid administrator ID");
+        }
+        if (!Array.isArray(columns) ||
+            columns.length === 0 ||
+            columns.length > ADMIN_USER_EXPORT_COLUMNS.length ||
+            columns.some((column) => !ADMIN_USER_EXPORT_COLUMNS.includes(column))) {
+            throw new HttpError(400, "Invalid export columns");
+        }
+        const uniqueUserIds = [...new Set(userIds.map((id) => id.toLowerCase()))];
+        const uniqueColumns = [...new Set(columns)];
+        // Mandatory ADMIN scope.
+        const admins = await User.find({
+            _id: {
+                $in: uniqueUserIds.map((id) => new mongoose.Types.ObjectId(id)),
+            },
+            role: Role.ADMIN,
+        })
+            .select("_id fullName email phoneNumber rbacRoles isActive createdAt")
+            .lean();
+        // Reject missing or non-admin records.
+        if (admins.length !== uniqueUserIds.length) {
+            throw new HttpError(404, "One or more administrators are unavailable for export");
+        }
+        // Resolve role names only when required.
+        const roleIds = [
+            ...new Set(admins.flatMap((admin) => (admin.rbacRoles || []).map((id) => id.toString()))),
+        ];
+        const roles = uniqueColumns.includes("rbacRoles") && roleIds.length > 0
+            ? await RbacRole.find({
+                _id: {
+                    $in: roleIds,
+                },
+            })
+                .select("_id name isActive")
+                .lean()
+            : [];
+        const roleMap = new Map(roles.map((role) => [role._id.toString(), role]));
+        const adminMap = new Map(admins.map((admin) => [admin._id.toString(), admin]));
+        const formatDate = (value) => {
+            if (!value) {
+                return "—";
+            }
+            const date = new Date(value);
+            if (Number.isNaN(date.getTime())) {
+                return "—";
+            }
+            return date.toLocaleDateString("en-GB", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+                timeZone: "Asia/Kolkata",
+            });
+        };
+        // Preserve the frontend's selected record order.
+        const rows = uniqueUserIds.map((userId) => {
+            const admin = adminMap.get(userId);
+            const roleNames = (admin.rbacRoles || [])
+                .map((roleId) => {
+                const id = roleId.toString();
+                const role = roleMap.get(id);
+                if (!role) {
+                    return id;
+                }
+                return role.isActive === false ? `${role.name} (Inactive)` : role.name;
+            })
+                .join("; ");
+            const row = {
+                fullName: admin.fullName || "",
+                email: admin.email || "",
+                phoneNumber: admin.phoneNumber || "",
+                rbacRoles: roleNames || "Not Assigned",
+                isActive: admin.isActive === true ? "Active" : admin.isActive === false ? "Inactive" : "Unknown",
+                createdAt: formatDate(admin.createdAt),
+            };
+            return uniqueColumns.map((column) => escapeCsv(row[column])).join(",");
+        });
+        const csv = [uniqueColumns.map(escapeCsv).join(","), ...rows].join("\r\n");
+        return {
+            csv,
+            total: admins.length,
+        };
     }
     static async updateCoordinatorUnavailableDates(coordinatorId, unavailableDates) {
         const coordinator = await User.findOne({
             _id: coordinatorId,
-            role: Role.COORDINATOR
+            role: Role.COORDINATOR,
         });
         if (!coordinator) {
             throw new Error("Coordinator not found");
@@ -1247,8 +1824,10 @@ class AuthService {
                 isDeleted: false,
                 "assignment.assignedCoordinatorId": coordinator._id,
                 status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
-                $or: leaveDates.map(date => ({ scheduledAt: bookingRangeForLeaveLabel(date) })),
-            }).select("bookingReference").lean();
+                $or: leaveDates.map((date) => ({ scheduledAt: bookingRangeForLeaveLabel(date) })),
+            })
+                .select("bookingReference")
+                .lean();
             if (conflict)
                 throw new Error(`Cannot set leave: booking ${conflict.bookingReference} is already assigned on a selected date. Arrange reassignment first.`);
         }

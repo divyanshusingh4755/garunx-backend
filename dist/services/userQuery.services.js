@@ -1,7 +1,7 @@
 import mongoose, { Types } from "mongoose";
-import { UserQuery } from "../models/userQuery.model.js";
+import { UserQuery, } from "../models/userQuery.model.js";
 import { UserQueryMessage } from "../models/userQueryMessage.model.js";
-import { UserQueryActivity } from "../models/userQueryActivity.model.js";
+import { UserQueryActivity, } from "../models/userQueryActivity.model.js";
 import { User } from "../models/user.model.js";
 import { Role } from "../types/rbac.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
@@ -10,6 +10,8 @@ import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_PREFIX, CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { sortByRelatedUser } from "../utils/sortByRelatedUser.js";
+import { escapeCsv } from "../utils/csv.js";
 export class UserQueryService {
     static async invalidateUserQueryCache(queryId) {
         const operations = [
@@ -21,24 +23,37 @@ export class UserQueryService {
         }
         await Promise.all(operations);
     }
-    static validateObjectId(id, fieldName) { if (!Types.ObjectId.isValid(id)) {
-        throw new Error(`Invalid ${fieldName}`);
-    } }
+    static validateObjectId(id, fieldName) {
+        if (!Types.ObjectId.isValid(id)) {
+            throw new Error(`Invalid ${fieldName}`);
+        }
+    }
     static safePagination(page, limit, defaultLimit) {
         const safePage = Number.isInteger(page) && page > 0 ? page : 1;
         const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : defaultLimit;
         return { safePage, safeLimit, skip: (safePage - 1) * safeLimit };
     }
     static getSortCriteria(sortBy, sortOrder, allowPriority = false) {
-        const allowedSortFields = new Set(["createdAt", "updatedAt", "latestMessageAt", "lastActionAt", ...(allowPriority ? ["priority"] : [])]);
+        const allowedSortFields = new Set([
+            "createdAt",
+            "updatedAt",
+            "latestMessageAt",
+            "lastActionAt",
+            ...(allowPriority ? ["priority"] : []),
+        ]);
         const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const sortCriteria = { [safeSortBy]: sortOrder === "asc" ? 1 : -1 };
+        const sortCriteria = {
+            [safeSortBy]: sortOrder === "asc" ? 1 : -1,
+        };
         if (safeSortBy !== "createdAt") {
             sortCriteria.createdAt = -1;
         }
+        sortCriteria._id = -1;
         return sortCriteria;
     }
-    static generateQueryReference(queryId) { return `QRY-${queryId.toString().slice(-8).toUpperCase()}`; }
+    static generateQueryReference(queryId) {
+        return `QRY-${queryId.toString().slice(-8).toUpperCase()}`;
+    }
     static async createActivity(input) {
         const activity = { queryId: input.queryId, performedBy: input.performedBy, type: input.type };
         if (Object.prototype.hasOwnProperty.call(input, "oldValue")) {
@@ -53,7 +68,7 @@ export class UserQueryService {
         await UserQueryActivity.create([activity], { session: input.session });
     }
     static async ensureAdmin(adminId, session) {
-        let userQuery = User.findById(adminId).select("_id role");
+        let userQuery = User.findById(adminId).select("_id role isActive");
         if (session) {
             userQuery = userQuery.session(session);
         }
@@ -63,6 +78,9 @@ export class UserQueryService {
         }
         if (admin.role !== Role.ADMIN) {
             throw new Error("Selected user is not an admin");
+        }
+        if (admin.isActive !== true) {
+            throw new Error("Selected administrator is inactive");
         }
         return admin;
     }
@@ -75,7 +93,9 @@ export class UserQueryService {
         }
         throw new Error("Only customers and coordinators can raise queries");
     }
-    static resolveMessageSenderType(requesterType) { return requesterType === "USER" ? "USER" : "COORDINATOR"; }
+    static resolveMessageSenderType(requesterType) {
+        return requesterType === "USER" ? "USER" : "COORDINATOR";
+    }
     static validateMessageContent(message, imageUrls = []) {
         const hasMessage = typeof message === "string" && message.trim().length > 0;
         const hasImages = Array.isArray(imageUrls) && imageUrls.length > 0;
@@ -99,7 +119,9 @@ export class UserQueryService {
         try {
             let result = null;
             await session.withTransaction(async () => {
-                const requester = await User.findById(requesterObjectId).select("_id role").session(session);
+                const requester = await User.findById(requesterObjectId)
+                    .select("_id role")
+                    .session(session);
                 if (!requester) {
                     throw new Error("Requester not found");
                 }
@@ -138,11 +160,20 @@ export class UserQueryService {
                 if (!messageDocument) {
                     throw new Error("Failed to create query message");
                 }
-                await this.createActivity({ queryId: queryDocument._id, performedBy: requesterObjectId, type: "QUERY_CREATED", newValue: { status: "PENDING", category, priority: "NORMAL", requesterType }, session });
+                await this.createActivity({
+                    queryId: queryDocument._id,
+                    performedBy: requesterObjectId,
+                    type: "QUERY_CREATED",
+                    newValue: { status: "PENDING", category, priority: "NORMAL", requesterType },
+                    session,
+                });
                 await OutboxService.createEvent({
                     eventId: `QUERY.CREATED:${queryDocument._id.toString()}`,
-                    eventType: DOMAIN_EVENTS.QUERY_CREATED, aggregateType: "USER_QUERY", aggregateId: queryDocument._id.toString(),
-                    payload: { queryId: queryDocument._id.toString() }, session,
+                    eventType: DOMAIN_EVENTS.QUERY_CREATED,
+                    aggregateType: "USER_QUERY",
+                    aggregateId: queryDocument._id.toString(),
+                    payload: { queryId: queryDocument._id.toString() },
+                    session,
                 });
                 result = { query: queryDocument, message: messageDocument };
             });
@@ -157,32 +188,77 @@ export class UserQueryService {
         }
     }
     static async getMyQueries(params) {
-        const { requesterId, status, category, limit = 20, page = 1, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { requesterId, searchTerm, status, category, limit = 20, page = 1, sortBy = "createdAt", sortOrder = "desc", } = params;
         this.validateObjectId(requesterId, "requester id");
+        const normalizedSearchTerm = searchTerm?.trim() ?? "";
+        if (normalizedSearchTerm.length > 200) {
+            throw new Error("Search term cannot exceed 200 characters");
+        }
         const { safePage, safeLimit, skip } = this.safePagination(page, limit, 20);
-        const allowedSortFields = new Set(["createdAt", "updatedAt", "latestMessageAt", "lastActionAt"]);
+        const allowedSortFields = new Set([
+            "createdAt",
+            "updatedAt",
+            "latestMessageAt",
+            "lastActionAt",
+        ]);
         const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
-        const cacheKey = CacheKeys.userQueryMyList({ requesterId, status, category, limit: safeLimit, page: safePage, sortBy: safeSortBy, sortOrder });
+        const cacheKey = CacheKeys.userQueryMyList({
+            requesterId,
+            searchTerm: normalizedSearchTerm,
+            status,
+            category,
+            limit: safeLimit,
+            page: safePage,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.USER_QUERY_MY_LIST,
             loader: async () => {
-                const filter = { requesterId: new Types.ObjectId(requesterId), isDeleted: false };
+                const filter = {
+                    requesterId: new Types.ObjectId(requesterId),
+                    isDeleted: false,
+                };
                 if (status) {
                     filter.status = status;
                 }
                 if (category) {
                     filter.category = category;
                 }
+                if (normalizedSearchTerm) {
+                    const regex = new RegExp(escapeRegex(normalizedSearchTerm), "i");
+                    const searchConditions = [
+                        { queryReference: regex },
+                        { subject: regex },
+                        { category: regex },
+                        { status: regex },
+                        { priority: regex },
+                        { latestMessage: regex },
+                    ];
+                    if (/^[a-fA-F0-9]{24}$/.test(normalizedSearchTerm)) {
+                        searchConditions.push({
+                            _id: new Types.ObjectId(normalizedSearchTerm),
+                        });
+                    }
+                    filter.$or = searchConditions;
+                }
                 const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder);
                 const [data, total] = await Promise.all([
                     UserQuery.find(filter)
                         .populate("assignedAdminId", "fullName profileImage role userReference")
-                        .sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
+                        .sort(sortCriteria)
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean(),
                     UserQuery.countDocuments(filter),
                 ]);
                 return {
-                    data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit),
+                    data,
+                    total,
+                    page: safePage,
+                    limit: safeLimit,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -196,13 +272,20 @@ export class UserQueryService {
             ttlSeconds: CACHE_TTL_SECONDS.USER_QUERY_USER_DETAIL,
             loader: async () => {
                 const queryObjectId = new Types.ObjectId(input.queryId);
-                const queryDocument = await UserQuery.findOne({ _id: queryObjectId, requesterId: new Types.ObjectId(input.requesterId), isDeleted: false })
+                const queryDocument = await UserQuery.findOne({
+                    _id: queryObjectId,
+                    requesterId: new Types.ObjectId(input.requesterId),
+                    isDeleted: false,
+                })
                     .populate("assignedAdminId", "fullName profileImage role userReference")
                     .lean();
                 if (!queryDocument) {
                     throw new Error("Query not found");
                 }
-                const messages = await UserQueryMessage.find({ queryId: queryObjectId }).populate("senderId", "fullName profileImage role userReference").sort({ createdAt: 1 }).lean();
+                const messages = await UserQueryMessage.find({ queryId: queryObjectId })
+                    .populate("senderId", "fullName profileImage role userReference")
+                    .sort({ createdAt: 1 })
+                    .lean();
                 return { query: queryDocument, messages };
             },
         });
@@ -218,14 +301,23 @@ export class UserQueryService {
         try {
             let result = null;
             await session.withTransaction(async () => {
-                const queryDocument = await UserQuery.findOne({ _id: queryObjectId, requesterId: requesterObjectId, isDeleted: false }).session(session);
+                const queryDocument = await UserQuery.findOne({
+                    _id: queryObjectId,
+                    requesterId: requesterObjectId,
+                    isDeleted: false,
+                }).session(session);
                 if (!queryDocument) {
                     throw new Error("Query not found");
                 }
                 if (queryDocument.status === "RESOLVED" || queryDocument.status === "REJECTED") {
                     throw new Error("Closed query cannot receive new messages");
                 }
-                const messagePayload = { queryId: queryDocument._id, senderId: requesterObjectId, senderType: this.resolveMessageSenderType(queryDocument.requesterType), imageUrls };
+                const messagePayload = {
+                    queryId: queryDocument._id,
+                    senderId: requesterObjectId,
+                    senderType: this.resolveMessageSenderType(queryDocument.requesterType),
+                    imageUrls,
+                };
                 if (message?.trim()) {
                     messagePayload.message = message.trim();
                 }
@@ -241,7 +333,12 @@ export class UserQueryService {
                 queryDocument.lastActionBy = requesterObjectId;
                 queryDocument.adminUnreadCount = queryDocument.adminUnreadCount + 1;
                 await queryDocument.save({ session });
-                await this.createActivity({ queryId: queryDocument._id, performedBy: requesterObjectId, type: "REQUESTER_REPLIED", session });
+                await this.createActivity({
+                    queryId: queryDocument._id,
+                    performedBy: requesterObjectId,
+                    type: "REQUESTER_REPLIED",
+                    session,
+                });
                 if (queryDocument.assignedAdminId) {
                     await OutboxService.createEvent({
                         eventId: `QUERY.REQUESTER_REPLIED:${messageDocument._id.toString()}`,
@@ -262,8 +359,14 @@ export class UserQueryService {
                 else {
                     await OutboxService.createEvent({
                         eventId: `QUERY.UNASSIGNED_REPLY:${messageDocument._id.toString()}`,
-                        eventType: DOMAIN_EVENTS.QUERY_UNASSIGNED_REPLY, aggregateType: "USER_QUERY", aggregateId: queryDocument._id.toString(),
-                        payload: { queryId: queryDocument._id.toString(), messageId: messageDocument._id.toString() }, session,
+                        eventType: DOMAIN_EVENTS.QUERY_UNASSIGNED_REPLY,
+                        aggregateType: "USER_QUERY",
+                        aggregateId: queryDocument._id.toString(),
+                        payload: {
+                            queryId: queryDocument._id.toString(),
+                            messageId: messageDocument._id.toString(),
+                        },
+                        session,
                     });
                 }
                 result = messageDocument;
@@ -284,22 +387,32 @@ export class UserQueryService {
         const queryObjectId = new Types.ObjectId(input.queryId);
         const actorObjectId = new Types.ObjectId(input.actorId);
         // First check whether the actor is the requester. The unread counter is updated atomically in MongoDB instead of loading -> mutating -> saving the entire document.
-        const requesterQuery = await UserQuery.findOneAndUpdate({ _id: queryObjectId, requesterId: actorObjectId, isDeleted: false }, { $set: { requesterUnreadCount: 0 } }, { new: true }).select("requesterUnreadCount adminUnreadCount").lean();
+        const requesterQuery = await UserQuery.findOneAndUpdate({ _id: queryObjectId, requesterId: actorObjectId, isDeleted: false }, { $set: { requesterUnreadCount: 0 } }, { new: true })
+            .select("requesterUnreadCount adminUnreadCount")
+            .lean();
         if (requesterQuery) {
             await this.invalidateUserQueryCache(input.queryId);
-            return { requesterUnreadCount: requesterQuery.requesterUnreadCount, adminUnreadCount: requesterQuery.adminUnreadCount };
+            return {
+                requesterUnreadCount: requesterQuery.requesterUnreadCount,
+                adminUnreadCount: requesterQuery.adminUnreadCount,
+            };
         }
         // Actor is not the requester. Only an ADMIN is allowed to clear the admin unread counter.
         await this.ensureAdmin(actorObjectId);
-        const adminQuery = await UserQuery.findOneAndUpdate({ _id: queryObjectId, isDeleted: false }, { $set: { adminUnreadCount: 0 } }, { new: true }).select("requesterUnreadCount adminUnreadCount").lean();
+        const adminQuery = await UserQuery.findOneAndUpdate({ _id: queryObjectId, isDeleted: false }, { $set: { adminUnreadCount: 0 } }, { new: true })
+            .select("requesterUnreadCount adminUnreadCount")
+            .lean();
         if (!adminQuery) {
             throw new Error("Query not found");
         }
         await this.invalidateUserQueryCache(input.queryId);
-        return { requesterUnreadCount: adminQuery.requesterUnreadCount, adminUnreadCount: adminQuery.adminUnreadCount };
+        return {
+            requesterUnreadCount: adminQuery.requesterUnreadCount,
+            adminUnreadCount: adminQuery.adminUnreadCount,
+        };
     }
     static async getAllUserQueries(params) {
-        const { searchTerm, status, category, priority, requesterType, assignedAdminId, requesterId, isDeleted = false, limit = 40, page = 1, sortBy = "createdAt", sortOrder = "desc" } = params;
+        const { searchTerm, status, category, priority, requesterType, assignedAdminId, requesterId, isDeleted = false, limit = 40, page = 1, sortBy = "createdAt", sortOrder = "desc", } = params;
         const { safePage, safeLimit, skip } = this.safePagination(page, limit, 40);
         if (assignedAdminId) {
             this.validateObjectId(assignedAdminId, "assigned admin id");
@@ -307,10 +420,31 @@ export class UserQueryService {
         if (requesterId) {
             this.validateObjectId(requesterId, "requester id");
         }
-        const allowedSortFields = new Set(["createdAt", "updatedAt", "latestMessageAt", "lastActionAt", "priority"]);
+        const allowedSortFields = new Set([
+            "createdAt",
+            "updatedAt",
+            "latestMessageAt",
+            "lastActionAt",
+            "priority",
+            "category",
+            "requesterName",
+        ]);
         const safeSortBy = allowedSortFields.has(sortBy) ? sortBy : "createdAt";
         const normalizedSearch = searchTerm?.trim();
-        const cacheKey = CacheKeys.userQueryAdminList({ searchTerm: normalizedSearch, status, category, priority, requesterType, assignedAdminId, requesterId, isDeleted, limit: safeLimit, page: safePage, sortBy: safeSortBy, sortOrder });
+        const cacheKey = CacheKeys.userQueryAdminList({
+            searchTerm: normalizedSearch,
+            status,
+            category,
+            priority,
+            requesterType,
+            assignedAdminId,
+            requesterId,
+            isDeleted,
+            limit: safeLimit,
+            page: safePage,
+            sortBy: safeSortBy,
+            sortOrder,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.USER_QUERY_ADMIN_LIST,
@@ -337,25 +471,66 @@ export class UserQueryService {
                 if (normalizedSearch) {
                     const escapedTerm = escapeRegex(normalizedSearch);
                     const regex = new RegExp(escapedTerm, "i");
-                    const matchingUsers = await User.find({ $or: [{ fullName: regex }, { userReference: regex }] }).select("_id").lean();
+                    const matchingUsers = await User.find({
+                        $or: [{ fullName: regex }, { userReference: regex }, { email: regex }],
+                    })
+                        .select("_id")
+                        .lean();
                     filter.$or = [
                         { queryReference: regex },
                         { subject: regex },
                         { latestMessage: regex },
                         { requesterId: { $in: matchingUsers.map((user) => user._id) } },
                     ];
+                    if (/^[a-fA-F0-9]{24}$/.test(normalizedSearch)) {
+                        filter.$or = [
+                            ...filter.$or,
+                            {
+                                _id: new Types.ObjectId(normalizedSearch),
+                            },
+                        ];
+                    }
                 }
-                const sortCriteria = this.getSortCriteria(safeSortBy, sortOrder, true);
-                const [data, total] = await Promise.all([
-                    UserQuery.find(filter)
-                        .populate("requesterId", "fullName profileImage role userReference email")
-                        .populate("assignedAdminId", "fullName profileImage role userReference")
-                        .populate("lastActionBy", "fullName role userReference")
-                        .sort(sortCriteria).skip(skip).limit(safeLimit).lean(),
-                    UserQuery.countDocuments(filter),
-                ]);
+                const populateQuery = (criteria) => UserQuery.find(criteria)
+                    .populate("requesterId", "fullName profileImage role userReference email")
+                    .populate("assignedAdminId", "fullName profileImage role userReference")
+                    .populate("lastActionBy", "fullName role userReference");
+                const fetchRows = async () => {
+                    if (safeSortBy === "requesterName") {
+                        const ids = await sortByRelatedUser({
+                            model: UserQuery,
+                            filter,
+                            userField: "requesterId",
+                            sortOrder,
+                            skip,
+                            limit: safeLimit,
+                        });
+                        const rows = await populateQuery({
+                            ...filter,
+                            _id: { $in: ids },
+                        }).lean();
+                        const rowMap = new Map(rows.map((row) => [String(row._id), row]));
+                        return ids.flatMap((id) => {
+                            const row = rowMap.get(String(id));
+                            return row ? [row] : [];
+                        });
+                    }
+                    const direction = sortOrder === "asc" ? 1 : -1;
+                    const sortCriteria = safeSortBy === "category"
+                        ? {
+                            category: direction,
+                            _id: direction,
+                        }
+                        : this.getSortCriteria(safeSortBy, sortOrder, true);
+                    return populateQuery(filter).sort(sortCriteria).skip(skip).limit(safeLimit).lean();
+                };
+                const [data, total] = await Promise.all([fetchRows(), UserQuery.countDocuments(filter)]);
                 return {
-                    data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit),
+                    data,
+                    total,
+                    page: safePage,
+                    limit: safeLimit,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -383,13 +558,17 @@ export class UserQueryService {
                 const [messages, activities] = await Promise.all([
                     UserQueryMessage.find({ queryId: queryObjectId })
                         .populate("senderId", "fullName profileImage role userReference")
-                        .sort({ createdAt: 1 }).lean(),
+                        .sort({ createdAt: 1 })
+                        .lean(),
                     UserQueryActivity.find({ queryId: queryObjectId })
                         .populate("performedBy", "fullName profileImage role userReference")
-                        .sort({ createdAt: -1 }).lean(),
+                        .sort({ createdAt: -1 })
+                        .lean(),
                 ]);
                 return {
-                    query: queryDocument, messages, activities,
+                    query: queryDocument,
+                    messages,
+                    activities,
                 };
             },
         });
@@ -406,7 +585,10 @@ export class UserQueryService {
             let result = null;
             await session.withTransaction(async () => {
                 await this.ensureAdmin(adminObjectId, session);
-                const queryDocument = await UserQuery.findOne({ _id: queryObjectId, isDeleted: false }).session(session);
+                const queryDocument = await UserQuery.findOne({
+                    _id: queryObjectId,
+                    isDeleted: false,
+                }).session(session);
                 if (!queryDocument) {
                     throw new Error("Query not found");
                 }
@@ -442,7 +624,12 @@ export class UserQueryService {
                 queryDocument.adminUnreadCount = 0;
                 queryDocument.requesterUnreadCount = queryDocument.requesterUnreadCount + 1;
                 await queryDocument.save({ session });
-                await this.createActivity({ queryId: queryDocument._id, performedBy: adminObjectId, type: "ADMIN_REPLIED", session });
+                await this.createActivity({
+                    queryId: queryDocument._id,
+                    performedBy: adminObjectId,
+                    type: "ADMIN_REPLIED",
+                    session,
+                });
                 await OutboxService.createEvent({
                     eventId: `QUERY.ADMIN_REPLIED:${messageDocument._id.toString()}`,
                     eventType: DOMAIN_EVENTS.QUERY_ADMIN_REPLIED,
@@ -474,7 +661,12 @@ export class UserQueryService {
         const { queryId, adminId, status, reason } = input;
         this.validateObjectId(queryId, "query id");
         this.validateObjectId(adminId, "admin id");
-        const allowedTransitions = { PENDING: ["ONGOING", "RESOLVED", "REJECTED"], ONGOING: ["RESOLVED", "REJECTED"], RESOLVED: ["ONGOING"], REJECTED: [] };
+        const allowedTransitions = {
+            PENDING: ["ONGOING", "RESOLVED", "REJECTED"],
+            ONGOING: ["RESOLVED", "REJECTED"],
+            RESOLVED: ["ONGOING"],
+            REJECTED: [],
+        };
         const queryObjectId = new Types.ObjectId(queryId);
         const adminObjectId = new Types.ObjectId(adminId);
         const session = await mongoose.startSession();
@@ -482,7 +674,10 @@ export class UserQueryService {
             let result = null;
             await session.withTransaction(async () => {
                 await this.ensureAdmin(adminObjectId, session);
-                const queryDocument = await UserQuery.findOne({ _id: queryObjectId, isDeleted: false }).session(session);
+                const queryDocument = await UserQuery.findOne({
+                    _id: queryObjectId,
+                    isDeleted: false,
+                }).session(session);
                 if (!queryDocument) {
                     throw new Error("Query not found");
                 }
@@ -520,7 +715,14 @@ export class UserQueryService {
                 queryDocument.lastActionAt = now;
                 queryDocument.lastActionBy = adminObjectId;
                 result = await queryDocument.save({ session });
-                const activityInput = { queryId: queryDocument._id, performedBy: adminObjectId, type: "STATUS_CHANGED", oldValue: { status: oldStatus }, newValue: { status }, session };
+                const activityInput = {
+                    queryId: queryDocument._id,
+                    performedBy: adminObjectId,
+                    type: "STATUS_CHANGED",
+                    oldValue: { status: oldStatus },
+                    newValue: { status },
+                    session,
+                };
                 if (reason?.trim()) {
                     activityInput.note = reason.trim();
                 }
@@ -538,8 +740,11 @@ export class UserQueryService {
                 if (oldStatus === "PENDING" && status === "ONGOING") {
                     await OutboxService.createEvent({
                         eventId: `QUERY.IN_PROGRESS:${queryDocument._id.toString()}`,
-                        eventType: DOMAIN_EVENTS.QUERY_IN_PROGRESS, aggregateType: "USER_QUERY", aggregateId: queryDocument._id.toString(),
-                        payload: { queryId: queryDocument._id.toString() }, session,
+                        eventType: DOMAIN_EVENTS.QUERY_IN_PROGRESS,
+                        aggregateType: "USER_QUERY",
+                        aggregateId: queryDocument._id.toString(),
+                        payload: { queryId: queryDocument._id.toString() },
+                        session,
                     });
                 }
                 if (statusEventType) {
@@ -556,7 +761,9 @@ export class UserQueryService {
                             requesterType: queryDocument.requesterType,
                             oldStatus,
                             status,
-                            ...(status === "REJECTED" && { reason: queryDocument.rejectionReason ?? "Rejected by support" }),
+                            ...(status === "REJECTED" && {
+                                reason: queryDocument.rejectionReason ?? "Rejected by support",
+                            }),
                         },
                         session,
                     });
@@ -572,8 +779,26 @@ export class UserQueryService {
             await session.endSession();
         }
     }
-    static async updateUserQueryPriority(input) { return this.updateSimpleField({ queryId: input.queryId, adminId: input.adminId, field: "priority", newValue: input.priority, activityType: "PRIORITY_CHANGED", ...(input.reason !== undefined ? { reason: input.reason } : {}) }); }
-    static async updateUserQueryCategory(input) { return this.updateSimpleField({ queryId: input.queryId, adminId: input.adminId, field: "category", newValue: input.category, activityType: "CATEGORY_CHANGED", ...(input.reason !== undefined ? { reason: input.reason } : {}) }); }
+    static async updateUserQueryPriority(input) {
+        return this.updateSimpleField({
+            queryId: input.queryId,
+            adminId: input.adminId,
+            field: "priority",
+            newValue: input.priority,
+            activityType: "PRIORITY_CHANGED",
+            ...(input.reason !== undefined ? { reason: input.reason } : {}),
+        });
+    }
+    static async updateUserQueryCategory(input) {
+        return this.updateSimpleField({
+            queryId: input.queryId,
+            adminId: input.adminId,
+            field: "category",
+            newValue: input.category,
+            activityType: "CATEGORY_CHANGED",
+            ...(input.reason !== undefined ? { reason: input.reason } : {}),
+        });
+    }
     static async updateSimpleField(input) {
         this.validateObjectId(input.queryId, "query id");
         this.validateObjectId(input.adminId, "admin id");
@@ -584,7 +809,10 @@ export class UserQueryService {
             let result = null;
             await session.withTransaction(async () => {
                 await this.ensureAdmin(adminObjectId, session);
-                const queryDocument = await UserQuery.findOne({ _id: queryObjectId, isDeleted: false }).session(session);
+                const queryDocument = await UserQuery.findOne({
+                    _id: queryObjectId,
+                    isDeleted: false,
+                }).session(session);
                 if (!queryDocument) {
                     throw new Error("Query not found");
                 }
@@ -597,7 +825,14 @@ export class UserQueryService {
                 queryDocument.lastActionAt = new Date();
                 queryDocument.lastActionBy = adminObjectId;
                 result = await queryDocument.save({ session });
-                const activityInput = { queryId: queryDocument._id, performedBy: adminObjectId, type: input.activityType, oldValue: { [input.field]: oldValue }, newValue: { [input.field]: input.newValue }, session };
+                const activityInput = {
+                    queryId: queryDocument._id,
+                    performedBy: adminObjectId,
+                    type: input.activityType,
+                    oldValue: { [input.field]: oldValue },
+                    newValue: { [input.field]: input.newValue },
+                    session,
+                };
                 if (input.reason?.trim()) {
                     activityInput.note = input.reason.trim();
                 }
@@ -626,7 +861,10 @@ export class UserQueryService {
             await session.withTransaction(async () => {
                 await this.ensureAdmin(performedByObjectId, session);
                 await this.ensureAdmin(adminObjectId, session);
-                const queryDocument = await UserQuery.findOne({ _id: queryObjectId, isDeleted: false }).session(session);
+                const queryDocument = await UserQuery.findOne({
+                    _id: queryObjectId,
+                    isDeleted: false,
+                }).session(session);
                 if (!queryDocument) {
                     throw new Error("Query not found");
                 }
@@ -639,7 +877,14 @@ export class UserQueryService {
                 queryDocument.lastActionAt = new Date();
                 queryDocument.lastActionBy = performedByObjectId;
                 result = await queryDocument.save({ session });
-                await this.createActivity({ queryId: queryDocument._id, performedBy: performedByObjectId, type: "ASSIGNED", oldValue: { assignedAdminId: oldAdminId ?? null }, newValue: { assignedAdminId: adminObjectId }, session });
+                await this.createActivity({
+                    queryId: queryDocument._id,
+                    performedBy: performedByObjectId,
+                    type: "ASSIGNED",
+                    oldValue: { assignedAdminId: oldAdminId ?? null },
+                    newValue: { assignedAdminId: adminObjectId },
+                    session,
+                });
                 await OutboxService.createEvent({
                     eventId: `QUERY.ASSIGNED:${queryDocument._id.toString()}:${adminObjectId.toString()}:${queryDocument.updatedAt.getTime()}`,
                     eventType: DOMAIN_EVENTS.QUERY_ASSIGNED,
@@ -695,7 +940,14 @@ export class UserQueryService {
                 queryDocument.lastActionAt = now;
                 queryDocument.lastActionBy = adminObjectId;
                 result = await queryDocument.save({ session });
-                await this.createActivity({ queryId: queryDocument._id, performedBy: adminObjectId, type: "QUERY_DELETED", newValue: { isDeleted: true }, note: input.reason.trim(), session });
+                await this.createActivity({
+                    queryId: queryDocument._id,
+                    performedBy: adminObjectId,
+                    type: "QUERY_DELETED",
+                    newValue: { isDeleted: true },
+                    note: input.reason.trim(),
+                    session,
+                });
                 await OutboxService.createEvent({
                     eventId: `QUERY.DELETED:${queryDocument._id.toString()}:${queryDocument.updatedAt.getTime()}`,
                     eventType: DOMAIN_EVENTS.QUERY_DELETED,
@@ -736,7 +988,35 @@ export class UserQueryService {
             }
         }
         const queryObjectIds = uniqueQueryIds.map((queryId) => new Types.ObjectId(queryId));
-        const queries = await UserQuery.find({ _id: { $in: queryObjectIds } }).select(["requesterId", "requesterType", "queryReference", "subject", "category", "priority", "status", "assignedAdminId", "latestMessage", "latestMessageAt", "lastAction", "lastActionAt", "lastActionBy", "requesterUnreadCount", "adminUnreadCount", "resolvedAt", "resolvedBy", "rejectedAt", "rejectedBy", "rejectionReason", "isDeleted", "deletedAt", "deletedBy", "deletionReason", "createdAt", "updatedAt"].join(" "))
+        const queries = await UserQuery.find({ _id: { $in: queryObjectIds } })
+            .select([
+            "requesterId",
+            "requesterType",
+            "queryReference",
+            "subject",
+            "category",
+            "priority",
+            "status",
+            "assignedAdminId",
+            "latestMessage",
+            "latestMessageAt",
+            "lastAction",
+            "lastActionAt",
+            "lastActionBy",
+            "requesterUnreadCount",
+            "adminUnreadCount",
+            "resolvedAt",
+            "resolvedBy",
+            "rejectedAt",
+            "rejectedBy",
+            "rejectionReason",
+            "isDeleted",
+            "deletedAt",
+            "deletedBy",
+            "deletionReason",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
             .populate({
             path: "requesterId",
             select: "fullName email phone role userReference",
@@ -767,19 +1047,9 @@ export class UserQueryService {
         }
         // Keep rows in the same order selected by the frontend.
         const queryMap = new Map(queries.map((query) => [query._id.toString(), query]));
-        const orderedQueries = uniqueQueryIds.map((queryId) => queryMap.get(queryId)).filter((query) => Boolean(query));
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            // Protect Excel / spreadsheet applications from formula injection.
-            const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-            if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-                return `"${safeValue.replace(/"/g, '""')}"`;
-            }
-            return safeValue;
-        };
+        const orderedQueries = uniqueQueryIds
+            .map((queryId) => queryMap.get(queryId))
+            .filter((query) => Boolean(query));
         const formatDate = (value) => {
             if (!value) {
                 return "";
@@ -879,7 +1149,10 @@ export class UserQueryService {
                 formatDate(query.updatedAt),
             ];
         });
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: orderedQueries.length };
     }
 }

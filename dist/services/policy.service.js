@@ -3,6 +3,7 @@ import { Content } from "../models/policy.model.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
+import { escapeCsv } from "../utils/csv.js";
 export class PolicyService {
     static async invalidatePolicyCache(type, userType) {
         const operations = [
@@ -16,14 +17,28 @@ export class PolicyService {
         }
         await Promise.all(operations);
     }
-    static ensureValidId(id) { if (!Types.ObjectId.isValid(id)) {
-        throw new Error("Invalid policy id");
-    } }
+    static ensureValidId(id) {
+        if (!Types.ObjectId.isValid(id)) {
+            throw new Error("Invalid policy id");
+        }
+    }
     static async createPolicy(payload) {
-        const latestPolicy = await Content.findOne({ type: payload.type, userType: payload.userType }).sort({ version: -1 }).select("version").lean();
+        const latestPolicy = await Content.findOne({ type: payload.type, userType: payload.userType })
+            .sort({ version: -1 })
+            .select("version")
+            .lean();
         const version = (latestPolicy?.version ?? 0) + 1;
-        const hasActivePolicy = await Content.exists({ type: payload.type, userType: payload.userType, isActive: true });
-        const policy = await Content.create({ ...payload, version, isActive: !hasActivePolicy, ...(!hasActivePolicy ? { publishedAt: new Date() } : {}) });
+        const hasActivePolicy = await Content.exists({
+            type: payload.type,
+            userType: payload.userType,
+            isActive: true,
+        });
+        const policy = await Content.create({
+            ...payload,
+            version,
+            isActive: !hasActivePolicy,
+            ...(!hasActivePolicy ? { publishedAt: new Date() } : {}),
+        });
         await this.invalidatePolicyCache(payload.type, payload.userType);
         return policy;
     }
@@ -46,7 +61,13 @@ export class PolicyService {
     static async getAllPolicies(page = 1, limit = 20, isActive, type, userType) {
         const safePage = Number.isInteger(page) && page > 0 ? page : 1;
         const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
-        const cacheKey = CacheKeys.policyList({ page: safePage, limit: safeLimit, isActive, type, userType });
+        const cacheKey = CacheKeys.policyList({
+            page: safePage,
+            limit: safeLimit,
+            isActive,
+            type,
+            userType,
+        });
         return RedisCacheService.getOrSet({
             key: cacheKey,
             ttlSeconds: CACHE_TTL_SECONDS.POLICY_LIST,
@@ -63,11 +84,19 @@ export class PolicyService {
                     query.isActive = isActive;
                 }
                 const [data, total] = await Promise.all([
-                    Content.find(query).sort({ type: 1, userType: 1, version: -1 }).skip(skip).limit(safeLimit).lean(),
+                    Content.find(query)
+                        .sort({ type: 1, userType: 1, version: -1 })
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean(),
                     Content.countDocuments(query),
                 ]);
                 return {
-                    data, total, page: safePage, limit: safeLimit, totalPages: Math.ceil(total / safeLimit),
+                    data,
+                    total,
+                    page: safePage,
+                    limit: safeLimit,
+                    totalPages: Math.ceil(total / safeLimit),
                 };
             },
         });
@@ -83,7 +112,12 @@ export class PolicyService {
                     throw new Error("Policy not found");
                 }
                 if (isActive) {
-                    await Content.updateMany({ _id: { $ne: policy._id }, type: policy.type, userType: policy.userType, isActive: true }, { $set: { isActive: false } }, { session });
+                    await Content.updateMany({
+                        _id: { $ne: policy._id },
+                        type: policy.type,
+                        userType: policy.userType,
+                        isActive: true,
+                    }, { $set: { isActive: false } }, { session });
                     policy.isActive = true;
                     policy.publishedAt = new Date();
                 }
@@ -107,7 +141,9 @@ export class PolicyService {
             key: CacheKeys.policyByType(type, userType),
             ttlSeconds: CACHE_TTL_SECONDS.POLICY_ACTIVE,
             loader: async () => {
-                const policy = await Content.findOne({ type, userType, isActive: true }).select({ type: 1, userType: 1, title: 1, content: 1, version: 1, publishedAt: 1 }).lean();
+                const policy = await Content.findOne({ type, userType, isActive: true })
+                    .select({ type: 1, userType: 1, title: 1, content: 1, version: 1, publishedAt: 1 })
+                    .lean();
                 if (!policy) {
                     throw new Error(`${type} policy not found`);
                 }
@@ -129,25 +165,27 @@ export class PolicyService {
             }
         }
         const policyObjectIds = uniquePolicyIds.map((policyId) => new Types.ObjectId(policyId));
-        const policies = await Content.find({ _id: { $in: policyObjectIds } }).select(["type", "userType", "version", "title", "content", "isActive", "publishedAt", "createdAt", "updatedAt"].join(" ")).lean();
+        const policies = await Content.find({ _id: { $in: policyObjectIds } })
+            .select([
+            "type",
+            "userType",
+            "version",
+            "title",
+            "content",
+            "isActive",
+            "publishedAt",
+            "createdAt",
+            "updatedAt",
+        ].join(" "))
+            .lean();
         if (policies.length === 0) {
             throw new Error("No policies found for export");
         }
         // Preserve the same selection order received from the frontend.
         const policyMap = new Map(policies.map((policy) => [policy._id.toString(), policy]));
-        const orderedPolicies = uniquePolicyIds.map((policyId) => policyMap.get(policyId)).filter((policy) => Boolean(policy));
-        const escapeCsv = (value) => {
-            if (value === null || value === undefined) {
-                return "";
-            }
-            const stringValue = String(value);
-            // Prevent CSV/spreadsheet formula injection from policy content.
-            const safeValue = /^[=+\-@]/.test(stringValue) ? `'${stringValue}` : stringValue;
-            if (safeValue.includes(",") || safeValue.includes('"') || safeValue.includes("\n") || safeValue.includes("\r")) {
-                return `"${safeValue.replace(/"/g, '""')}"`;
-            }
-            return safeValue;
-        };
+        const orderedPolicies = uniquePolicyIds
+            .map((policyId) => policyMap.get(policyId))
+            .filter((policy) => Boolean(policy));
         const formatDate = (value) => {
             if (!value) {
                 return "";
@@ -158,9 +196,34 @@ export class PolicyService {
             }
             return date.toISOString();
         };
-        const headers = ["Policy ID", "Type", "User Type", "Version", "Title", "Content", "Active", "Published At", "Created At", "Updated At"];
-        const rows = orderedPolicies.map((policy) => [policy._id.toString(), policy.type, policy.userType, policy.version, policy.title, policy.content, policy.isActive, formatDate(policy.publishedAt), formatDate(policy.createdAt), formatDate(policy.updatedAt)]);
-        const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+        const headers = [
+            "Policy ID",
+            "Type",
+            "User Type",
+            "Version",
+            "Title",
+            "Content",
+            "Active",
+            "Published At",
+            "Created At",
+            "Updated At",
+        ];
+        const rows = orderedPolicies.map((policy) => [
+            policy._id.toString(),
+            policy.type,
+            policy.userType,
+            policy.version,
+            policy.title,
+            policy.content,
+            policy.isActive,
+            formatDate(policy.publishedAt),
+            formatDate(policy.createdAt),
+            formatDate(policy.updatedAt),
+        ]);
+        const csv = [
+            headers.map(escapeCsv).join(","),
+            ...rows.map((row) => row.map(escapeCsv).join(",")),
+        ].join("\n");
         return { csv, total: orderedPolicies.length };
     }
 }

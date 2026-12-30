@@ -4,7 +4,9 @@ export const queueCouponPromotion = async (req, res) => {
     try {
         const { couponId, recipientIds } = req.body;
         const data = await PromotionCampaignService.queueCouponPromotion(couponId, recipientIds);
-        return res.status(202).json({ success: true, message: "Coupon promotion request processed", data });
+        return res
+            .status(202)
+            .json({ success: true, message: "Coupon promotion request processed", data });
     }
     catch (error) {
         if (error instanceof HttpError)

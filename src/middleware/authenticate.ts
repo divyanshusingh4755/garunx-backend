@@ -2,15 +2,23 @@ import type { NextFunction, Request, Response } from "express";
 import { verifyAccessToken, hasLiveAccess } from "../utils/accessToken.js";
 
 const extractBearerToken = (authorization: string | undefined): string | null => {
-  if (!authorization) { return null; }
+  if (!authorization) {
+    return null;
+  }
 
   const [scheme, token, ...rest] = authorization.trim().split(/\s+/);
 
-  if (scheme !== "Bearer" || !token || rest.length > 0) { return null; }
+  if (scheme !== "Bearer" || !token || rest.length > 0) {
+    return null;
+  }
   return token;
 };
 
-export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+export const authenticate = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
   const token = extractBearerToken(req.headers.authorization);
 
   if (!token) {
@@ -34,17 +42,23 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     }
 
     let live: boolean;
-    try { live = await hasLiveAccess(decoded); }
-    catch { res.status(503).json({ success: false, message: "Authentication temporarily unavailable" }); return; }
-    if (!live) { res.status(401).json({ success: false, message: "Account or session no longer active" }); return; }
+    try {
+      live = await hasLiveAccess(decoded);
+    } catch {
+      res.status(503).json({ success: false, message: "Authentication temporarily unavailable" });
+      return;
+    }
+    if (!live) {
+      res.status(401).json({ success: false, message: "Account or session no longer active" });
+      return;
+    }
     req.user = { userId: decoded.userId, role: decoded.role };
     next();
   } catch (error: unknown) {
-
     if (error instanceof Error && error.message === "JWT_ACCESS_SECRET is not configured") {
       res.status(500).json({
         success: false,
-        message: "Authentication configuration error"
+        message: "Authentication configuration error",
       });
       return;
     }
@@ -56,10 +70,17 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
   }
 };
 
-export const optionalAuthenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+export const optionalAuthenticate = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
   const authorization = req.headers.authorization;
 
-  if (!authorization) { next(); return; }
+  if (!authorization) {
+    next();
+    return;
+  }
 
   const token = extractBearerToken(authorization);
 
@@ -83,17 +104,24 @@ export const optionalAuthenticate = async (req: Request, res: Response, next: Ne
     }
 
     let live: boolean;
-    try { live = await hasLiveAccess(decoded); }
-    catch { res.status(503).json({ success: false, message: "Authentication temporarily unavailable" }); return; }
-    if (!live) { res.status(401).json({ success: false, message: "Account or session no longer active" }); return; }
+    try {
+      live = await hasLiveAccess(decoded);
+    } catch {
+      res.status(503).json({ success: false, message: "Authentication temporarily unavailable" });
+      return;
+    }
+    if (!live) {
+      res.status(401).json({ success: false, message: "Account or session no longer active" });
+      return;
+    }
     req.user = { userId: decoded.userId, role: decoded.role };
     next();
   } catch (error: unknown) {
     if (error instanceof Error && error.message === "JWT_ACCESS_SECRET is not configured") {
       res.status(500).json({
         success: false,
-        message: "Authentication configuration error"
-      })
+        message: "Authentication configuration error",
+      });
       return;
     }
 

@@ -17,17 +17,28 @@ export const submitAdminApplication = async (req, res) => {
 };
 export const listAdminApplications = async (req, res) => {
     try {
-        const status = String(req.query.status ?? "PENDING");
-        const data = await AdminApplicationService.list(status);
+        const status = typeof req.query.status === "string" ? req.query.status : "PENDING";
+        const page = req.query.page !== undefined ? Number(req.query.page) : 1;
+        const limit = req.query.limit !== undefined ? Number(req.query.limit) : 17;
+        const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : "";
+        const result = await AdminApplicationService.list(status, {
+            page,
+            limit,
+            searchTerm,
+        });
         return res.status(200).json({
             success: true,
-            data,
+            data: result.data,
+            total: result.total,
+            currentPage: result.currentPage,
+            limit: result.limit,
+            totalPages: result.totalPages,
         });
     }
     catch (error) {
         return res.status(400).json({
             success: false,
-            message: error.message,
+            message: error.message || "Failed to fetch admin applications",
         });
     }
 };

@@ -1,1 +1,1 @@
-{"version":3,"file":"googleAuth.d.ts","sourceRoot":"","sources":["../../src/utils/googleAuth.ts"],"names":[],"mappings":"AAEA,qBAAa,eAAgB,SAAQ,KAAK;aACK,UAAU,EAAE,MAAM;gBAAnD,OAAO,EAAE,MAAM,EAAkB,UAAU,EAAE,MAAM;CAChE;AAGD,wBAAsB,oBAAoB,CAAC,OAAO,EAAE,MAAM;;;GAYzD"}
+{"version":3,"file":"googleAuth.d.ts","sourceRoot":"","sources":["../../src/utils/googleAuth.ts"],"names":[],"mappings":"AAEA,qBAAa,eAAgB,SAAQ,KAAK;aAGtB,UAAU,EAAE,MAAM;gBADlC,OAAO,EAAE,MAAM,EACC,UAAU,EAAE,MAAM;CAIrC;AAGD,wBAAsB,oBAAoB,CAAC,OAAO,EAAE,MAAM;;;GAiBzD"}

@@ -7,7 +7,13 @@ const isAccessTokenPayload = (value) => {
     if (typeof value === "string") {
         return false;
     }
-    return (typeof value.userId === "string" && /^[a-fA-F0-9]{24}$/.test(value.userId) && typeof value.exp === "number" && (value.familyId === undefined || (typeof value.familyId === "string" && value.familyId.length > 0)) && typeof value.role === "string" && roleValues.has(value.role));
+    return (typeof value.userId === "string" &&
+        /^[a-fA-F0-9]{24}$/.test(value.userId) &&
+        typeof value.exp === "number" &&
+        (value.familyId === undefined ||
+            (typeof value.familyId === "string" && value.familyId.length > 0)) &&
+        typeof value.role === "string" &&
+        roleValues.has(value.role));
 };
 export const getAccessSecret = () => {
     const secret = process.env.JWT_ACCESS_SECRET;
@@ -28,6 +34,10 @@ export async function hasLiveAccess(payload) {
         return false;
     if (!payload.familyId)
         return true;
-    return Boolean(await Session.exists({ userId: payload.userId, familyId: payload.familyId, expiresAt: { $gt: new Date() } }));
+    return Boolean(await Session.exists({
+        userId: payload.userId,
+        familyId: payload.familyId,
+        expiresAt: { $gt: new Date() },
+    }));
 }
 //# sourceMappingURL=accessToken.js.map

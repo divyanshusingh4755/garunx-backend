@@ -15,7 +15,9 @@ export class BookingBuilder {
         const hasService = Boolean(cart.serviceId);
         const hasPackage = Boolean(cart.packageId);
         if (hasService === hasPackage) {
-            throw new Error(hasService ? "Cart cannot contain both serviceId and packageId" : "Cart must contain either serviceId or packageId");
+            throw new Error(hasService
+                ? "Cart cannot contain both serviceId and packageId"
+                : "Cart must contain either serviceId or packageId");
         }
         return hasService ? "SERVICE" : "PACKAGE";
     }
@@ -26,7 +28,10 @@ export class BookingBuilder {
             sgstAmount: taxSummary?.sgstAmount ?? 0,
             igstAmount: taxSummary?.igstAmount ?? 0,
             totalTax: taxSummary?.totalTax ?? 0,
-            ...(taxSummary?.supplierStateCode ? { supplierStateCode: taxSummary.supplierStateCode } : {}), ...(taxSummary?.placeOfSupplyStateCode ? { placeOfSupplyStateCode: taxSummary.placeOfSupplyStateCode } : {}),
+            ...(taxSummary?.supplierStateCode ? { supplierStateCode: taxSummary.supplierStateCode } : {}),
+            ...(taxSummary?.placeOfSupplyStateCode
+                ? { placeOfSupplyStateCode: taxSummary.placeOfSupplyStateCode }
+                : {}),
         };
     }
     static buildMainPricing(cart) {
@@ -34,7 +39,9 @@ export class BookingBuilder {
             baseAmount: cart.basePrice,
             addonAmount: cart.addonPrice,
             subtotal: cart.subtotal,
-            ...(cart.couponId && cart.couponCode ? { couponId: cart.couponId, couponCode: cart.couponCode } : {}),
+            ...(cart.couponId && cart.couponCode
+                ? { couponId: cart.couponId, couponCode: cart.couponCode }
+                : {}),
             discountAmount: cart.discountAmount,
             // Copy finalized ADMIN commission snapshot from cart. Do NOT recalculate here.
             commissionPercentage: cart.commissionPercentage,
@@ -49,7 +56,9 @@ export class BookingBuilder {
     static async buildFromCart(cart) {
         const plainCart = this.toPlainCart(cart);
         const cartType = this.validateCartType(plainCart);
-        return cartType === "SERVICE" ? this.buildServiceBooking(plainCart) : this.buildPackageBooking(plainCart);
+        return cartType === "SERVICE"
+            ? this.buildServiceBooking(plainCart)
+            : this.buildPackageBooking(plainCart);
     }
     static async buildServiceBooking(cart) {
         if (!cart.serviceId) {
@@ -64,8 +73,14 @@ export class BookingBuilder {
         }
         const plainCart = this.toPlainCart(cart);
         const selectedComponents = [
-            ...(plainCart.selectedComponents ?? []).map((component) => ({ ...component, componentType: "DEFAULT" })),
-            ...(plainCart.addonComponents ?? []).map((component) => ({ ...component, componentType: "ADDON" })),
+            ...(plainCart.selectedComponents ?? []).map((component) => ({
+                ...component,
+                componentType: "DEFAULT",
+            })),
+            ...(plainCart.addonComponents ?? []).map((component) => ({
+                ...component,
+                componentType: "ADDON",
+            })),
         ];
         const components = await this.buildComponentSnapshots(selectedComponents, service._id, cart.tierId, "SERVICE.selectedComponents");
         // For direct SERVICE cart, selectedServices[0] represents the main service itself.
@@ -120,9 +135,12 @@ export class BookingBuilder {
         }
         const selectedCartServices = plainCart.selectedServices ?? [];
         const addonCartServices = plainCart.addonServices ?? [];
-        const allServiceIds = [...selectedCartServices.map((service) => service.serviceId), ...addonCartServices.map((service) => service.serviceId),];
-        const services = allServiceIds.length > 0 ? await Service.find({ _id: { $in: allServiceIds, }, }).lean() : [];
-        const serviceMap = new Map(services.map((service) => [service._id.toString(), service,]));
+        const allServiceIds = [
+            ...selectedCartServices.map((service) => service.serviceId),
+            ...addonCartServices.map((service) => service.serviceId),
+        ];
+        const services = allServiceIds.length > 0 ? await Service.find({ _id: { $in: allServiceIds } }).lean() : [];
+        const serviceMap = new Map(services.map((service) => [service._id.toString(), service]));
         const selectedServices = [];
         for (const selectedService of selectedCartServices) {
             if (!selectedService.serviceId) {
@@ -151,9 +169,15 @@ export class BookingBuilder {
                 packageId: packageDocument._id,
                 packageSnapshot: {
                     name: packageDocument.name,
-                    ...(packageDocument.shortDescription ? { shortDescription: packageDocument.shortDescription, } : {}),
-                    ...(packageDocument.thumbnailImage ? { thumbnailImage: packageDocument.thumbnailImage, } : {}),
-                    ...(packageDocument.packageReference ? { packageReference: packageDocument.packageReference, } : {}),
+                    ...(packageDocument.shortDescription
+                        ? { shortDescription: packageDocument.shortDescription }
+                        : {}),
+                    ...(packageDocument.thumbnailImage
+                        ? { thumbnailImage: packageDocument.thumbnailImage }
+                        : {}),
+                    ...(packageDocument.packageReference
+                        ? { packageReference: packageDocument.packageReference }
+                        : {}),
                 },
                 selectedServices,
                 addonServices,
@@ -171,7 +195,7 @@ export class BookingBuilder {
                 },
             },
         };
-        return { entries: [entry], pricing: this.buildMainPricing(plainCart), };
+        return { entries: [entry], pricing: this.buildMainPricing(plainCart) };
     }
     static async buildPackageServiceConfiguration(cart, service, selectedService, serviceRole) {
         if (!selectedService?.serviceId) {
@@ -222,7 +246,13 @@ export class BookingBuilder {
         if (!tax) {
             return { taxableAmount: 0, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, totalTax: 0 };
         }
-        return { taxableAmount: tax.taxableAmount, cgstAmount: tax.cgstAmount, sgstAmount: tax.sgstAmount, igstAmount: tax.igstAmount, totalTax: tax.totalTax };
+        return {
+            taxableAmount: tax.taxableAmount,
+            cgstAmount: tax.cgstAmount,
+            sgstAmount: tax.sgstAmount,
+            igstAmount: tax.igstAmount,
+            totalTax: tax.totalTax,
+        };
     }
     static async buildComponentSnapshots(components, serviceId, tierId, source) {
         if (components.length === 0) {
@@ -250,7 +280,10 @@ export class BookingBuilder {
             ServiceComponent.find({ serviceId, tierId, componentId: { $in: componentIds } }).lean(),
         ]);
         const componentMap = new Map(componentDocs.map((component) => [component._id.toString(), component]));
-        const serviceComponentMap = new Map(serviceComponents.map((serviceComponent) => [serviceComponent.componentId.toString(), serviceComponent]));
+        const serviceComponentMap = new Map(serviceComponents.map((serviceComponent) => [
+            serviceComponent.componentId.toString(),
+            serviceComponent,
+        ]));
         return components.map((component) => {
             const componentId = component.componentId.toString();
             const componentDocument = componentMap.get(componentId);
@@ -263,7 +296,10 @@ export class BookingBuilder {
                 isRemovable: componentDocument?.isRemovable ?? false,
                 isBundled: componentDocument?.isBundled ?? false,
                 selected: true,
-                selectedItems: (component.items ?? []).map((item) => ({ itemId: item.itemId, name: item.name, })),
+                selectedItems: (component.items ?? []).map((item) => ({
+                    itemId: item.itemId,
+                    name: item.name,
+                })),
                 pricing: {
                     priceBeforeDiscount: component.priceBeforeDiscount,
                     discountAmount: component.discountAmount,

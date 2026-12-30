@@ -1,5 +1,5 @@
 import { auditAdmin } from "../middleware/admin-audit.js";
-import { Router, } from "express";
+import { Router } from "express";
 import { body, param } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
 import { bulkUpsertPackageTierMappings, replacePackageTierMappings, getServicesByPackageAndTier, updatePackageTierService, } from "../controllers/packagetiermap.controllers.js";
@@ -14,12 +14,36 @@ const packageTierValidation = [
     validate,
 ];
 const mappingBodyValidation = [
-    body("packageId").notEmpty().withMessage("packageId is required").isMongoId().withMessage("Invalid packageId"),
-    body("tierId").notEmpty().withMessage("tierId is required").isMongoId().withMessage("Invalid tierId"),
-    body("services").exists({ checkNull: true }).withMessage("services is required").isArray().withMessage("services must be an array"),
-    body("services.*.serviceId").notEmpty().withMessage("serviceId is required").isMongoId().withMessage("Invalid serviceId"),
-    body("services.*.isRequired").optional().isBoolean().withMessage("isRequired must be boolean").toBoolean(),
-    body("services.*.isRelated").optional().isBoolean().withMessage("isRelated must be boolean").toBoolean(),
+    body("packageId")
+        .notEmpty()
+        .withMessage("packageId is required")
+        .isMongoId()
+        .withMessage("Invalid packageId"),
+    body("tierId")
+        .notEmpty()
+        .withMessage("tierId is required")
+        .isMongoId()
+        .withMessage("Invalid tierId"),
+    body("services")
+        .exists({ checkNull: true })
+        .withMessage("services is required")
+        .isArray()
+        .withMessage("services must be an array"),
+    body("services.*.serviceId")
+        .notEmpty()
+        .withMessage("serviceId is required")
+        .isMongoId()
+        .withMessage("Invalid serviceId"),
+    body("services.*.isRequired")
+        .optional()
+        .isBoolean()
+        .withMessage("isRequired must be boolean")
+        .toBoolean(),
+    body("services.*.isRelated")
+        .optional()
+        .isBoolean()
+        .withMessage("isRelated must be boolean")
+        .toBoolean(),
     body("services").custom((services) => {
         if (!Array.isArray(services)) {
             return true;
@@ -34,13 +58,25 @@ const mappingBodyValidation = [
     validate,
 ];
 const singleBodyValdation = [
-    body("packageId").notEmpty().withMessage("packageId is required").isMongoId().withMessage("Invalid packageId"),
-    body("tierId").notEmpty().withMessage("tierId is required").isMongoId().withMessage("Invalid tierId"),
-    body("serviceId").notEmpty().withMessage("serviceId is required").isMongoId().withMessage("Invalid serviceId"),
+    body("packageId")
+        .notEmpty()
+        .withMessage("packageId is required")
+        .isMongoId()
+        .withMessage("Invalid packageId"),
+    body("tierId")
+        .notEmpty()
+        .withMessage("tierId is required")
+        .isMongoId()
+        .withMessage("Invalid tierId"),
+    body("serviceId")
+        .notEmpty()
+        .withMessage("serviceId is required")
+        .isMongoId()
+        .withMessage("Invalid serviceId"),
     body("isRequired").optional().isBoolean().withMessage("isRequired must be boolean").toBoolean(),
     body("isRelated").optional().isBoolean().withMessage("isRelated must be boolean").toBoolean(),
     body().custom((payload) => {
-        const allowedFields = ["packageId", "tierId", "serviceId", "isRequired", "isRelated",];
+        const allowedFields = ["packageId", "tierId", "serviceId", "isRequired", "isRelated"];
         const suppliedFields = Object.keys(payload ?? {});
         const invalidFields = suppliedFields.filter((field) => !allowedFields.includes(field));
         if (invalidFields.length > 0) {

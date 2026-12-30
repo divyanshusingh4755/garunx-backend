@@ -15,7 +15,13 @@ export const notificationPushWorker = new Worker(NOTIFICATION_QUEUE_NAMES.PUSH, 
         throw error instanceof Error ? error : new Error("Push delivery failed");
     }
 }, { connection: redisWorkerConnection, concurrency: 10 });
-notificationPushWorker.on("completed", (job) => { console.log(`[NOTIFICATION PUSH] Completed: ${job.id}`); });
-notificationPushWorker.on("failed", (job, error) => { console.error(`[NOTIFICATION PUSH] Failed: ${job?.id}`, error.message); });
-notificationPushWorker.on("error", (error) => { console.error("[NOTIFICATION PUSH] Worker error:", error); });
+notificationPushWorker.on("completed", (job) => {
+    console.log(`[NOTIFICATION PUSH] Completed: ${job.id}`);
+});
+notificationPushWorker.on("failed", (job, error) => {
+    console.error(`[NOTIFICATION PUSH] Failed: ${job?.id}`, error.message);
+});
+notificationPushWorker.on("error", (error) => {
+    console.error("[NOTIFICATION PUSH] Worker error:", error);
+});
 //# sourceMappingURL=notification-push.worker.js.map

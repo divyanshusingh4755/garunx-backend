@@ -4,15 +4,23 @@ const getStatusCode = (error) => {
     if (error instanceof HttpError) {
         return error.statusCode;
     }
-    if (typeof error === "object" && error !== null && "name" in error && error.name === "ValidationError") {
+    if (typeof error === "object" &&
+        error !== null &&
+        "name" in error &&
+        error.name === "ValidationError") {
         return 400;
     }
-    if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+    if (typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === 11000) {
         return 409;
     }
     return 500;
 };
-const getErrorMessage = (error, fallback) => { return error instanceof Error ? error.message : fallback; };
+const getErrorMessage = (error, fallback) => {
+    return error instanceof Error ? error.message : fallback;
+};
 export const bulkUpsertPackageTierPricing = async (req, res) => {
     try {
         const result = await PackageTierPricingService.bulkUpsertTierPricing(req.body);

@@ -18,12 +18,12 @@ export const chatImageUpload = multer({
             const extensionMap = {
                 "image/jpeg": ".jpg",
                 "image/png": ".png",
-                "image/webp": ".webp"
+                "image/webp": ".webp",
             };
             const extension = extensionMap[file.mimetype];
             const fileName = randomUUID();
             callback(null, `chat/${conversationId}/${fileName}${extension}`);
-        }
+        },
     }),
     limits: { fileSize: 5 * 1024 * 1024, files: 5 },
     fileFilter: (_req, file, callback) => {
@@ -32,6 +32,6 @@ export const chatImageUpload = multer({
             return;
         }
         callback(null, true);
-    }
+    },
 });
 //# sourceMappingURL=chatImageUpload.js.map

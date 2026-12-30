@@ -24,7 +24,7 @@ const parsePositiveInteger = (value, fallback, maximum) => {
 };
 export const getAllReviews = async (req, res) => {
     try {
-        const { searchTerm, direction, visibility, moderationStatus, isDeleted, rating, reviewerId, revieweeId, bookingId, limit, page, sortBy, sortOrder } = req.query;
+        const { searchTerm, direction, visibility, moderationStatus, isDeleted, rating, reviewerId, revieweeId, bookingId, limit, page, sortBy, sortOrder, } = req.query;
         const params = {
             limit: parsePositiveInteger(limit, 40, 100),
             page: parsePositiveInteger(page, 1),
@@ -226,6 +226,12 @@ export const getMyReviews = async (req, res) => {
         if (typeof req.query.direction === "string") {
             params.direction = req.query.direction;
         }
+        if (typeof req.query.searchTerm === "string") {
+            const searchTerm = req.query.searchTerm.trim();
+            if (searchTerm) {
+                params.searchTerm = searchTerm;
+            }
+        }
         const result = await ReviewService.getMyReviews(params);
         return res.status(200).json({
             success: true,
@@ -262,6 +268,12 @@ export const getMyReceivedReviews = async (req, res) => {
         if (req.query.rating !== undefined) {
             params.rating = Number(req.query.rating);
         }
+        if (typeof req.query.searchTerm === "string") {
+            const searchTerm = req.query.searchTerm.trim();
+            if (searchTerm) {
+                params.searchTerm = searchTerm;
+            }
+        }
         const result = await ReviewService.getMyReceivedReviews(params);
         return res.status(200).json({
             success: true,
@@ -291,6 +303,12 @@ export const getCoordinatorReviews = async (req, res) => {
         };
         if (req.query.rating !== undefined) {
             params.rating = Number(req.query.rating);
+        }
+        if (typeof req.query.searchTerm === "string") {
+            const searchTerm = req.query.searchTerm.trim();
+            if (searchTerm) {
+                params.searchTerm = searchTerm;
+            }
         }
         const result = await ReviewService.getCoordinatorReviews(params);
         return res.status(200).json({
@@ -322,7 +340,7 @@ export const exportReviewsCsv = async (req, res) => {
     catch (error) {
         return res.status(getErrorStatus(error)).json({
             success: false,
-            message: getErrorMessage(error, "Failed to export reviews")
+            message: getErrorMessage(error, "Failed to export reviews"),
         });
     }
 };

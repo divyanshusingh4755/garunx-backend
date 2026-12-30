@@ -1,5 +1,13 @@
 import mongoose, { Types } from "mongoose";
-import { Cart, type IAddonService, type ICart, type ICartSubService, type ISelectedComponent, type ISelectedComponentItem, type ISelectedService } from "../models/cart.model.js";
+import {
+  Cart,
+  type IAddonService,
+  type ICart,
+  type ICartSubService,
+  type ISelectedComponent,
+  type ISelectedComponentItem,
+  type ISelectedService,
+} from "../models/cart.model.js";
 import { Service } from "../models/service.model.js";
 import { Package } from "../models/package.model.js";
 import { ServiceComponent } from "../models/servicecomponent.model.js";
@@ -17,6 +25,9 @@ import { buildCartOwnerQuery, type CartOwner } from "../utils/getCartOwner.js";
 import { CouponService } from "./coupon.service.js";
 import type { ILineTax } from "../types/tax.types.js";
 import { SubServiceComponent } from "../models/subservices.model.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
+import { HttpError } from "../utils/httpError.js";
+import { escapeCsv } from "../utils/csv.js";
 
 interface CartValidationResult {
   isValid: boolean;
@@ -27,18 +38,32 @@ interface CartValidationResult {
 
 class CartService {
   private static applyLineTax(target: { tax?: ILineTax }, tax: ILineTax | undefined): void {
-    if (tax) { target.tax = tax; }
-    else { delete target.tax; }
+    if (tax) {
+      target.tax = tax;
+    } else {
+      delete target.tax;
+    }
   }
 
-  private static async getSubServiceSnapshotsByServiceIds(serviceIds: Types.ObjectId[]): Promise<Map<string, ICartSubService[]>> {
-    if (serviceIds.length === 0) { return new Map(); }
+  private static async getSubServiceSnapshotsByServiceIds(
+    serviceIds: Types.ObjectId[],
+  ): Promise<Map<string, ICartSubService[]>> {
+    if (serviceIds.length === 0) {
+      return new Map();
+    }
 
     // Remove duplicate service IDs before querying.
-    const uniqueServiceIds = [...new Map(serviceIds.map((serviceId) => [serviceId.toString(), serviceId])).values()];
+    const uniqueServiceIds = [
+      ...new Map(serviceIds.map((serviceId) => [serviceId.toString(), serviceId])).values(),
+    ];
 
     // One query for ALL services. Avoids N+1 queries when a package contains many services.
-    const subServices = await SubServiceComponent.find({ serviceId: { $in: uniqueServiceIds }, isActive: true }).sort({ createdAt: 1 }).lean();
+    const subServices = await SubServiceComponent.find({
+      serviceId: { $in: uniqueServiceIds },
+      isActive: true,
+    })
+      .sort({ createdAt: 1 })
+      .lean();
     const subServiceMap = new Map<string, ICartSubService[]>();
 
     // Always initialize every requested service with an empty array. This guarantees: subServices: [] instead of undefined.
@@ -63,7 +88,9 @@ class CartService {
     return subServiceMap;
   }
 
-  private static round(value: number): number { return Math.round((value + Number.EPSILON) * 100) / 100; }
+  private static round(value: number): number {
+    return Math.round((value + Number.EPSILON) * 100) / 100;
+  }
 
   private static normalizeCommissionPercentage(value: unknown): number {
     const percentage = Number(value ?? 0);
@@ -73,16 +100,28 @@ class CartService {
     return this.round(percentage);
   }
 
-  private static getCommissionBaseFromLine(line: { amount: number; discountAmount: number, tax?: ILineTax }): number {
+  private static getCommissionBaseFromLine(line: {
+    amount: number;
+    discountAmount: number;
+    tax?: ILineTax;
+  }): number {
     // Commission is always calculated after discount and before tax. For tax-inclusive prices, taxableAmount is correct pre-tax base.
-    if (line.tax) { return this.round(line.tax.taxableAmount) }
+    if (line.tax) {
+      return this.round(line.tax.taxableAmount);
+    }
     return this.round(Math.max(0, line.amount - line.discountAmount));
   }
 
-  private static async applyCommissionResults(cart: ICart, totals: CartTotals, session?: mongoose.ClientSession): Promise<void> {
+  private static async applyCommissionResults(
+    cart: ICart,
+    totals: CartTotals,
+    session?: mongoose.ClientSession,
+  ): Promise<void> {
     if (cart.serviceId) {
       const serviceQuery = Service.findById(cart.serviceId).select("_id commissionPercentage");
-      if (session) { serviceQuery.session(session) };
+      if (session) {
+        serviceQuery.session(session);
+      }
 
       const service = await serviceQuery.lean();
       if (!service) throw new Error("Service not found while calculating commission");
@@ -90,18 +129,27 @@ class CartService {
       const commissionPercentage = this.normalizeCommissionPercentage(service.commissionPercentage);
       let commissionBaseAmount = 0;
 
-      for (const component of [...(cart.selectedComponents ?? []), ...(cart.addonComponents ?? [])]) {
+      for (const component of [
+        ...(cart.selectedComponents ?? []),
+        ...(cart.addonComponents ?? []),
+      ]) {
         const line = totals.componentLines.get(component.componentId.toString());
-        if (!line) { continue };
+        if (!line) {
+          continue;
+        }
 
-        commissionBaseAmount = this.round(commissionBaseAmount + this.getCommissionBaseFromLine(line))
+        commissionBaseAmount = this.round(
+          commissionBaseAmount + this.getCommissionBaseFromLine(line),
+        );
       }
 
-      const commissionAmount = this.round((commissionBaseAmount * commissionPercentage) / 100)
+      const commissionAmount = this.round((commissionBaseAmount * commissionPercentage) / 100);
       cart.commissionPercentage = commissionPercentage;
       cart.commissionBaseAmount = commissionBaseAmount;
       cart.commissionAmount = commissionAmount;
-      cart.coordinatorPayableAmount = this.round(Math.max(0, cart.commissionBaseAmount - cart.commissionAmount));
+      cart.coordinatorPayableAmount = this.round(
+        Math.max(0, cart.commissionBaseAmount - cart.commissionAmount),
+      );
 
       // Service cart pricing is component-based. SelectedServices contains the main servcie snapshot for display/booking structure, so keep the rate there but leave its line commission to 0 to avoid double counting.
       for (const selectedService of cart.selectedServices ?? []) {
@@ -112,28 +160,43 @@ class CartService {
       return;
     }
 
-    if (!cart.packageId) { throw new Error("Cart must contain either serviceId or packageId") }
+    if (!cart.packageId) {
+      throw new Error("Cart must contain either serviceId or packageId");
+    }
     const packageQuery = Package.findById(cart.packageId).select("_id commissionPercentage");
-    if (session) { packageQuery.session(session) }
+    if (session) {
+      packageQuery.session(session);
+    }
 
     const pkg = await packageQuery.lean();
-    if (!pkg) { throw new Error("Package not found while calculating commission") }
+    if (!pkg) {
+      throw new Error("Package not found while calculating commission");
+    }
 
-    const packageCommissionPercentage = this.normalizeCommissionPercentage(pkg.commissionPercentage);
+    const packageCommissionPercentage = this.normalizeCommissionPercentage(
+      pkg.commissionPercentage,
+    );
     const addonServiceIds = (cart.addonServices ?? []).map((service) => service.serviceId);
     const addonCommissionMap = new Map<string, number>();
 
     if (addonServiceIds.length > 0) {
-      const addonQuery = Service.find({ _id: { $in: addonServiceIds } }).select("_id commissionPercentage")
-      if (session) { addonQuery.session(session) }
+      const addonQuery = Service.find({ _id: { $in: addonServiceIds } }).select(
+        "_id commissionPercentage",
+      );
+      if (session) {
+        addonQuery.session(session);
+      }
 
       const addonServiceDocs = await addonQuery.lean();
       for (const service of addonServiceDocs) {
-        addonCommissionMap.set(service._id.toString(), this.normalizeCommissionPercentage(service.commissionPercentage))
+        addonCommissionMap.set(
+          service._id.toString(),
+          this.normalizeCommissionPercentage(service.commissionPercentage),
+        );
       }
 
       if (addonCommissionMap.size !== new Set(addonServiceIds.map((id) => id.toString())).size) {
-        throw new Error("One or more addon services no longer exist")
+        throw new Error("One or more addon services no longer exist");
       }
     }
 
@@ -142,11 +205,13 @@ class CartService {
 
     // Main package services use the PACKAGE commission percentage.
     for (const selectedService of cart.selectedServices ?? []) {
-      const line = totals.serviceLines.get(selectedService.serviceId.toString())
-      if (!line) { continue; }
+      const line = totals.serviceLines.get(selectedService.serviceId.toString());
+      if (!line) {
+        continue;
+      }
 
       const lineBase = this.getCommissionBaseFromLine(line);
-      const lineCommission = this.round((lineBase * packageCommissionPercentage) / 100)
+      const lineCommission = this.round((lineBase * packageCommissionPercentage) / 100);
 
       selectedService.commissionPercentage = packageCommissionPercentage;
       selectedService.commissionAmount = lineCommission;
@@ -158,15 +223,17 @@ class CartService {
     for (const addonService of cart.addonServices ?? []) {
       const serviceId = addonService.serviceId.toString();
       const line = totals.serviceLines.get(serviceId);
-      if (!line) { continue; }
+      if (!line) {
+        continue;
+      }
 
       const addonCommissionPercentage = addonCommissionMap.get(serviceId);
       if (addonCommissionPercentage === undefined) {
-        throw new Error(`Commission configuration not found for addon service: ${serviceId}`)
+        throw new Error(`Commission configuration not found for addon service: ${serviceId}`);
       }
 
       const lineBase = this.getCommissionBaseFromLine(line);
-      const lineCommission = this.round((lineBase * addonCommissionPercentage) / 100)
+      const lineCommission = this.round((lineBase * addonCommissionPercentage) / 100);
       addonService.commissionPercentage = addonCommissionPercentage;
       addonService.commissionAmount = lineCommission;
       commissionBaseAmount = this.round(commissionBaseAmount + lineBase);
@@ -176,71 +243,122 @@ class CartService {
     cart.commissionPercentage = packageCommissionPercentage;
     cart.commissionBaseAmount = commissionBaseAmount;
     cart.commissionAmount = commissionAmount;
-    cart.coordinatorPayableAmount = this.round(Math.max(0, cart.commissionBaseAmount - cart.commissionAmount));
+    cart.coordinatorPayableAmount = this.round(
+      Math.max(0, cart.commissionBaseAmount - cart.commissionAmount),
+    );
 
     cart.markModified("selectedServices");
     cart.markModified("addonServices");
   }
 
   private static ensureUniqueIds(values: unknown[], fieldName: string): void {
-    const normalized = values.map((value: any) => String(value?.itemId ?? value?.componentId ?? value?.serviceId ?? value));
-    if (new Set(normalized).size !== normalized.length) { throw new Error(`Duplicate ${fieldName} are not allowed`); }
+    const normalized = values.map((value: any) =>
+      String(value?.itemId ?? value?.componentId ?? value?.serviceId ?? value),
+    );
+    if (new Set(normalized).size !== normalized.length) {
+      throw new Error(`Duplicate ${fieldName} are not allowed`);
+    }
   }
 
   private static clearLineDiscounts(cart: ICart): void {
-    for (const component of cart.selectedComponents ?? []) { component.discountAmount = 0; }
-    for (const component of cart.addonComponents ?? []) { component.discountAmount = 0; }
-    for (const service of cart.selectedServices ?? []) { service.discountAmount = 0; }
-    for (const service of cart.addonServices ?? []) { service.discountAmount = 0; }
+    for (const component of cart.selectedComponents ?? []) {
+      component.discountAmount = 0;
+    }
+    for (const component of cart.addonComponents ?? []) {
+      component.discountAmount = 0;
+    }
+    for (const service of cart.selectedServices ?? []) {
+      service.discountAmount = 0;
+    }
+    for (const service of cart.addonServices ?? []) {
+      service.discountAmount = 0;
+    }
   }
 
-  private static allocateDiscountToCartLines(cart: ICart, totals: CartTotals, totalDiscount: number): void {
+  private static allocateDiscountToCartLines(
+    cart: ICart,
+    totals: CartTotals,
+    totalDiscount: number,
+  ): void {
     this.clearLineDiscounts(cart);
-    if (totalDiscount <= 0 || totals.subtotal <= 0) { return; }
+    if (totalDiscount <= 0 || totals.subtotal <= 0) {
+      return;
+    }
 
-    const lines: Array<{ amount: number; applyDiscount: (discount: number) => void; }> = [];
+    const lines: Array<{ amount: number; applyDiscount: (discount: number) => void }> = [];
 
     for (const component of cart.selectedComponents ?? []) {
       const componentId = component.componentId.toString();
       const pricingLine = totals.componentLines.get(componentId);
-      if (!pricingLine) { continue; }
+      if (!pricingLine) {
+        continue;
+      }
 
-      lines.push({ amount: pricingLine.amount, applyDiscount: (discount) => { component.discountAmount = discount; } });
+      lines.push({
+        amount: pricingLine.amount,
+        applyDiscount: (discount) => {
+          component.discountAmount = discount;
+        },
+      });
     }
 
     for (const component of cart.addonComponents ?? []) {
       const componentId = component.componentId.toString();
       const pricingLine = totals.componentLines.get(componentId);
-      if (!pricingLine) { continue; }
+      if (!pricingLine) {
+        continue;
+      }
 
-      lines.push({ amount: pricingLine.amount, applyDiscount: (discount) => { component.discountAmount = discount; } });
+      lines.push({
+        amount: pricingLine.amount,
+        applyDiscount: (discount) => {
+          component.discountAmount = discount;
+        },
+      });
     }
 
     for (const service of cart.selectedServices ?? []) {
       const serviceId = service.serviceId.toString();
       const pricingLine = totals.serviceLines.get(serviceId);
-      if (!pricingLine) { continue; }
+      if (!pricingLine) {
+        continue;
+      }
 
-      lines.push({ amount: pricingLine.amount, applyDiscount: (discount) => { service.discountAmount = discount; } });
+      lines.push({
+        amount: pricingLine.amount,
+        applyDiscount: (discount) => {
+          service.discountAmount = discount;
+        },
+      });
     }
 
     for (const service of cart.addonServices ?? []) {
       const serviceId = service.serviceId.toString();
       const pricingLine = totals.serviceLines.get(serviceId);
-      if (!pricingLine) { continue; }
+      if (!pricingLine) {
+        continue;
+      }
 
-      lines.push({ amount: pricingLine.amount, applyDiscount: (discount) => { service.discountAmount = discount; } });
+      lines.push({
+        amount: pricingLine.amount,
+        applyDiscount: (discount) => {
+          service.discountAmount = discount;
+        },
+      });
     }
 
-    if (lines.length === 0) { return; }
+    if (lines.length === 0) {
+      return;
+    }
 
     let allocatedDiscount = 0;
     lines.forEach((line, index) => {
       let lineDiscount: number;
 
       // Give the final line the remaining amount. This avoids rounding differences.
-      if (index === lines.length - 1) { lineDiscount = this.round(totalDiscount - allocatedDiscount); }
-      else {
+      if (index === lines.length - 1) {
+        lineDiscount = this.round(totalDiscount - allocatedDiscount);
+      } else {
         lineDiscount = this.round((line.amount / totals.subtotal) * totalDiscount);
         lineDiscount = Math.min(lineDiscount, line.amount);
       }
@@ -264,13 +382,19 @@ class CartService {
       igstAmount: totals.taxSummary.igstAmount,
       totalTax: totals.taxSummary.totalTax,
 
-      ...(totals.taxSummary.supplierStateCode ? { supplierStateCode: totals.taxSummary.supplierStateCode } : {}),
-      ...(totals.taxSummary.placeOfSupplyStateCode ? { placeOfSupplyStateCode: totals.taxSummary.placeOfSupplyStateCode } : {}),
+      ...(totals.taxSummary.supplierStateCode
+        ? { supplierStateCode: totals.taxSummary.supplierStateCode }
+        : {}),
+      ...(totals.taxSummary.placeOfSupplyStateCode
+        ? { placeOfSupplyStateCode: totals.taxSummary.placeOfSupplyStateCode }
+        : {}),
     };
 
     for (const component of cart.selectedComponents ?? []) {
       const line = totals.componentLines.get(component.componentId.toString());
-      if (!line) { continue; }
+      if (!line) {
+        continue;
+      }
 
       component.priceBeforeDiscount = line.amount;
       component.discountAmount = line.discountAmount;
@@ -281,7 +405,9 @@ class CartService {
 
     for (const component of cart.addonComponents ?? []) {
       const line = totals.componentLines.get(component.componentId.toString());
-      if (!line) { continue; }
+      if (!line) {
+        continue;
+      }
 
       component.priceBeforeDiscount = line.amount;
       component.discountAmount = line.discountAmount;
@@ -292,7 +418,9 @@ class CartService {
 
     for (const service of cart.selectedServices ?? []) {
       const line = totals.serviceLines.get(service.serviceId.toString());
-      if (!line) { continue; }
+      if (!line) {
+        continue;
+      }
 
       service.priceBeforeDiscount = line.amount;
       service.discountAmount = line.discountAmount;
@@ -303,7 +431,9 @@ class CartService {
 
     for (const service of cart.addonServices ?? []) {
       const line = totals.serviceLines.get(service.serviceId.toString());
-      if (!line) { continue; }
+      if (!line) {
+        continue;
+      }
 
       service.priceBeforeDiscount = line.amount;
       service.discountAmount = line.discountAmount;
@@ -320,7 +450,9 @@ class CartService {
   }
 
   static ensureCartEditable(cart: ICart) {
-    if (!["ACTIVE", "SCHEDULED"].includes(cart.status)) { throw new Error(`Cart cannot be modified in ${cart.status} state`); }
+    if (!["ACTIVE", "SCHEDULED"].includes(cart.status)) {
+      throw new Error(`Cart cannot be modified in ${cart.status} state`);
+    }
   }
 
   private static formatCartResponse(cart: any, totals: CartTotals) {
@@ -381,7 +513,11 @@ class CartService {
   static async createServiceCart(owner: CartOwner, payload: any) {
     const { serviceId, tierId, locationId } = payload;
 
-    if (!Types.ObjectId.isValid(serviceId) || !Types.ObjectId.isValid(tierId) || !Types.ObjectId.isValid(locationId)) {
+    if (
+      !Types.ObjectId.isValid(serviceId) ||
+      !Types.ObjectId.isValid(tierId) ||
+      !Types.ObjectId.isValid(locationId)
+    ) {
       throw new Error("Invalid serviceId, tierId, or locationId");
     }
 
@@ -422,7 +558,19 @@ class CartService {
     const serviceSubServices = subServiceMap.get(service._id.toString()) ?? [];
 
     // Main service is also represented inside selectedServices for consistent frontend response structure. IMPORTANT: These prices are initially 0 because SERVICE cart pricing comes from selectedComponents, not selectedServices.
-    const selectedServices: ISelectedService[] = [{ serviceId: service._id, name: service.name, subServices: serviceSubServices, components: [], priceBeforeDiscount: 0, discountAmount: 0, price: 0, commissionPercentage: this.normalizeCommissionPercentage(service.commissionPercentage), commissionAmount: 0 }];
+    const selectedServices: ISelectedService[] = [
+      {
+        serviceId: service._id,
+        name: service.name,
+        subServices: serviceSubServices,
+        components: [],
+        priceBeforeDiscount: 0,
+        discountAmount: 0,
+        price: 0,
+        commissionPercentage: this.normalizeCommissionPercentage(service.commissionPercentage),
+        commissionAmount: 0,
+      },
+    ];
 
     const cart = await Cart.create({
       ...ownerQuery,
@@ -464,42 +612,72 @@ class CartService {
   static async createPackageCart(owner: CartOwner, payload: any) {
     const { packageId, tierId, locationId } = payload;
 
-    if (!Types.ObjectId.isValid(packageId) || !Types.ObjectId.isValid(tierId) || !Types.ObjectId.isValid(locationId)) {
+    if (
+      !Types.ObjectId.isValid(packageId) ||
+      !Types.ObjectId.isValid(tierId) ||
+      !Types.ObjectId.isValid(locationId)
+    ) {
       throw new Error("Invalid packageId, tierId, or locationId");
     }
 
     const pkg = await Package.findById(packageId);
-    if (!pkg || !pkg.isActive || !pkg.isComplete) { throw new Error("Package is not available"); }
+    if (!pkg || !pkg.isActive || !pkg.isComplete) {
+      throw new Error("Package is not available");
+    }
 
     const tier = pkg.tiers.find((item) => item.tierId.toString() === tierId);
     const location = pkg.locations.find((item) => item.locationId.toString() === locationId);
 
-    if (!tier) { throw new Error("Invalid tier"); }
-    if (!location) { throw new Error("Invalid location"); }
-    if (!location.isActive) { throw new Error("Location is inactive for this package"); }
+    if (!tier) {
+      throw new Error("Invalid tier");
+    }
+    if (!location) {
+      throw new Error("Invalid location");
+    }
+    if (!location.isActive) {
+      throw new Error("Location is inactive for this package");
+    }
 
     const packageTierMap = await PackageTierMap.findOne({ packageId, tierId }).lean();
-    if (!packageTierMap) { throw new Error("Package tier mapping not found"); }
+    if (!packageTierMap) {
+      throw new Error("Package tier mapping not found");
+    }
 
     // Required services are automatically part of the package. Related services remain addons.
-    const requiredServices = (packageTierMap.services ?? []).filter((service) => service.isRequired && !service.isRelated);
-    if (requiredServices.length === 0) { throw new Error("Package has no required services configured"); }
+    const requiredServices = (packageTierMap.services ?? []).filter(
+      (service) => service.isRequired && !service.isRelated,
+    );
+    if (requiredServices.length === 0) {
+      throw new Error("Package has no required services configured");
+    }
 
     const requiredServiceIds = requiredServices.map((service) => service.serviceId);
     // Fetch pricing.
-    const pricingRows = await PackageTierPricing.find({ packageId, tierId, locationId, serviceId: { $in: requiredServiceIds } }).lean();
-    const pricingMap = new Map(pricingRows.map((pricing) => [pricing.serviceId.toString(), pricing]));
+    const pricingRows = await PackageTierPricing.find({
+      packageId,
+      tierId,
+      locationId,
+      serviceId: { $in: requiredServiceIds },
+    }).lean();
+    const pricingMap = new Map(
+      pricingRows.map((pricing) => [pricing.serviceId.toString(), pricing]),
+    );
 
     // Validate pricing for every required service.
     for (const service of requiredServices) {
       const serviceId = service.serviceId.toString();
-      if (!pricingMap.has(serviceId)) { throw new Error(`Pricing not found for required service: ${service.name}`); }
+      if (!pricingMap.has(serviceId)) {
+        throw new Error(`Pricing not found for required service: ${service.name}`);
+      }
     }
 
     // Fetch ALL active sub-service steps for ALL required package services. Only one MongoDB query is performed.
     const subServiceMap = await this.getSubServiceSnapshotsByServiceIds(requiredServiceIds);
 
-    const serviceComponents = await ServiceComponent.find({ serviceId: { $in: requiredServiceIds }, tierId }).lean();
+    const serviceComponents = await ServiceComponent.find({
+      serviceId: { $in: requiredServiceIds },
+      tierId,
+    }).lean();
     const serviceComponentMap = new Map<string, typeof serviceComponents>();
     for (const component of serviceComponents) {
       const key = component.serviceId.toString();
@@ -519,10 +697,18 @@ class CartService {
         name: service.name,
         subServices: subServiceMap.get(serviceId) ?? [],
         components: components.map((component) => {
-          if (!component.componentId) { throw new Error(`Invalid ServiceComponent for service "${service.name}": componentId is missing`); }
+          if (!component.componentId) {
+            throw new Error(
+              `Invalid ServiceComponent for service "${service.name}": componentId is missing`,
+            );
+          }
           const items = (component.items ?? []).map((item) => {
-            if (!item.itemId) { throw new Error(`Invalid item in component "${component.name}" for service "${service.name}": itemId is missing`); }
-            return { itemId: item.itemId, name: item.name, };
+            if (!item.itemId) {
+              throw new Error(
+                `Invalid item in component "${component.name}" for service "${service.name}": itemId is missing`,
+              );
+            }
+            return { itemId: item.itemId, name: item.name };
           });
 
           return {
@@ -540,8 +726,7 @@ class CartService {
         commissionPercentage: this.normalizeCommissionPercentage(pkg.commissionPercentage),
         commissionAmount: 0,
       };
-    },
-    );
+    });
 
     const ownerQuery = buildCartOwnerQuery(owner);
     const existingCart = await Cart.findOne({
@@ -589,94 +774,240 @@ class CartService {
   }
 
   static async getUserCarts(owner: CartOwner, filters: any = {}) {
+    // Mandatory cart ownership restriction.
     const ownerQuery = buildCartOwnerQuery(owner);
-    const query: any = { ...ownerQuery };
 
+    const query: any = {
+      ...ownerQuery,
+    };
+
+    // Preserve existing comma-separated status filtering.
     if (filters.status) {
-      const statuses = filters.status.split(",").map((s: string) => s.trim());
-      query.status = { $in: statuses };
+      if (typeof filters.status !== "string") {
+        throw new HttpError(400, "Status must be a single string");
+      }
+
+      const statuses = filters.status.split(",").map((status: string) => status.trim());
+
+      query.status = {
+        $in: statuses,
+      };
     } else {
-      query.status = { $nin: ["EXPIRED", "DELETED"] };
+      query.status = {
+        $nin: ["EXPIRED", "DELETED"],
+      };
     }
 
+    // Normalize search term.
+    if (filters.searchTerm !== undefined && typeof filters.searchTerm !== "string") {
+      throw new HttpError(400, "Search term must be a single string");
+    }
+
+    const searchTerm = typeof filters.searchTerm === "string" ? filters.searchTerm.trim() : "";
+
+    if (searchTerm.length > 100) {
+      throw new HttpError(400, "Search term cannot exceed 100 characters");
+    }
+
+    // Apply search before pagination.
+    if (searchTerm) {
+      const regex = new RegExp(escapeRegex(searchTerm), "i");
+
+      const enumRegex = new RegExp(escapeRegex(searchTerm.replace(/\s+/g, "_")), "i");
+
+      const searchConditions: Record<string, unknown>[] = [
+        {
+          name: regex,
+        },
+        {
+          tierName: regex,
+        },
+        {
+          locationName: regex,
+        },
+        {
+          status: enumRegex,
+        },
+      ];
+
+      // Exact ObjectId search.
+      if (/^[a-fA-F0-9]{24}$/.test(searchTerm)) {
+        const objectId = new Types.ObjectId(searchTerm);
+
+        searchConditions.push(
+          {
+            _id: objectId,
+          },
+          {
+            serviceId: objectId,
+          },
+          {
+            packageId: objectId,
+          },
+        );
+      }
+
+      // Search must never replace ownership
+      // or existing status restrictions.
+      query.$and = [
+        {
+          $or: searchConditions,
+        },
+      ];
+    }
+
+    // Preserve existing pagination behaviour.
     const parsedPage = Number(filters.page);
     const parsedLimit = Number(filters.limit);
 
     const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
-    const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 10;
+
+    const limit =
+      Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 10;
+
     const skip = (page - 1) * limit;
 
+    if (!Number.isSafeInteger(skip)) {
+      throw new HttpError(400, "Invalid pagination");
+    }
+
     const [carts, total] = await Promise.all([
-      Cart.find(query).sort({ updatedAt: -1 }).skip(skip).limit(limit).select("serviceId packageId name thumbnailImage tierName locationName status totalAmount updatedAt scheduledDate scheduledTime activeBookingId"),
+      Cart.find(query)
+        .sort({
+          updatedAt: -1,
+          _id: -1,
+        })
+        .skip(skip)
+        .limit(limit)
+        .select(
+          "serviceId packageId name thumbnailImage tierName locationName status totalAmount updatedAt scheduledDate scheduledTime activeBookingId",
+        ),
+
       Cart.countDocuments(query),
     ]);
 
-    return { carts, pagination: { total, page, limit, totalPages: Math.ceil(total / limit), hasNextPage: page < Math.ceil(total / limit), hasPreviousPage: page > 1 } };
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      carts,
+
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
   }
 
   static async getCartById(owner: CartOwner, cartId: string) {
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) }).lean();
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     // Service Cart
     if (cart.serviceId) {
       const service = await Service.findById(cart.serviceId).lean();
-      if (!service) { throw new Error("Service not found"); }
+      if (!service) {
+        throw new Error("Service not found");
+      }
 
       // Fetch components for this service and tier
-      const serviceComponents = await ServiceComponent.find({ serviceId: service._id, tierId: cart.tierId }).lean();
+      const serviceComponents = await ServiceComponent.find({
+        serviceId: service._id,
+        tierId: cart.tierId,
+      }).lean();
       const componentIds = serviceComponents.map((c) => c.componentId);
-      const componentsMap = new Map((await Component.find({ _id: { $in: componentIds } }).lean()).map((c) => [c._id.toString(), c]));
+      const componentsMap = new Map(
+        (await Component.find({ _id: { $in: componentIds } }).lean()).map((c) => [
+          c._id.toString(),
+          c,
+        ]),
+      );
       const itemIds = serviceComponents.flatMap((c) => c.items?.map((i) => i.itemId) || []);
-      const itemsMap = new Map((await ComponentItem.find({ _id: { $in: itemIds } }).lean()).map((i) => [i._id.toString(), i]));
+      const itemsMap = new Map(
+        (await ComponentItem.find({ _id: { $in: itemIds } }).lean()).map((i) => [
+          i._id.toString(),
+          i,
+        ]),
+      );
 
       // Hydrate selected components
-      const hydratedSelectedComponents = (cart.selectedComponents || []).map(
-        (comp) => ({
-          ...comp,
-          component: componentsMap.get(comp.componentId.toString()),
-          items: (comp.items || []).map((item) => ({
-            ...item,
-            itemDetails: itemsMap.get(item.itemId.toString()),
-          })),
-        }),
-      );
+      const hydratedSelectedComponents = (cart.selectedComponents || []).map((comp) => ({
+        ...comp,
+        component: componentsMap.get(comp.componentId.toString()),
+        items: (comp.items || []).map((item) => ({
+          ...item,
+          itemDetails: itemsMap.get(item.itemId.toString()),
+        })),
+      }));
 
-      const hydratedAddonComponents = (cart.addonComponents || []).map(
-        (comp) => ({
-          ...comp,
-          component: componentsMap.get(comp.componentId?.toString()),
-          items: (comp.items || []).map((item) => ({
-            ...item,
-            itemDetails: itemsMap.get(item.itemId.toString()),
-          })),
-        }),
-      );
+      const hydratedAddonComponents = (cart.addonComponents || []).map((comp) => ({
+        ...comp,
+        component: componentsMap.get(comp.componentId?.toString()),
+        items: (comp.items || []).map((item) => ({
+          ...item,
+          itemDetails: itemsMap.get(item.itemId.toString()),
+        })),
+      }));
 
-      return { ...cart, service, selectedComponents: hydratedSelectedComponents, addonComponents: hydratedAddonComponents };
+      return {
+        ...cart,
+        service,
+        selectedComponents: hydratedSelectedComponents,
+        addonComponents: hydratedAddonComponents,
+      };
     }
 
     // Package Cart
     if (cart.packageId) {
-      const pkg = (await Package.findById(cart.packageId).populate("tierMappings").lean({ virtuals: true })) as any;
-      if (!pkg) { throw new Error("Package not found"); }
+      const pkg = (await Package.findById(cart.packageId)
+        .populate("tierMappings")
+        .lean({ virtuals: true })) as any;
+      if (!pkg) {
+        throw new Error("Package not found");
+      }
 
       // Get services for this cart's tier
-      const packageTierMap = pkg.tierMappings?.find((m: any) => m.tierId.toString() === cart.tierId.toString());
+      const packageTierMap = pkg.tierMappings?.find(
+        (m: any) => m.tierId.toString() === cart.tierId.toString(),
+      );
 
-      const serviceIds = packageTierMap?.services?.map((s: { serviceId: mongoose.Types.ObjectId; name: string; isRequired: boolean; }) => s.serviceId) || [];
+      const serviceIds =
+        packageTierMap?.services?.map(
+          (s: { serviceId: mongoose.Types.ObjectId; name: string; isRequired: boolean }) =>
+            s.serviceId,
+        ) || [];
 
       // Fetch services
       const services = await Service.find({ _id: { $in: serviceIds } }).lean();
 
       // Fetch all components for these services in this tier
-      const serviceComponents = await ServiceComponent.find({ serviceId: { $in: serviceIds }, tierId: cart.tierId }).lean();
+      const serviceComponents = await ServiceComponent.find({
+        serviceId: { $in: serviceIds },
+        tierId: cart.tierId,
+      }).lean();
       const componentIds = serviceComponents.map((c) => c.componentId);
-      const componentsMap = new Map((await Component.find({ _id: { $in: componentIds } }).lean()).map((c) => [c._id.toString(), c]));
+      const componentsMap = new Map(
+        (await Component.find({ _id: { $in: componentIds } }).lean()).map((c) => [
+          c._id.toString(),
+          c,
+        ]),
+      );
       const itemIds = serviceComponents.flatMap((c) => c.items?.map((i) => i.itemId) || []);
-      const itemsMap = new Map((await ComponentItem.find({ _id: { $in: itemIds } }).lean()).map((i) => [i._id.toString(), i]));
+      const itemsMap = new Map(
+        (await ComponentItem.find({ _id: { $in: itemIds } }).lean()).map((i) => [
+          i._id.toString(),
+          i,
+        ]),
+      );
 
       // Group service components by serviceId
       const serviceComponentMap = new Map<string, typeof serviceComponents>();
@@ -685,7 +1016,10 @@ class CartService {
         const key = sc.serviceId.toString();
 
         let components = serviceComponentMap.get(key);
-        if (!components) { components = []; serviceComponentMap.set(key, components); }
+        if (!components) {
+          components = [];
+          serviceComponentMap.set(key, components);
+        }
         components.push(sc);
       }
 
@@ -707,14 +1041,30 @@ class CartService {
       // HYDRATE ADDON SERVICES
       const addonServiceIds = cart.addonServices?.map((s: any) => s.serviceId) || [];
       const addonServicesFromDB = await Service.find({ _id: { $in: addonServiceIds } }).lean();
-      const addonServicesMap = new Map(addonServicesFromDB.map((service) => [service._id.toString(), service]));
-      const hydratedAddonServices = (cart.addonServices || []).map((addon: any) => ({ ...addon, service: addonServicesMap.get(addon.serviceId.toString()) }));
+      const addonServicesMap = new Map(
+        addonServicesFromDB.map((service) => [service._id.toString(), service]),
+      );
+      const hydratedAddonServices = (cart.addonServices || []).map((addon: any) => ({
+        ...addon,
+        service: addonServicesMap.get(addon.serviceId.toString()),
+      }));
       const selectedServiceIds = cart.selectedServices?.map((s: any) => s.serviceId) || [];
-      const selectedServicesFromDB = await Service.find({ _id: { $in: selectedServiceIds } }).lean();
+      const selectedServicesFromDB = await Service.find({
+        _id: { $in: selectedServiceIds },
+      }).lean();
       const selectedServicesMap = new Map(selectedServicesFromDB.map((s) => [s._id.toString(), s]));
-      const hydratedSelectedServices = (cart.selectedServices || []).map((s: any) => ({ ...s, service: selectedServicesMap.get(String(s.serviceId)) }));
+      const hydratedSelectedServices = (cart.selectedServices || []).map((s: any) => ({
+        ...s,
+        service: selectedServicesMap.get(String(s.serviceId)),
+      }));
 
-      return { ...cart, package: pkg, services: hydratedServices, selectedServices: hydratedSelectedServices, addonServices: hydratedAddonServices };
+      return {
+        ...cart,
+        package: pkg,
+        services: hydratedServices,
+        selectedServices: hydratedSelectedServices,
+        addonServices: hydratedAddonServices,
+      };
     }
 
     throw new Error("Invalid cart type");
@@ -723,41 +1073,82 @@ class CartService {
   static async updateSelectedComponents(owner: CartOwner, cartId: string, payload: any) {
     const { selectedComponents } = payload;
 
-    if (!Array.isArray(selectedComponents)) { throw new Error("selectedComponents must be an array"); }
-    this.ensureUniqueIds(selectedComponents.map((item: any) => item?.componentId), "componentIds");
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!Array.isArray(selectedComponents)) {
+      throw new Error("selectedComponents must be an array");
+    }
+    this.ensureUniqueIds(
+      selectedComponents.map((item: any) => item?.componentId),
+      "componentIds",
+    );
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
 
-    if (!cart.serviceId) { throw new Error("This operation is only allowed for service carts"); }
+    if (!cart.serviceId) {
+      throw new Error("This operation is only allowed for service carts");
+    }
 
-    const serviceComponents = await ServiceComponent.find({ serviceId: cart.serviceId, tierId: cart.tierId }).lean();
+    const serviceComponents = await ServiceComponent.find({
+      serviceId: cart.serviceId,
+      tierId: cart.tierId,
+    }).lean();
     const componentMap = new Map(serviceComponents.map((c) => [c.componentId.toString(), c]));
-    const missingRequired = serviceComponents.filter((c) => c.isRequired).filter((c) => { return !selectedComponents?.some((sc: any) => sc.componentId.toString() === c.componentId.toString()); });
+    const missingRequired = serviceComponents
+      .filter((c) => c.isRequired)
+      .filter((c) => {
+        return !selectedComponents?.some(
+          (sc: any) => sc.componentId.toString() === c.componentId.toString(),
+        );
+      });
 
-    if (missingRequired.length > 0) { throw new Error(`Missing required components: ${missingRequired.map((c) => c.name).join(", ")}`); }
+    if (missingRequired.length > 0) {
+      throw new Error(
+        `Missing required components: ${missingRequired.map((c) => c.name).join(", ")}`,
+      );
+    }
 
     const formattedComponents: ISelectedComponent[] = [];
 
     for (const sc of selectedComponents || []) {
       const componentConfig = componentMap.get(sc.componentId.toString());
-      if (!componentConfig) { throw new Error(`Invalid component`); }
+      if (!componentConfig) {
+        throw new Error(`Invalid component`);
+      }
 
-      const pricing = await ServicePricing.findOne({ serviceId: cart.serviceId, componentId: sc.componentId, tierId: cart.tierId, locationId: cart.locationId, isActive: true }).lean();
-      if (!pricing) { throw new Error(`Pricing not found for ${componentConfig.name}`); }
+      const pricing = await ServicePricing.findOne({
+        serviceId: cart.serviceId,
+        componentId: sc.componentId,
+        tierId: cart.tierId,
+        locationId: cart.locationId,
+        isActive: true,
+      }).lean();
+      if (!pricing) {
+        throw new Error(`Pricing not found for ${componentConfig.name}`);
+      }
 
       const allowedItems = componentConfig.items || [];
       const formattedItems: ISelectedComponentItem[] = [];
 
       for (const selectedItem of sc.items || []) {
-        const selectedItemId = typeof selectedItem === "string" ? selectedItem : selectedItem?.itemId;
-        if (!selectedItemId) { throw new Error(`Invalid item format in ${componentConfig.name}`); }
+        const selectedItemId =
+          typeof selectedItem === "string" ? selectedItem : selectedItem?.itemId;
+        if (!selectedItemId) {
+          throw new Error(`Invalid item format in ${componentConfig.name}`);
+        }
 
-        const matchedItem = allowedItems.find((item) => item.itemId.toString() === selectedItemId.toString());
-        if (!matchedItem) { throw new Error(`Invalid item in ${componentConfig.name}`); }
+        const matchedItem = allowedItems.find(
+          (item) => item.itemId.toString() === selectedItemId.toString(),
+        );
+        if (!matchedItem) {
+          throw new Error(`Invalid item in ${componentConfig.name}`);
+        }
 
         formattedItems.push({ itemId: matchedItem.itemId, name: matchedItem.name });
       }
@@ -782,28 +1173,52 @@ class CartService {
   static async updateAddonComponents(owner: CartOwner, cartId: string, payload: any) {
     const { addonComponents } = payload;
 
-    if (!Array.isArray(addonComponents)) { throw new Error("addonComponents must be an array"); }
-    this.ensureUniqueIds(addonComponents.map((item: any) => item?.componentId), "componentIds");
+    if (!Array.isArray(addonComponents)) {
+      throw new Error("addonComponents must be an array");
+    }
+    this.ensureUniqueIds(
+      addonComponents.map((item: any) => item?.componentId),
+      "componentIds",
+    );
 
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
 
-    if (!cart.serviceId) { throw new Error("This operation is only allowed for service carts"); }
+    if (!cart.serviceId) {
+      throw new Error("This operation is only allowed for service carts");
+    }
 
-    const serviceComponents = await ServiceComponent.find({ serviceId: cart.serviceId, tierId: cart.tierId }).lean();
+    const serviceComponents = await ServiceComponent.find({
+      serviceId: cart.serviceId,
+      tierId: cart.tierId,
+    }).lean();
     const componentMap = new Map(serviceComponents.map((c) => [c.componentId.toString(), c]));
 
     const updatedAddonComponents: ISelectedComponent[] = [];
     for (const ac of addonComponents || []) {
       const component = componentMap.get(ac.componentId?.toString());
-      if (!component) { throw new Error("Invalid addon component for this service"); }
+      if (!component) {
+        throw new Error("Invalid addon component for this service");
+      }
 
-      const pricing = await ServicePricing.findOne({ serviceId: cart.serviceId, componentId: ac.componentId, tierId: cart.tierId, locationId: cart.locationId, isActive: true }).lean();
-      if (!pricing) { throw new Error(`Pricing not found for ${component.name}`); }
+      const pricing = await ServicePricing.findOne({
+        serviceId: cart.serviceId,
+        componentId: ac.componentId,
+        tierId: cart.tierId,
+        locationId: cart.locationId,
+        isActive: true,
+      }).lean();
+      if (!pricing) {
+        throw new Error(`Pricing not found for ${component.name}`);
+      }
 
       const allowedItems = component.items || [];
       const formattedItems: ISelectedComponentItem[] = [];
@@ -812,11 +1227,18 @@ class CartService {
       this.ensureUniqueIds(requestedItems, "itemIds");
 
       for (const selectedItem of requestedItems) {
-        const selectedItemId = typeof selectedItem === "string" ? selectedItem : selectedItem?.itemId;
-        if (!selectedItemId) { throw new Error(`Invalid item format in ${component.name}`); }
+        const selectedItemId =
+          typeof selectedItem === "string" ? selectedItem : selectedItem?.itemId;
+        if (!selectedItemId) {
+          throw new Error(`Invalid item format in ${component.name}`);
+        }
 
-        const matchedItem = allowedItems.find((item) => item.itemId.toString() === selectedItemId.toString());
-        if (!matchedItem) { throw new Error(`Invalid item selected for ${component.name}`); }
+        const matchedItem = allowedItems.find(
+          (item) => item.itemId.toString() === selectedItemId.toString(),
+        );
+        if (!matchedItem) {
+          throw new Error(`Invalid item selected for ${component.name}`);
+        }
 
         formattedItems.push({ itemId: matchedItem.itemId, name: matchedItem.name });
       }
@@ -842,14 +1264,22 @@ class CartService {
   static async updateSelectedServices(owner: CartOwner, cartId: string, payload: any) {
     const { serviceIds } = payload;
 
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
-    if (!cart.packageId) { throw new Error("This operation is only allowed for package carts"); }
-    if (!Array.isArray(serviceIds)) { throw new Error("serviceIds must be an array"); }
+    if (!cart.packageId) {
+      throw new Error("This operation is only allowed for package carts");
+    }
+    if (!Array.isArray(serviceIds)) {
+      throw new Error("serviceIds must be an array");
+    }
 
     this.ensureUniqueIds(serviceIds, "serviceIds");
 
@@ -860,30 +1290,53 @@ class CartService {
       }
     }
 
-    const packageTierMap = await PackageTierMap.findOne({ packageId: cart.packageId, tierId: cart.tierId }).lean();
-    if (!packageTierMap) { throw new Error("Package tier mapping not found"); }
+    const packageTierMap = await PackageTierMap.findOne({
+      packageId: cart.packageId,
+      tierId: cart.tierId,
+    }).lean();
+    if (!packageTierMap) {
+      throw new Error("Package tier mapping not found");
+    }
 
     const allowedServices = packageTierMap.services ?? [];
 
     // Required non-related package services cannot be removed.
-    const requiredServiceIds = allowedServices.filter((service) => service.isRequired && !service.isRelated).map((service) => service.serviceId.toString());
+    const requiredServiceIds = allowedServices
+      .filter((service) => service.isRequired && !service.isRelated)
+      .map((service) => service.serviceId.toString());
     const selectedServiceIdSet = new Set(serviceIds.map((serviceId: any) => serviceId.toString()));
-    const missingRequiredServices = requiredServiceIds.filter((serviceId) => !selectedServiceIdSet.has(serviceId));
+    const missingRequiredServices = requiredServiceIds.filter(
+      (serviceId) => !selectedServiceIdSet.has(serviceId),
+    );
 
-    if (missingRequiredServices.length > 0) { throw new Error("All required package services must be selected"); }
+    if (missingRequiredServices.length > 0) {
+      throw new Error("All required package services must be selected");
+    }
 
     // Pricing for selected services.
-    const pricingList = await PackageTierPricing.find({ packageId: cart.packageId, tierId: cart.tierId, locationId: cart.locationId, serviceId: { $in: serviceIds } }).lean();
-    const pricingMap = new Map(pricingList.map((pricing) => [pricing.serviceId.toString(), pricing.finalPrice]));
+    const pricingList = await PackageTierPricing.find({
+      packageId: cart.packageId,
+      tierId: cart.tierId,
+      locationId: cart.locationId,
+      serviceId: { $in: serviceIds },
+    }).lean();
+    const pricingMap = new Map(
+      pricingList.map((pricing) => [pricing.serviceId.toString(), pricing.finalPrice]),
+    );
 
     // Convert IDs to ObjectIds so the helper gets strongly typed IDs.
-    const requestedServiceObjectIds = serviceIds.map((serviceId: any) => new Types.ObjectId(serviceId.toString()));
+    const requestedServiceObjectIds = serviceIds.map(
+      (serviceId: any) => new Types.ObjectId(serviceId.toString()),
+    );
 
     // Fetch all service steps in ONE query.
     const subServiceMap = await this.getSubServiceSnapshotsByServiceIds(requestedServiceObjectIds);
     const selectedServices: ISelectedService[] = [];
 
-    const serviceComponents = await ServiceComponent.find({ serviceId: { $in: requestedServiceObjectIds }, tierId: cart.tierId }).lean();
+    const serviceComponents = await ServiceComponent.find({
+      serviceId: { $in: requestedServiceObjectIds },
+      tierId: cart.tierId,
+    }).lean();
     const serviceComponentMap = new Map<string, typeof serviceComponents>();
 
     for (const component of serviceComponents) {
@@ -895,12 +1348,22 @@ class CartService {
 
     for (const serviceId of serviceIds) {
       const serviceIdString = serviceId.toString();
-      const matchedService = allowedServices.find((service) => service.serviceId.toString() === serviceIdString);
-      if (!matchedService) { throw new Error("Invalid service selected"); }
-      if (matchedService.isRelated) { throw new Error(`${matchedService.name} is an addon service. Use updateAddonServices instead.`); }
+      const matchedService = allowedServices.find(
+        (service) => service.serviceId.toString() === serviceIdString,
+      );
+      if (!matchedService) {
+        throw new Error("Invalid service selected");
+      }
+      if (matchedService.isRelated) {
+        throw new Error(
+          `${matchedService.name} is an addon service. Use updateAddonServices instead.`,
+        );
+      }
 
       const price = pricingMap.get(serviceIdString);
-      if (price === undefined) { throw new Error(`Pricing not found for service ${matchedService.name}`); }
+      if (price === undefined) {
+        throw new Error(`Pricing not found for service ${matchedService.name}`);
+      }
 
       selectedServices.push({
         serviceId: matchedService.serviceId,
@@ -908,19 +1371,31 @@ class CartService {
         // Backend automatically inserts every active service step.
         subServices: subServiceMap.get(serviceIdString) ?? [],
         components: (serviceComponentMap.get(serviceIdString) ?? []).map((component) => {
-          if (!component.componentId) { throw new Error(`Invalid ServiceComponent for service "${matchedService.name}": componentId is missing`); }
-          if (!Types.ObjectId.isValid(component.componentId.toString())) { throw new Error(`Invalid ServiceComponent for service "${matchedService.name}": componentId is invalid`); }
+          if (!component.componentId) {
+            throw new Error(
+              `Invalid ServiceComponent for service "${matchedService.name}": componentId is missing`,
+            );
+          }
+          if (!Types.ObjectId.isValid(component.componentId.toString())) {
+            throw new Error(
+              `Invalid ServiceComponent for service "${matchedService.name}": componentId is invalid`,
+            );
+          }
 
           const items = (component.items ?? []).map((item) => {
             if (!item.itemId) {
-              throw new Error(`Invalid item in component "${component.name}" for service "${matchedService.name}": itemId is missing`);
+              throw new Error(
+                `Invalid item in component "${component.name}" for service "${matchedService.name}": itemId is missing`,
+              );
             }
 
             if (!Types.ObjectId.isValid(item.itemId.toString())) {
-              throw new Error(`Invalid item in component "${component.name}" for service "${matchedService.name}": itemId is invalid`);
+              throw new Error(
+                `Invalid item in component "${component.name}" for service "${matchedService.name}": itemId is invalid`,
+              );
             }
 
-            return { itemId: item.itemId, name: item.name, };
+            return { itemId: item.itemId, name: item.name };
           });
 
           return {
@@ -931,8 +1406,7 @@ class CartService {
             discountAmount: 0,
             totalPrice: 0,
           };
-        }
-        ),
+        }),
         priceBeforeDiscount: price,
         discountAmount: 0,
         price,
@@ -950,38 +1424,65 @@ class CartService {
 
   static async updateAddonServices(owner: CartOwner, cartId: string, payload: any) {
     const { serviceIds } = payload;
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
 
-    if (!cart.packageId) { throw new Error("This operation is only allowed for package carts"); }
-    if (!Array.isArray(serviceIds)) { throw new Error("serviceIds must be an array"); }
+    if (!cart.packageId) {
+      throw new Error("This operation is only allowed for package carts");
+    }
+    if (!Array.isArray(serviceIds)) {
+      throw new Error("serviceIds must be an array");
+    }
 
     this.ensureUniqueIds(serviceIds, "serviceIds");
 
     // Validate IDs before querying.
     for (const serviceId of serviceIds) {
-      if (!Types.ObjectId.isValid(serviceId)) { throw new Error(`Invalid serviceId: ${serviceId}`); }
+      if (!Types.ObjectId.isValid(serviceId)) {
+        throw new Error(`Invalid serviceId: ${serviceId}`);
+      }
     }
 
-    const packageTierMap = await PackageTierMap.findOne({ packageId: cart.packageId, tierId: cart.tierId }).lean();
-    if (!packageTierMap) { throw new Error("Package tier mapping not found"); }
+    const packageTierMap = await PackageTierMap.findOne({
+      packageId: cart.packageId,
+      tierId: cart.tierId,
+    }).lean();
+    if (!packageTierMap) {
+      throw new Error("Package tier mapping not found");
+    }
 
     const allowedServices = packageTierMap.services ?? [];
 
     // Get pricing for requested addons.
-    const pricingList = await PackageTierPricing.find({ packageId: cart.packageId, tierId: cart.tierId, locationId: cart.locationId, serviceId: { $in: serviceIds } }).lean();
-    const pricingMap = new Map(pricingList.map((pricing) => [pricing.serviceId.toString(), pricing.finalPrice]));
-    const requestedServiceObjectIds = serviceIds.map((serviceId: any) => new Types.ObjectId(serviceId.toString()));
+    const pricingList = await PackageTierPricing.find({
+      packageId: cart.packageId,
+      tierId: cart.tierId,
+      locationId: cart.locationId,
+      serviceId: { $in: serviceIds },
+    }).lean();
+    const pricingMap = new Map(
+      pricingList.map((pricing) => [pricing.serviceId.toString(), pricing.finalPrice]),
+    );
+    const requestedServiceObjectIds = serviceIds.map(
+      (serviceId: any) => new Types.ObjectId(serviceId.toString()),
+    );
 
     // Fetch ALL active SubServiceComponents for all addon services in ONE query.
     const subServiceMap = await this.getSubServiceSnapshotsByServiceIds(requestedServiceObjectIds);
     const addonServices: IAddonService[] = [];
 
-    const serviceComponents = await ServiceComponent.find({ serviceId: { $in: requestedServiceObjectIds }, tierId: cart.tierId }).lean();
+    const serviceComponents = await ServiceComponent.find({
+      serviceId: { $in: requestedServiceObjectIds },
+      tierId: cart.tierId,
+    }).lean();
     const serviceComponentMap = new Map<string, typeof serviceComponents>();
 
     for (const component of serviceComponents) {
@@ -993,14 +1494,22 @@ class CartService {
 
     for (const serviceId of serviceIds) {
       const serviceIdString = serviceId.toString();
-      const matchedService = allowedServices.find((service) => service.serviceId.toString() === serviceIdString);
-      if (!matchedService) { throw new Error("Invalid addon service selected"); }
+      const matchedService = allowedServices.find(
+        (service) => service.serviceId.toString() === serviceIdString,
+      );
+      if (!matchedService) {
+        throw new Error("Invalid addon service selected");
+      }
 
       // Only related non-required services can be addons.
-      if (matchedService.isRequired || !matchedService.isRelated) { throw new Error(`${matchedService.name} is not an addon service.`); }
+      if (matchedService.isRequired || !matchedService.isRelated) {
+        throw new Error(`${matchedService.name} is not an addon service.`);
+      }
 
       const price = pricingMap.get(serviceIdString);
-      if (price === undefined) { throw new Error(`Pricing not found for service ${matchedService.name}`); }
+      if (price === undefined) {
+        throw new Error(`Pricing not found for service ${matchedService.name}`);
+      }
 
       addonServices.push({
         serviceId: matchedService.serviceId,
@@ -1009,14 +1518,30 @@ class CartService {
         // Automatically included.
         subServices: subServiceMap.get(serviceIdString) ?? [],
         components: (serviceComponentMap.get(serviceIdString) ?? []).map((component) => {
-          if (!component.componentId) { throw new Error(`Invalid ServiceComponent for service "${matchedService.name}": componentId is missing`); }
-          if (!Types.ObjectId.isValid(component.componentId.toString())) { throw new Error(`Invalid ServiceComponent for service "${matchedService.name}": componentId is invalid`); }
+          if (!component.componentId) {
+            throw new Error(
+              `Invalid ServiceComponent for service "${matchedService.name}": componentId is missing`,
+            );
+          }
+          if (!Types.ObjectId.isValid(component.componentId.toString())) {
+            throw new Error(
+              `Invalid ServiceComponent for service "${matchedService.name}": componentId is invalid`,
+            );
+          }
 
           const items = (component.items ?? []).map((item) => {
-            if (!item.itemId) { throw new Error(`Invalid item in component "${component.name}" for service "${matchedService.name}": itemId is missing`); }
-            if (!Types.ObjectId.isValid(item.itemId.toString())) { throw new Error(`Invalid item in component "${component.name}" for service "${matchedService.name}": itemId is invalid`); }
+            if (!item.itemId) {
+              throw new Error(
+                `Invalid item in component "${component.name}" for service "${matchedService.name}": itemId is missing`,
+              );
+            }
+            if (!Types.ObjectId.isValid(item.itemId.toString())) {
+              throw new Error(
+                `Invalid item in component "${component.name}" for service "${matchedService.name}": itemId is invalid`,
+              );
+            }
 
-            return { itemId: item.itemId, name: item.name, };
+            return { itemId: item.itemId, name: item.name };
           });
 
           return {
@@ -1027,8 +1552,7 @@ class CartService {
             discountAmount: 0,
             totalPrice: 0,
           };
-        }
-        ),
+        }),
         priceBeforeDiscount: price,
         discountAmount: 0,
         price,
@@ -1047,21 +1571,35 @@ class CartService {
   static async updateSchedule(owner: CartOwner, cartId: string, payload: any) {
     const { scheduledDate, scheduledTime } = payload;
 
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
-    if (typeof scheduledDate !== "string" || !scheduledDate.trim()) { throw new Error("scheduledDate is required"); }
-    if (typeof scheduledTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduledTime)) { throw new Error("scheduledTime is required in HH:mm format"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
+    if (typeof scheduledDate !== "string" || !scheduledDate.trim()) {
+      throw new Error("scheduledDate is required");
+    }
+    if (typeof scheduledTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduledTime)) {
+      throw new Error("scheduledTime is required in HH:mm format");
+    }
 
     // Supports: 2026-08-03 2026-08-03T00:00:00.000Z
     const datePart = scheduledDate.split("T")[0];
-    if (!datePart || !/^\d{4}-\d{2}-\d{2}$/.test(datePart)) { throw new Error("scheduledDate must be in YYYY-MM-DD format"); }
+    if (!datePart || !/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+      throw new Error("scheduledDate must be in YYYY-MM-DD format");
+    }
 
     // Interpret the selected date and time as India time/ Example/ 2026-08-03 + 10:3/ becomes 2026-08-03T05:00:00.000Z
     const scheduledAt = new Date(`${datePart}T${scheduledTime}:00+05:30`);
-    if (Number.isNaN(scheduledAt.getTime())) { throw new Error("Invalid scheduled date or time"); }
-    if (scheduledAt <= new Date()) { throw new Error("Scheduled date and time cannot be in the past"); }
+    if (Number.isNaN(scheduledAt.getTime())) {
+      throw new Error("Invalid scheduled date or time");
+    }
+    if (scheduledAt <= new Date()) {
+      throw new Error("Scheduled date and time cannot be in the past");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
 
@@ -1077,17 +1615,29 @@ class CartService {
   static async updateCustomerDetails(owner: CartOwner, cartId: string, payload: any) {
     const { bookingFor, name, email, phone, address, caste, gotra } = payload;
 
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
 
-    if (bookingFor && !["MYSELF", "OTHER"].includes(bookingFor)) { throw new Error("Invalid bookingFor value"); }
-    if (email && !email.includes("@")) { throw new Error("Invalid email format"); }
-    if (phone && phone.length < 10) { throw new Error("Invalid phone number"); }
-    if (bookingFor) { cart.bookingFor = bookingFor; }
+    if (bookingFor && !["MYSELF", "OTHER"].includes(bookingFor)) {
+      throw new Error("Invalid bookingFor value");
+    }
+    if (email && !email.includes("@")) {
+      throw new Error("Invalid email format");
+    }
+    if (phone && phone.length < 10) {
+      throw new Error("Invalid phone number");
+    }
+    if (bookingFor) {
+      cart.bookingFor = bookingFor;
+    }
 
     cart.customerDetails = {
       name: name ?? cart.customerDetails?.name,
@@ -1105,11 +1655,17 @@ class CartService {
   static async updateCartNotes(owner: CartOwner, cartId: string, payload: any) {
     const { notes } = payload;
 
-    if (notes !== undefined && typeof notes !== "string") { throw new Error("notes must be a string"); }
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (notes !== undefined && typeof notes !== "string") {
+      throw new Error("notes must be a string");
+    }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
 
@@ -1118,17 +1674,29 @@ class CartService {
     return cart;
   }
 
-  static async recalculateCart(owner: CartOwner, cartId: string, options?: { session?: mongoose.ClientSession; persist?: boolean; }) {
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+  static async recalculateCart(
+    owner: CartOwner,
+    cartId: string,
+    options?: { session?: mongoose.ClientSession; persist?: boolean },
+  ) {
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const session = options?.session;
     const cartQuery = Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (session) { cartQuery.session(session); }
+    if (session) {
+      cartQuery.session(session);
+    }
 
     const cart = await cartQuery;
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
-    if (cart.status === "CHECKOUT_PENDING" && options?.persist) { throw new Error("Cannot recalculate a cart during checkout"); }
+    if (cart.status === "CHECKOUT_PENDING" && options?.persist) {
+      throw new Error("Cannot recalculate a cart during checkout");
+    }
 
     const oldValues = {
       basePrice: cart.basePrice,
@@ -1175,35 +1743,70 @@ class CartService {
     this.applyPricingResults(cart, finalTotals);
     await this.applyCommissionResults(cart, finalTotals, session);
 
-    if (oldValues.basePrice !== cart.basePrice) { changes.push(`Base price changed from ${oldValues.basePrice} to ${cart.basePrice}`); }
-    if (oldValues.addonPrice !== cart.addonPrice) { changes.push(`Addon price changed from ${oldValues.addonPrice} to ${cart.addonPrice}`); }
-    if (oldValues.subtotal !== cart.subtotal) { changes.push(`Subtotal changed from ${oldValues.subtotal} to ${cart.subtotal}`); }
-    if (oldValues.discountAmount !== cart.discountAmount) { changes.push(`Discount changed from ${oldValues.discountAmount} to ${cart.discountAmount}`); }
-    if (oldValues.commissionPercentage !== cart.commissionPercentage) { changes.push(`Commission percentage changed from ${oldValues.commissionPercentage} to ${cart.commissionPercentage}`); }
-    if (oldValues.commissionBaseAmount !== cart.commissionBaseAmount) { changes.push(`Commission base changed from ${oldValues.commissionBaseAmount} to ${cart.commissionBaseAmount}`); }
-    if (oldValues.commissionAmount !== cart.commissionAmount) { changes.push(`Commission amount changed from ${oldValues.commissionAmount} to ${cart.commissionAmount}`); }
-    if (oldValues.totalTax !== cart.taxSummary.totalTax) { changes.push(`Tax changed from ${oldValues.totalTax} to ${cart.taxSummary.totalTax}`); }
-    if (oldValues.totalAmount !== cart.totalAmount) { changes.push(`Total amount changed from ${oldValues.totalAmount} to ${cart.totalAmount}`); }
-    if (options?.persist) { await cart.save(session ? { session } : undefined); }
+    if (oldValues.basePrice !== cart.basePrice) {
+      changes.push(`Base price changed from ${oldValues.basePrice} to ${cart.basePrice}`);
+    }
+    if (oldValues.addonPrice !== cart.addonPrice) {
+      changes.push(`Addon price changed from ${oldValues.addonPrice} to ${cart.addonPrice}`);
+    }
+    if (oldValues.subtotal !== cart.subtotal) {
+      changes.push(`Subtotal changed from ${oldValues.subtotal} to ${cart.subtotal}`);
+    }
+    if (oldValues.discountAmount !== cart.discountAmount) {
+      changes.push(`Discount changed from ${oldValues.discountAmount} to ${cart.discountAmount}`);
+    }
+    if (oldValues.commissionPercentage !== cart.commissionPercentage) {
+      changes.push(
+        `Commission percentage changed from ${oldValues.commissionPercentage} to ${cart.commissionPercentage}`,
+      );
+    }
+    if (oldValues.commissionBaseAmount !== cart.commissionBaseAmount) {
+      changes.push(
+        `Commission base changed from ${oldValues.commissionBaseAmount} to ${cart.commissionBaseAmount}`,
+      );
+    }
+    if (oldValues.commissionAmount !== cart.commissionAmount) {
+      changes.push(
+        `Commission amount changed from ${oldValues.commissionAmount} to ${cart.commissionAmount}`,
+      );
+    }
+    if (oldValues.totalTax !== cart.taxSummary.totalTax) {
+      changes.push(`Tax changed from ${oldValues.totalTax} to ${cart.taxSummary.totalTax}`);
+    }
+    if (oldValues.totalAmount !== cart.totalAmount) {
+      changes.push(`Total amount changed from ${oldValues.totalAmount} to ${cart.totalAmount}`);
+    }
+    if (options?.persist) {
+      await cart.save(session ? { session } : undefined);
+    }
 
     return { cart, changes };
   }
 
-  private static async rebuildPackageServiceComponents(cart: ICart, session?: mongoose.ClientSession): Promise<boolean> {
-    if (!cart.packageId) { return false; }
+  private static async rebuildPackageServiceComponents(
+    cart: ICart,
+    session?: mongoose.ClientSession,
+  ): Promise<boolean> {
+    if (!cart.packageId) {
+      return false;
+    }
 
     const selectedServices = cart.selectedServices ?? [];
     const addonServices = cart.addonServices ?? [];
-    const allServices = [...selectedServices, ...addonServices,];
+    const allServices = [...selectedServices, ...addonServices];
 
-    if (allServices.length === 0) { return false; }
+    if (allServices.length === 0) {
+      return false;
+    }
 
     // Validate service IDs
     const serviceIds: Types.ObjectId[] = [];
 
     for (const service of allServices) {
       if (!service?.serviceId) {
-        throw new Error(`Invalid package service "${service?.name ?? "Unknown"}": serviceId is missing`);
+        throw new Error(
+          `Invalid package service "${service?.name ?? "Unknown"}": serviceId is missing`,
+        );
       }
 
       if (!Types.ObjectId.isValid(service.serviceId.toString())) {
@@ -1214,19 +1817,26 @@ class CartService {
     }
 
     // Remove duplicates
-    const uniqueServiceIds = [...new Map(serviceIds.map((id) => [id.toString(), id,])).values(),];
+    const uniqueServiceIds = [...new Map(serviceIds.map((id) => [id.toString(), id])).values()];
 
     // Load current ServiceComponent configuration
-    const query = ServiceComponent.find({ serviceId: { $in: uniqueServiceIds, }, tierId: cart.tierId, });
+    const query = ServiceComponent.find({
+      serviceId: { $in: uniqueServiceIds },
+      tierId: cart.tierId,
+    });
 
-    if (session) { query.session(session); }
+    if (session) {
+      query.session(session);
+    }
     const serviceComponents = await query.lean();
 
     // Group ServiceComponents by serviceId
     const serviceComponentMap = new Map<string, typeof serviceComponents>();
 
     for (const component of serviceComponents) {
-      if (!component.serviceId) { continue; }
+      if (!component.serviceId) {
+        continue;
+      }
       const key = component.serviceId.toString();
       const list = serviceComponentMap.get(key) ?? [];
       list.push(component);
@@ -1236,39 +1846,49 @@ class CartService {
     let changed = false;
 
     // Build canonical component snapshots
-    const rebuildServices = (
-      services: | ISelectedService[] | IAddonService[]) => {
+    const rebuildServices = (services: ISelectedService[] | IAddonService[]) => {
       for (const service of services) {
         const serviceId = service.serviceId.toString();
         const currentComponents = serviceComponentMap.get(serviceId) ?? [];
         const rebuiltComponents: ISelectedComponent[] = currentComponents.map((component) => {
           if (!component.componentId) {
-            throw new Error(`Invalid ServiceComponent "${component.name}" for service "${service.name}": componentId is missing`);
+            throw new Error(
+              `Invalid ServiceComponent "${component.name}" for service "${service.name}": componentId is missing`,
+            );
           }
 
           if (!Types.ObjectId.isValid(component.componentId.toString())) {
-            throw new Error(`Invalid ServiceComponent "${component.name}" for service "${service.name}": componentId is invalid`);
+            throw new Error(
+              `Invalid ServiceComponent "${component.name}" for service "${service.name}": componentId is invalid`,
+            );
           }
 
           const items: ISelectedComponentItem[] = (component.items ?? []).map((item) => {
             if (!item.itemId) {
-              throw new Error(`Invalid item in component "${component.name}" for service "${service.name}": itemId is missing`);
+              throw new Error(
+                `Invalid item in component "${component.name}" for service "${service.name}": itemId is missing`,
+              );
             }
 
             if (!Types.ObjectId.isValid(item.itemId.toString())) {
-              throw new Error(`Invalid item in component "${component.name}" for service "${service.name}": itemId is invalid`);
+              throw new Error(
+                `Invalid item in component "${component.name}" for service "${service.name}": itemId is invalid`,
+              );
             }
 
             return {
               itemId: item.itemId,
               name: item.name,
             };
-          }
-          );
+          });
 
           // Preserve existing pricing/tax data
           // where possible.
-          const existing = (service.components ?? []).find((existingComponent) => existingComponent.componentId && existingComponent.componentId.toString() === component.componentId.toString());
+          const existing = (service.components ?? []).find(
+            (existingComponent) =>
+              existingComponent.componentId &&
+              existingComponent.componentId.toString() === component.componentId.toString(),
+          );
 
           return {
             componentId: component.componentId,
@@ -1277,18 +1897,23 @@ class CartService {
             priceBeforeDiscount: existing?.priceBeforeDiscount ?? 0,
             discountAmount: existing?.discountAmount ?? 0,
             totalPrice: existing?.totalPrice ?? 0,
-            ...(existing?.tax ? { tax: existing.tax, } : {}),
+            ...(existing?.tax ? { tax: existing.tax } : {}),
           };
-        }
-        );
+        });
 
         // Detect whether repair/update is needed
         const existingComponents = service.components ?? [];
-        const existingIds = existingComponents.map((component) => component.componentId?.toString() ?? "");
+        const existingIds = existingComponents.map(
+          (component) => component.componentId?.toString() ?? "",
+        );
         const rebuiltIds = rebuiltComponents.map((component) => component.componentId.toString());
-        const needsUpdate = existingIds.length !== rebuiltIds.length || existingIds.some((id, index) => !id || id !== rebuiltIds[index]);
+        const needsUpdate =
+          existingIds.length !== rebuiltIds.length ||
+          existingIds.some((id, index) => !id || id !== rebuiltIds[index]);
 
-        if (needsUpdate) { changed = true; }
+        if (needsUpdate) {
+          changed = true;
+        }
         service.components = rebuiltComponents;
       }
     };
@@ -1301,11 +1926,21 @@ class CartService {
     return changed;
   }
 
-  static async validateCart(owner: CartOwner, cartId: string, persist: boolean, session?: mongoose.ClientSession): Promise<CartValidationResult> {
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+  static async validateCart(
+    owner: CartOwner,
+    cartId: string,
+    persist: boolean,
+    session?: mongoose.ClientSession,
+  ): Promise<CartValidationResult> {
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
     // STEP 1: Recalculate current cart
 
-    const recalculated = await this.recalculateCart(owner, cartId, { persist, ...(session ? { session } : {}), });
+    const recalculated = await this.recalculateCart(owner, cartId, {
+      persist,
+      ...(session ? { session } : {}),
+    });
 
     const cart = recalculated.cart;
     const changes = recalculated.changes;
@@ -1318,177 +1953,116 @@ class CartService {
     // SERVICE CART
     if (cart.serviceId) {
       const serviceQuery = Service.findById(cart.serviceId);
-      if (session) { serviceQuery.session(session); }
+      if (session) {
+        serviceQuery.session(session);
+      }
 
       const service = await serviceQuery.lean();
       if (!service) {
         errors.push("Service no longer exists");
-      } else if (
-        !service.isActive || !service.isComplete
-      ) {
+      } else if (!service.isActive || !service.isComplete) {
         errors.push("Service is no longer available");
       } else {
-        const tierExists = service.tiers.some((tier) => tier.tierId.toString() === cart.tierId.toString());
-        const selectedLocation = service.locations.find((location) => location.locationId.toString() === cart.locationId.toString());
+        const tierExists = service.tiers.some(
+          (tier) => tier.tierId.toString() === cart.tierId.toString(),
+        );
+        const selectedLocation = service.locations.find(
+          (location) => location.locationId.toString() === cart.locationId.toString(),
+        );
         if (!tierExists) {
           errors.push("Selected service tier is no longer available");
         }
 
         if (!selectedLocation || !selectedLocation.isActive) {
-          errors.push("Selected service location is no longer available"
-          );
+          errors.push("Selected service location is no longer available");
         }
       }
 
       // Service components
-      const componentQuery = ServiceComponent.find({ serviceId: cart.serviceId, tierId: cart.tierId, });
-      if (session) { componentQuery.session(session); }
+      const componentQuery = ServiceComponent.find({
+        serviceId: cart.serviceId,
+        tierId: cart.tierId,
+      });
+      if (session) {
+        componentQuery.session(session);
+      }
 
       const serviceComponents = await componentQuery.lean();
       const requiredComponents = serviceComponents.filter((component) => component.isRequired);
       const selectedMap = new Set<string>();
 
-      for (const [index, component,] of (cart.selectedComponents ?? []).entries()) {
+      for (const [index, component] of (cart.selectedComponents ?? []).entries()) {
         if (!component?.componentId) {
-          errors.push(`Invalid selected component at index ${index}: componentId is missing`
-          );
+          errors.push(`Invalid selected component at index ${index}: componentId is missing`);
           continue;
         }
 
-        if (
-          !Types.ObjectId.isValid(
-            component.componentId.toString()
-          )
-        ) {
-          errors.push(
-            `Invalid selected componentId at index ${index}`
-          );
+        if (!Types.ObjectId.isValid(component.componentId.toString())) {
+          errors.push(`Invalid selected componentId at index ${index}`);
 
           continue;
         }
 
-        selectedMap.add(
-          component.componentId.toString()
-        );
+        selectedMap.add(component.componentId.toString());
 
-        for (
-          const [
-            itemIndex,
-            item,
-          ] of (
-            component.items ?? []
-          ).entries()
-        ) {
+        for (const [itemIndex, item] of (component.items ?? []).entries()) {
           if (!item?.itemId) {
             errors.push(
-              `Invalid item at index ${itemIndex} in component "${component.name}": itemId is missing`
+              `Invalid item at index ${itemIndex} in component "${component.name}": itemId is missing`,
             );
 
             continue;
           }
 
-          if (
-            !Types.ObjectId.isValid(
-              item.itemId.toString()
-            )
-          ) {
-            errors.push(
-              `Invalid itemId at index ${itemIndex} in component "${component.name}"`
-            );
+          if (!Types.ObjectId.isValid(item.itemId.toString())) {
+            errors.push(`Invalid itemId at index ${itemIndex} in component "${component.name}"`);
           }
         }
       }
 
-      for (
-        const component of
-        requiredComponents
-      ) {
+      for (const component of requiredComponents) {
         if (!component.componentId) {
-          errors.push(
-            `Invalid ServiceComponent "${component.name}": componentId is missing`
-          );
+          errors.push(`Invalid ServiceComponent "${component.name}": componentId is missing`);
 
           continue;
         }
 
-        if (
-          !selectedMap.has(
-            component.componentId.toString()
-          )
-        ) {
-          errors.push(
-            `Missing required component: ${component.name}`
-          );
+        if (!selectedMap.has(component.componentId.toString())) {
+          errors.push(`Missing required component: ${component.name}`);
         }
       }
 
-      if (
-        (
-          cart.selectedComponents ??
-          []
-        ).length === 0
-      ) {
-        errors.push(
-          "No components selected for service"
-        );
+      if ((cart.selectedComponents ?? []).length === 0) {
+        errors.push("No components selected for service");
       }
 
       // Service addon components
 
-      for (
-        const [
-          index,
-          component,
-        ] of (
-          cart.addonComponents ??
-          []
-        ).entries()
-      ) {
-        if (
-          !component?.componentId
-        ) {
-          errors.push(
-            `Invalid addon component at index ${index}: componentId is missing`
-          );
+      for (const [index, component] of (cart.addonComponents ?? []).entries()) {
+        if (!component?.componentId) {
+          errors.push(`Invalid addon component at index ${index}: componentId is missing`);
 
           continue;
         }
 
-        if (
-          !Types.ObjectId.isValid(
-            component.componentId.toString()
-          )
-        ) {
-          errors.push(
-            `Invalid addon componentId at index ${index}`
-          );
+        if (!Types.ObjectId.isValid(component.componentId.toString())) {
+          errors.push(`Invalid addon componentId at index ${index}`);
 
           continue;
         }
 
-        for (
-          const [
-            itemIndex,
-            item,
-          ] of (
-            component.items ?? []
-          ).entries()
-        ) {
+        for (const [itemIndex, item] of (component.items ?? []).entries()) {
           if (!item?.itemId) {
             errors.push(
-              `Invalid item at index ${itemIndex} in addon component "${component.name}": itemId is missing`
+              `Invalid item at index ${itemIndex} in addon component "${component.name}": itemId is missing`,
             );
 
             continue;
           }
 
-          if (
-            !Types.ObjectId.isValid(
-              item.itemId.toString()
-            )
-          ) {
+          if (!Types.ObjectId.isValid(item.itemId.toString())) {
             errors.push(
-              `Invalid itemId at index ${itemIndex} in addon component "${component.name}"`
+              `Invalid itemId at index ${itemIndex} in addon component "${component.name}"`,
             );
           }
         }
@@ -1503,175 +2077,101 @@ class CartService {
       // ServiceComponent before BookingBuilder sees them.
 
       try {
-        const repaired =
-          await this.rebuildPackageServiceComponents(
-            cart,
-            session
-          );
+        const repaired = await this.rebuildPackageServiceComponents(cart, session);
 
         if (repaired) {
-          changes.push(
-            "Package service component snapshots were refreshed"
-          );
+          changes.push("Package service component snapshots were refreshed");
         }
 
         if (persist) {
-          await cart.save(
-            session
-              ? { session }
-              : undefined
-          );
+          await cart.save(session ? { session } : undefined);
         }
       } catch (error: any) {
-        errors.push(
-          error.message ||
-          "Failed to refresh package components"
-        );
+        errors.push(error.message || "Failed to refresh package components");
       }
 
       // Package
 
-      const packageQuery =
-        Package.findById(
-          cart.packageId
-        );
+      const packageQuery = Package.findById(cart.packageId);
 
       if (session) {
-        packageQuery.session(
-          session
-        );
+        packageQuery.session(session);
       }
 
-      const pkg =
-        await packageQuery.lean();
+      const pkg = await packageQuery.lean();
 
       if (!pkg) {
-        errors.push(
-          "Package no longer exists"
-        );
+        errors.push("Package no longer exists");
       } else if (!pkg.isActive) {
-        errors.push(
-          "Package is no longer active"
-        );
+        errors.push("Package is no longer active");
       } else {
-        const tierExists =
-          pkg.tiers.some(
-            (tier) =>
-              tier.tierId.toString() ===
-              cart.tierId.toString()
-          );
+        const tierExists = pkg.tiers.some(
+          (tier) => tier.tierId.toString() === cart.tierId.toString(),
+        );
 
         if (!tierExists) {
-          errors.push(
-            "Selected package tier is no longer available"
-          );
+          errors.push("Selected package tier is no longer available");
         }
 
-        const location =
-          pkg.locations.find(
-            (location) =>
-              location.locationId.toString() ===
-              cart.locationId.toString()
-          );
+        const location = pkg.locations.find(
+          (location) => location.locationId.toString() === cart.locationId.toString(),
+        );
 
-        if (
-          !location ||
-          !location.isActive
-        ) {
-          errors.push(
-            "Selected package location is no longer available"
-          );
+        if (!location || !location.isActive) {
+          errors.push("Selected package location is no longer available");
         }
 
         // ---------------------------------------------------
         // Package tier mapping
         // ---------------------------------------------------
 
-        const mappingQuery =
-          PackageTierMap.findOne({
-            packageId:
-              cart.packageId,
+        const mappingQuery = PackageTierMap.findOne({
+          packageId: cart.packageId,
 
-            tierId:
-              cart.tierId,
-          });
+          tierId: cart.tierId,
+        });
 
         if (session) {
-          mappingQuery.session(
-            session
-          );
+          mappingQuery.session(session);
         }
 
-        const packageTierMap =
-          await mappingQuery.lean();
+        const packageTierMap = await mappingQuery.lean();
 
         if (!packageTierMap) {
-          errors.push(
-            "Package tier mapping no longer exists"
-          );
+          errors.push("Package tier mapping no longer exists");
         } else {
-          const selectedServiceIds =
-            new Set<string>();
+          const selectedServiceIds = new Set<string>();
 
           // ===============================================
           // INCLUDED SERVICES
           // ===============================================
 
-          for (
-            const [
-              serviceIndex,
-              service,
-            ] of (
-              cart.selectedServices ??
-              []
-            ).entries()
-          ) {
-            if (
-              !service?.serviceId
-            ) {
-              errors.push(
-                `Invalid package service at index ${serviceIndex}: serviceId is missing`
-              );
+          for (const [serviceIndex, service] of (cart.selectedServices ?? []).entries()) {
+            if (!service?.serviceId) {
+              errors.push(`Invalid package service at index ${serviceIndex}: serviceId is missing`);
 
               continue;
             }
 
-            if (
-              !Types.ObjectId.isValid(
-                service.serviceId.toString()
-              )
-            ) {
-              errors.push(
-                `Invalid package serviceId at index ${serviceIndex}`
-              );
+            if (!Types.ObjectId.isValid(service.serviceId.toString())) {
+              errors.push(`Invalid package serviceId at index ${serviceIndex}`);
 
               continue;
             }
 
-            const serviceId =
-              service.serviceId.toString();
+            const serviceId = service.serviceId.toString();
 
-            selectedServiceIds.add(
-              serviceId
+            selectedServiceIds.add(serviceId);
+
+            const mappedService = packageTierMap.services?.find(
+              (mapped) => mapped.serviceId?.toString() === serviceId,
             );
 
-            const mappedService =
-              packageTierMap.services?.find(
-                (mapped) =>
-                  mapped.serviceId
-                    ?.toString() ===
-                  serviceId
-              );
-
             if (!mappedService) {
+              errors.push(`Service "${service.name}" is no longer available in this package`);
+            } else if (mappedService.isRelated) {
               errors.push(
-                `Service "${service.name}" is no longer available in this package`
-              );
-            } else if (
-              mappedService.isRelated
-            ) {
-              errors.push(
-                `Service "${service.name}" is an addon service and cannot be selected as an included service`
+                `Service "${service.name}" is an addon service and cannot be selected as an included service`,
               );
             }
 
@@ -1679,61 +2179,35 @@ class CartService {
             // Components
             // ---------------------------------------------
 
-            for (
-              const [
-                componentIndex,
-                component,
-              ] of (
-                service.components ??
-                []
-              ).entries()
-            ) {
-              if (
-                !component?.componentId
-              ) {
+            for (const [componentIndex, component] of (service.components ?? []).entries()) {
+              if (!component?.componentId) {
                 errors.push(
-                  `Invalid component at index ${componentIndex} for package service "${service.name}": componentId is missing`
+                  `Invalid component at index ${componentIndex} for package service "${service.name}": componentId is missing`,
                 );
 
                 continue;
               }
 
-              if (
-                !Types.ObjectId.isValid(
-                  component.componentId.toString()
-                )
-              ) {
+              if (!Types.ObjectId.isValid(component.componentId.toString())) {
                 errors.push(
-                  `Invalid componentId at index ${componentIndex} for package service "${service.name}"`
+                  `Invalid componentId at index ${componentIndex} for package service "${service.name}"`,
                 );
 
                 continue;
               }
 
-              for (
-                const [
-                  itemIndex,
-                  item,
-                ] of (
-                  component.items ??
-                  []
-                ).entries()
-              ) {
+              for (const [itemIndex, item] of (component.items ?? []).entries()) {
                 if (!item?.itemId) {
                   errors.push(
-                    `Invalid item at index ${itemIndex} in component "${component.name}" for package service "${service.name}": itemId is missing`
+                    `Invalid item at index ${itemIndex} in component "${component.name}" for package service "${service.name}": itemId is missing`,
                   );
 
                   continue;
                 }
 
-                if (
-                  !Types.ObjectId.isValid(
-                    item.itemId.toString()
-                  )
-                ) {
+                if (!Types.ObjectId.isValid(item.itemId.toString())) {
                   errors.push(
-                    `Invalid itemId at index ${itemIndex} in component "${component.name}" for package service "${service.name}"`
+                    `Invalid itemId at index ${itemIndex} in component "${component.name}" for package service "${service.name}"`,
                   );
                 }
               }
@@ -1743,32 +2217,18 @@ class CartService {
             // Sub-services
             // ---------------------------------------------
 
-            for (
-              const [
-                subServiceIndex,
-                subService,
-              ] of (
-                service.subServices ??
-                []
-              ).entries()
-            ) {
-              if (
-                !subService?.subServiceId
-              ) {
+            for (const [subServiceIndex, subService] of (service.subServices ?? []).entries()) {
+              if (!subService?.subServiceId) {
                 errors.push(
-                  `Invalid sub-service at index ${subServiceIndex} for package service "${service.name}": subServiceId is missing`
+                  `Invalid sub-service at index ${subServiceIndex} for package service "${service.name}": subServiceId is missing`,
                 );
 
                 continue;
               }
 
-              if (
-                !Types.ObjectId.isValid(
-                  subService.subServiceId.toString()
-                )
-              ) {
+              if (!Types.ObjectId.isValid(subService.subServiceId.toString())) {
                 errors.push(
-                  `Invalid subServiceId at index ${subServiceIndex} for package service "${service.name}"`
+                  `Invalid subServiceId at index ${subServiceIndex} for package service "${service.name}"`,
                 );
               }
             }
@@ -1778,21 +2238,13 @@ class CartService {
           // REQUIRED PACKAGE SERVICES
           // ===============================================
 
-          for (
-            const mappedService of
-            packageTierMap.services ??
-            []
-          ) {
+          for (const mappedService of packageTierMap.services ?? []) {
             if (
               mappedService.isRequired &&
               !mappedService.isRelated &&
-              !selectedServiceIds.has(
-                mappedService.serviceId.toString()
-              )
+              !selectedServiceIds.has(mappedService.serviceId.toString())
             ) {
-              errors.push(
-                `Missing required package service: ${mappedService.name}`
-              );
+              errors.push(`Missing required package service: ${mappedService.name}`);
             }
           }
 
@@ -1800,120 +2252,64 @@ class CartService {
           // ADDON SERVICES
           // ===============================================
 
-          for (
-            const [
-              serviceIndex,
-              service,
-            ] of (
-              cart.addonServices ??
-              []
-            ).entries()
-          ) {
-            if (
-              !service?.serviceId
-            ) {
-              errors.push(
-                `Invalid addon service at index ${serviceIndex}: serviceId is missing`
-              );
+          for (const [serviceIndex, service] of (cart.addonServices ?? []).entries()) {
+            if (!service?.serviceId) {
+              errors.push(`Invalid addon service at index ${serviceIndex}: serviceId is missing`);
 
               continue;
             }
 
-            if (
-              !Types.ObjectId.isValid(
-                service.serviceId.toString()
-              )
-            ) {
-              errors.push(
-                `Invalid addon serviceId at index ${serviceIndex}`
-              );
+            if (!Types.ObjectId.isValid(service.serviceId.toString())) {
+              errors.push(`Invalid addon serviceId at index ${serviceIndex}`);
 
               continue;
             }
 
-            const serviceId =
-              service.serviceId.toString();
+            const serviceId = service.serviceId.toString();
 
-            const mappedService =
-              packageTierMap.services?.find(
-                (mapped) =>
-                  mapped.serviceId
-                    ?.toString() ===
-                  serviceId
-              );
+            const mappedService = packageTierMap.services?.find(
+              (mapped) => mapped.serviceId?.toString() === serviceId,
+            );
 
             if (!mappedService) {
-              errors.push(
-                `Addon service "${service.name}" is no longer available in this package`
-              );
-            } else if (
-              mappedService.isRequired ||
-              !mappedService.isRelated
-            ) {
-              errors.push(
-                `Service "${service.name}" is not a valid addon service`
-              );
+              errors.push(`Addon service "${service.name}" is no longer available in this package`);
+            } else if (mappedService.isRequired || !mappedService.isRelated) {
+              errors.push(`Service "${service.name}" is not a valid addon service`);
             }
 
             // ---------------------------------------------
             // Addon components
             // ---------------------------------------------
 
-            for (
-              const [
-                componentIndex,
-                component,
-              ] of (
-                service.components ??
-                []
-              ).entries()
-            ) {
-              if (
-                !component?.componentId
-              ) {
+            for (const [componentIndex, component] of (service.components ?? []).entries()) {
+              if (!component?.componentId) {
                 errors.push(
-                  `Invalid component at index ${componentIndex} for addon service "${service.name}": componentId is missing`
+                  `Invalid component at index ${componentIndex} for addon service "${service.name}": componentId is missing`,
                 );
 
                 continue;
               }
 
-              if (
-                !Types.ObjectId.isValid(
-                  component.componentId.toString()
-                )
-              ) {
+              if (!Types.ObjectId.isValid(component.componentId.toString())) {
                 errors.push(
-                  `Invalid componentId at index ${componentIndex} for addon service "${service.name}"`
+                  `Invalid componentId at index ${componentIndex} for addon service "${service.name}"`,
                 );
 
                 continue;
               }
 
-              for (
-                const [
-                  itemIndex,
-                  item,
-                ] of (
-                  component.items ??
-                  []
-                ).entries()
-              ) {
+              for (const [itemIndex, item] of (component.items ?? []).entries()) {
                 if (!item?.itemId) {
                   errors.push(
-                    `Invalid item at index ${itemIndex} in component "${component.name}" for addon service "${service.name}": itemId is missing`
+                    `Invalid item at index ${itemIndex} in component "${component.name}" for addon service "${service.name}": itemId is missing`,
                   );
 
                   continue;
                 }
 
-                if (
-                  !Types.ObjectId.isValid(
-                    item.itemId.toString()
-                  )
-                ) {
+                if (!Types.ObjectId.isValid(item.itemId.toString())) {
                   errors.push(
-                    `Invalid itemId at index ${itemIndex} in component "${component.name}" for addon service "${service.name}"`
+                    `Invalid itemId at index ${itemIndex} in component "${component.name}" for addon service "${service.name}"`,
                   );
                 }
               }
@@ -1923,32 +2319,18 @@ class CartService {
             // Addon sub-services
             // ---------------------------------------------
 
-            for (
-              const [
-                subServiceIndex,
-                subService,
-              ] of (
-                service.subServices ??
-                []
-              ).entries()
-            ) {
-              if (
-                !subService?.subServiceId
-              ) {
+            for (const [subServiceIndex, subService] of (service.subServices ?? []).entries()) {
+              if (!subService?.subServiceId) {
                 errors.push(
-                  `Invalid sub-service at index ${subServiceIndex} for addon service "${service.name}": subServiceId is missing`
+                  `Invalid sub-service at index ${subServiceIndex} for addon service "${service.name}": subServiceId is missing`,
                 );
 
                 continue;
               }
 
-              if (
-                !Types.ObjectId.isValid(
-                  subService.subServiceId.toString()
-                )
-              ) {
+              if (!Types.ObjectId.isValid(subService.subServiceId.toString())) {
                 errors.push(
-                  `Invalid subServiceId at index ${subServiceIndex} for addon service "${service.name}"`
+                  `Invalid subServiceId at index ${subServiceIndex} for addon service "${service.name}"`,
                 );
               }
             }
@@ -1956,43 +2338,25 @@ class CartService {
         }
       }
 
-      if (
-        (
-          cart.selectedServices ??
-          []
-        ).length === 0
-      ) {
-        errors.push(
-          "No services selected for package"
-        );
+      if ((cart.selectedServices ?? []).length === 0) {
+        errors.push("No services selected for package");
       }
     }
 
     // CART TYPE SAFETY
 
-    if (
-      cart.serviceId &&
-      cart.packageId
-    ) {
-      errors.push(
-        "Cart cannot contain both serviceId and packageId"
-      );
+    if (cart.serviceId && cart.packageId) {
+      errors.push("Cart cannot contain both serviceId and packageId");
     }
 
-    if (
-      !cart.serviceId &&
-      !cart.packageId
-    ) {
-      errors.push(
-        "Cart must contain either serviceId or packageId"
-      );
+    if (!cart.serviceId && !cart.packageId) {
+      errors.push("Cart must contain either serviceId or packageId");
     }
 
     // RESULT
 
     return {
-      isValid:
-        errors.length === 0,
+      isValid: errors.length === 0,
 
       errors,
       changes,
@@ -2004,69 +2368,108 @@ class CartService {
     const session = await mongoose.startSession();
 
     try {
-      const result = await session.withTransaction(async (): Promise<HydratedDocument<IBooking>> => {
-        if (!userId) { throw new Error("Token missing"); }
-        if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+      const result = await session.withTransaction(
+        async (): Promise<HydratedDocument<IBooking>> => {
+          if (!userId) {
+            throw new Error("Token missing");
+          }
+          if (!mongoose.Types.ObjectId.isValid(cartId)) {
+            throw new Error("Invalid cartId");
+          }
 
-        const cart = await Cart.findOne({ _id: cartId, userId, status: { $in: ["ACTIVE", "SCHEDULED", "CHECKOUT_PENDING"] } }, null, { session });
-        if (!cart) { throw new Error("Cart not found"); }
+          const cart = await Cart.findOne(
+            { _id: cartId, userId, status: { $in: ["ACTIVE", "SCHEDULED", "CHECKOUT_PENDING"] } },
+            null,
+            { session },
+          );
+          if (!cart) {
+            throw new Error("Cart not found");
+          }
 
-        // Reuse checkout booking.
-        if (cart.status === "CHECKOUT_PENDING" && cart.activeBookingId && cart.checkoutExpiresAt && cart.checkoutExpiresAt > new Date()) {
-          const existingBooking = await Booking.findOne({ _id: cart.activeBookingId, userId, cartId: cart._id, isDeleted: false }).session(session);
-          if (existingBooking && existingBooking.payment.status !== "PAID") { return existingBooking; }
-        }
+          // Reuse checkout booking.
+          if (
+            cart.status === "CHECKOUT_PENDING" &&
+            cart.activeBookingId &&
+            cart.checkoutExpiresAt &&
+            cart.checkoutExpiresAt > new Date()
+          ) {
+            const existingBooking = await Booking.findOne({
+              _id: cart.activeBookingId,
+              userId,
+              cartId: cart._id,
+              isDeleted: false,
+            }).session(session);
+            if (existingBooking && existingBooking.payment.status !== "PAID") {
+              return existingBooking;
+            }
+          }
 
-        if (cart.status === "CHECKOUT_PENDING" && (!cart.checkoutExpiresAt || cart.checkoutExpiresAt <= new Date())) {
-          cart.status = "ACTIVE";
-          cart.set({ checkoutExpiresAt: undefined, activeBookingId: undefined, checkedOutAt: undefined, convertedToBookingAt: undefined });
-          await cart.save({ session });
-        }
+          if (
+            cart.status === "CHECKOUT_PENDING" &&
+            (!cart.checkoutExpiresAt || cart.checkoutExpiresAt <= new Date())
+          ) {
+            cart.status = "ACTIVE";
+            cart.set({
+              checkoutExpiresAt: undefined,
+              activeBookingId: undefined,
+              checkedOutAt: undefined,
+              convertedToBookingAt: undefined,
+            });
+            await cart.save({ session });
+          }
 
-        if (!cart.scheduledAt) { throw new Error("Scheduled date not set"); }
+          if (!cart.scheduledAt) {
+            throw new Error("Scheduled date not set");
+          }
 
-        const validation = await this.validateCart({ userId }, cartId, true, session);
-        if (!validation.isValid) { throw new Error(validation.errors.join(", ")); }
+          const validation = await this.validateCart({ userId }, cartId, true, session);
+          if (!validation.isValid) {
+            throw new Error(validation.errors.join(", "));
+          }
 
-        const expiry = new Date(Date.now() + 30 * 60 * 1000);
-        const lockedCart = await Cart.findOneAndUpdate(
-          { _id: cartId, userId, status: { $in: ["ACTIVE", "SCHEDULED"] } },
-          { $set: { status: "CHECKOUT_PENDING", checkoutExpiresAt: expiry } },
-          { new: true, session },
-        );
+          const expiry = new Date(Date.now() + 30 * 60 * 1000);
+          const lockedCart = await Cart.findOneAndUpdate(
+            { _id: cartId, userId, status: { $in: ["ACTIVE", "SCHEDULED"] } },
+            { $set: { status: "CHECKOUT_PENDING", checkoutExpiresAt: expiry } },
+            { new: true, session },
+          );
 
-        if (!lockedCart) { throw new Error("Checkout already initiated"); }
-        const bookingData = await BookingBuilder.buildFromCart(lockedCart);
-        const bookingPayload: Partial<IBooking> = {
-          userId: new mongoose.Types.ObjectId(userId),
-          cartId: lockedCart._id,
-          bookingFor: lockedCart.bookingFor,
-          bookedBy: "USER",
-          // Booking-level snapshots. Frontend can access these directly without searching inside entries.
-          tierSnapshot: { tierId: lockedCart.tierId, name: lockedCart.tierName },
-          locationSnapshot: { locationId: lockedCart.locationId, name: lockedCart.locationName },
-          entries: bookingData.entries,
-          customerDetails: lockedCart.customerDetails!,
-          pricing: bookingData.pricing,
-          payment: { status: "PENDING" },
-          paymentExpiresAt: expiry,
-          status: "PENDING_PAYMENT",
-          scheduledAt: lockedCart.scheduledAt!,
-          ...(lockedCart.notes ? { notes: lockedCart.notes } : {}),
-          cartSnapshot: lockedCart.toObject(),
-        };
+          if (!lockedCart) {
+            throw new Error("Checkout already initiated");
+          }
+          const bookingData = await BookingBuilder.buildFromCart(lockedCart);
+          const bookingPayload: Partial<IBooking> = {
+            userId: new mongoose.Types.ObjectId(userId),
+            cartId: lockedCart._id,
+            bookingFor: lockedCart.bookingFor,
+            bookedBy: "USER",
+            // Booking-level snapshots. Frontend can access these directly without searching inside entries.
+            tierSnapshot: { tierId: lockedCart.tierId, name: lockedCart.tierName },
+            locationSnapshot: { locationId: lockedCart.locationId, name: lockedCart.locationName },
+            entries: bookingData.entries,
+            customerDetails: lockedCart.customerDetails!,
+            pricing: bookingData.pricing,
+            payment: { status: "PENDING" },
+            paymentExpiresAt: expiry,
+            status: "PENDING_PAYMENT",
+            scheduledAt: lockedCart.scheduledAt!,
+            ...(lockedCart.notes ? { notes: lockedCart.notes } : {}),
+            cartSnapshot: lockedCart.toObject(),
+          };
 
-        const [createdBooking] = await Booking.create([bookingPayload], { session });
-        if (!createdBooking) { throw new Error("Failed to create booking"); }
+          const [createdBooking] = await Booking.create([bookingPayload], { session });
+          if (!createdBooking) {
+            throw new Error("Failed to create booking");
+          }
 
-        await Cart.updateOne(
-          { _id: lockedCart._id },
-          { $set: { activeBookingId: createdBooking._id } },
-          { session },
-        );
+          await Cart.updateOne(
+            { _id: lockedCart._id },
+            { $set: { activeBookingId: createdBooking._id } },
+            { session },
+          );
 
-        return createdBooking;
-      },
+          return createdBooking;
+        },
       );
 
       const finalBooking = result;
@@ -2132,10 +2535,14 @@ class CartService {
   }
 
   static async deleteCart(owner: CartOwner, cartId: string) {
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
 
@@ -2161,7 +2568,9 @@ class CartService {
 
     try {
       await session.withTransaction(async () => {
-        const guestCarts = await Cart.find({ guestId, status: { $in: ["ACTIVE", "SCHEDULED"] } }).select("_id serviceId packageId tierId locationId").session(session);
+        const guestCarts = await Cart.find({ guestId, status: { $in: ["ACTIVE", "SCHEDULED"] } })
+          .select("_id serviceId packageId tierId locationId")
+          .session(session);
 
         const duplicateGuestCartIds: Types.ObjectId[] = [];
         for (const cart of guestCarts) {
@@ -2172,11 +2581,16 @@ class CartService {
             status: { $in: ["ACTIVE", "SCHEDULED"] },
           };
 
-          if (cart.serviceId) { duplicateQuery.serviceId = cart.serviceId; }
-          else if (cart.packageId) { duplicateQuery.packageId = cart.packageId; }
+          if (cart.serviceId) {
+            duplicateQuery.serviceId = cart.serviceId;
+          } else if (cart.packageId) {
+            duplicateQuery.packageId = cart.packageId;
+          }
 
           const duplicateExists = await Cart.exists(duplicateQuery).session(session);
-          if (duplicateExists) { duplicateGuestCartIds.push(cart._id); }
+          if (duplicateExists) {
+            duplicateGuestCartIds.push(cart._id);
+          }
         }
 
         if (duplicateGuestCartIds.length > 0) {
@@ -2184,7 +2598,11 @@ class CartService {
         }
 
         await Cart.updateMany(
-          { guestId, status: { $in: ["ACTIVE", "SCHEDULED"] }, _id: { $nin: duplicateGuestCartIds } },
+          {
+            guestId,
+            status: { $in: ["ACTIVE", "SCHEDULED"] },
+            _id: { $nin: duplicateGuestCartIds },
+          },
           {
             $set: { userId },
             $unset: { guestId: 1 },
@@ -2197,15 +2615,23 @@ class CartService {
   }
 
   static async applyCoupon(owner: CartOwner, cartId: string, couponCode: string) {
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
-    if (cart.couponId) { throw new Error("A coupon is already applied. Remove it first."); }
+    if (cart.couponId) {
+      throw new Error("A coupon is already applied. Remove it first.");
+    }
 
-    if (typeof cart.subtotal !== "number" || !Number.isFinite(cart.subtotal)) { throw new Error("Cart subtotal is not calculated"); }
+    if (typeof cart.subtotal !== "number" || !Number.isFinite(cart.subtotal)) {
+      throw new Error("Cart subtotal is not calculated");
+    }
 
     const bookingCount = cart.userId ? await Booking.countDocuments({ userId: cart.userId }) : 0;
 
@@ -2227,10 +2653,14 @@ class CartService {
   }
 
   static async removeCoupon(owner: CartOwner, cartId: string) {
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
 
     this.ensureCartEditable(cart);
 
@@ -2244,12 +2674,20 @@ class CartService {
   }
 
   static async reopenCart(owner: CartOwner, cartId: string) {
-    if (!mongoose.Types.ObjectId.isValid(cartId)) { throw new Error("Invalid cartId"); }
+    if (!mongoose.Types.ObjectId.isValid(cartId)) {
+      throw new Error("Invalid cartId");
+    }
 
     const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-    if (!cart) { throw new Error("Cart not found"); }
-    if (cart.status !== "CHECKOUT_PENDING") { throw new Error("Only checkout pending carts can be reopened."); }
-    if (cart.checkoutExpiresAt && cart.checkoutExpiresAt > new Date()) { throw new Error("Checkout is still active and cannot be reopened yet"); }
+    if (!cart) {
+      throw new Error("Cart not found");
+    }
+    if (cart.status !== "CHECKOUT_PENDING") {
+      throw new Error("Only checkout pending carts can be reopened.");
+    }
+    if (cart.checkoutExpiresAt && cart.checkoutExpiresAt > new Date()) {
+      throw new Error("Checkout is still active and cannot be reopened yet");
+    }
 
     cart.status = "ACTIVE";
 
@@ -2271,7 +2709,12 @@ class CartService {
       { status: "CHECKOUT_PENDING", checkoutExpiresAt: { $lte: now } },
       {
         $set: { status: "ACTIVE" },
-        $unset: { checkoutExpiresAt: 1, activeBookingId: 1, checkedOutAt: 1, convertedToBookingAt: 1 },
+        $unset: {
+          checkoutExpiresAt: 1,
+          activeBookingId: 1,
+          checkedOutAt: 1,
+          convertedToBookingAt: 1,
+        },
       },
     );
 
@@ -2286,52 +2729,86 @@ class CartService {
     // Protect the service even if it is called somewhere other than the route.
     const uniqueCartIds = [...new Set(cartIds.map((id) => id.toString()))];
     const invalidId = uniqueCartIds.some((id) => !mongoose.Types.ObjectId.isValid(id));
-    if (invalidId) { throw new Error("One or more cart IDs are invalid"); }
+    if (invalidId) {
+      throw new Error("One or more cart IDs are invalid");
+    }
 
-    const carts = await Cart.find({ _id: { $in: uniqueCartIds } }).sort({ createdAt: -1 }).lean();
-    if (carts.length === 0) { throw new Error("No carts found for export"); }
-
-    const escapeCsv = (value: unknown): string => {
-      if (value === null || value === undefined) { return ""; }
-
-      const stringValue = String(value);
-
-      if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n") || stringValue.includes("\r")) { return `"${stringValue.replace(/"/g, '""')}"`; }
-      return stringValue;
-    };
-
+    const carts = await Cart.find({ _id: { $in: uniqueCartIds } })
+      .sort({ createdAt: -1 })
+      .lean();
+    if (carts.length === 0) {
+      throw new Error("No carts found for export");
+    }
 
     const formatDate = (value: Date | string | undefined): string => {
-      if (!value) { return ""; }
+      if (!value) {
+        return "";
+      }
 
       const date = new Date(value);
-      if (Number.isNaN(date.getTime())) { return ""; }
+      if (Number.isNaN(date.getTime())) {
+        return "";
+      }
       return date.toISOString();
     };
 
+    const formatComponents = (
+      components:
+        | Array<{
+            componentId?: unknown;
+            name?: string;
+            items?: Array<{ itemId?: unknown; name?: string }>;
+            priceBeforeDiscount?: number;
+            discountAmount?: number;
+            totalPrice?: number;
+          }>
+        | undefined,
+    ): string => {
+      if (!Array.isArray(components) || components.length === 0) {
+        return "";
+      }
 
-    const formatComponents = (components: Array<{ componentId?: unknown; name?: string; items?: Array<{ itemId?: unknown; name?: string; }>; priceBeforeDiscount?: number; discountAmount?: number; totalPrice?: number; }> | undefined): string => {
-      if (!Array.isArray(components) || components.length === 0) { return ""; }
+      return components
+        .map((component) => {
+          const items =
+            component.items
+              ?.map((item) => item.name || item.itemId?.toString() || "")
+              .filter(Boolean)
+              .join(" | ") ?? "";
+          const componentName = component.name || component.componentId?.toString() || "";
+          const itemText = items ? ` [${items}]` : "";
 
-      return components.map((component) => {
-        const items = component.items?.map((item) => item.name || item.itemId?.toString() || "").filter(Boolean).join(" | ") ?? "";
-        const componentName = component.name || component.componentId?.toString() || "";
-        const itemText = items ? ` [${items}]` : "";
-
-        return (`${componentName}${itemText}` + ` (₹${component.totalPrice ?? 0})`);
-      }).join("; ");
-    };
-
-    const formatServices = (
-      services: Array<{ serviceId?: unknown; name?: string; priceBeforeDiscount?: number; discountAmount?: number; price?: number; commissionPercentage?: number; commissionAmount?: number; }> | undefined): string => {
-      if (!Array.isArray(services) || services.length === 0) { return ""; }
-      return services.map((service) => {
-        const name = service.name || service.serviceId?.toString() || "";
-        return (`${name}` + ` (₹${service.price ?? 0}; commission ${service.commissionPercentage ?? 0}% = ₹${service.commissionAmount ?? 0})`);
-      })
+          return `${componentName}${itemText}` + ` (₹${component.totalPrice ?? 0})`;
+        })
         .join("; ");
     };
 
+    const formatServices = (
+      services:
+        | Array<{
+            serviceId?: unknown;
+            name?: string;
+            priceBeforeDiscount?: number;
+            discountAmount?: number;
+            price?: number;
+            commissionPercentage?: number;
+            commissionAmount?: number;
+          }>
+        | undefined,
+    ): string => {
+      if (!Array.isArray(services) || services.length === 0) {
+        return "";
+      }
+      return services
+        .map((service) => {
+          const name = service.name || service.serviceId?.toString() || "";
+          return (
+            `${name}` +
+            ` (₹${service.price ?? 0}; commission ${service.commissionPercentage ?? 0}% = ₹${service.commissionAmount ?? 0})`
+          );
+        })
+        .join("; ");
+    };
 
     const headers = [
       "Cart ID",
@@ -2402,59 +2879,59 @@ class CartService {
       "Converted To Booking At",
     ];
 
+    const rows = carts.map((cart) => [
+      cart._id?.toString() ?? "",
+      cart.serviceId ? "SERVICE" : cart.packageId ? "PACKAGE" : "",
+      cart.userId?.toString() ?? "",
+      cart.guestId ?? "",
+      cart.serviceId?.toString() ?? "",
+      cart.packageId?.toString() ?? "",
+      cart.name,
+      cart.categoryId?.toString() ?? "",
+      cart.tierId?.toString() ?? "",
+      cart.tierName,
+      cart.locationId?.toString() ?? "",
+      cart.locationName,
+      cart.bookingFor,
+      cart.customerDetails?.name ?? "",
+      cart.customerDetails?.email ?? "",
+      cart.customerDetails?.phone ?? "",
+      cart.customerDetails?.address ?? "",
+      formatComponents(cart.selectedComponents),
+      formatComponents(cart.addonComponents),
+      formatServices(cart.selectedServices),
+      formatServices(cart.addonServices),
+      cart.couponId?.toString() ?? "",
+      cart.couponCode ?? "",
+      cart.basePrice,
+      cart.addonPrice,
+      cart.subtotal,
+      cart.discountAmount,
+      cart.commissionPercentage ?? 0,
+      cart.commissionBaseAmount ?? 0,
+      cart.commissionAmount ?? 0,
+      cart.taxSummary?.taxableAmount ?? 0,
+      cart.taxSummary?.cgstAmount ?? 0,
+      cart.taxSummary?.sgstAmount ?? 0,
+      cart.taxSummary?.igstAmount ?? 0,
+      cart.taxSummary?.totalTax ?? 0,
+      cart.totalAmount,
+      formatDate(cart.scheduledAt),
+      cart.schedulingTimezone ?? "",
+      cart.status,
+      cart.activeBookingId?.toString() ?? "",
+      cart.notes ?? "",
+      formatDate(cart.createdAt),
+      formatDate(cart.updatedAt),
+      formatDate(cart.checkedOutAt),
+      formatDate(cart.checkoutExpiresAt),
+      formatDate(cart.convertedToBookingAt),
+    ]);
 
-    const rows =
-      carts.map((cart) => [
-        cart._id?.toString() ?? "",
-        cart.serviceId ? "SERVICE" : cart.packageId ? "PACKAGE" : "",
-        cart.userId?.toString() ?? "",
-        cart.guestId ?? "",
-        cart.serviceId?.toString() ?? "",
-        cart.packageId?.toString() ?? "",
-        cart.name,
-        cart.categoryId?.toString() ?? "",
-        cart.tierId?.toString() ?? "",
-        cart.tierName,
-        cart.locationId?.toString() ?? "",
-        cart.locationName,
-        cart.bookingFor,
-        cart.customerDetails?.name ?? "",
-        cart.customerDetails?.email ?? "",
-        cart.customerDetails?.phone ?? "",
-        cart.customerDetails?.address ?? "",
-        formatComponents(cart.selectedComponents),
-        formatComponents(cart.addonComponents),
-        formatServices(cart.selectedServices),
-        formatServices(cart.addonServices),
-        cart.couponId?.toString() ?? "",
-        cart.couponCode ?? "",
-        cart.basePrice,
-        cart.addonPrice,
-        cart.subtotal,
-        cart.discountAmount,
-        cart.commissionPercentage ?? 0,
-        cart.commissionBaseAmount ?? 0,
-        cart.commissionAmount ?? 0,
-        cart.taxSummary?.taxableAmount ?? 0,
-        cart.taxSummary?.cgstAmount ?? 0,
-        cart.taxSummary?.sgstAmount ?? 0,
-        cart.taxSummary?.igstAmount ?? 0,
-        cart.taxSummary?.totalTax ?? 0,
-        cart.totalAmount,
-        formatDate(cart.scheduledAt),
-        cart.schedulingTimezone ?? "",
-        cart.status,
-        cart.activeBookingId?.toString() ?? "",
-        cart.notes ?? "",
-        formatDate(cart.createdAt),
-        formatDate(cart.updatedAt),
-        formatDate(cart.checkedOutAt),
-        formatDate(cart.checkoutExpiresAt),
-        formatDate(cart.convertedToBookingAt),
-      ],
-      );
-
-    const csv = [headers.map(escapeCsv).join(","), ...rows.map((row) => row.map(escapeCsv).join(","))].join("\n");
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((row) => row.map(escapeCsv).join(",")),
+    ].join("\n");
 
     return { csv, total: carts.length };
   }

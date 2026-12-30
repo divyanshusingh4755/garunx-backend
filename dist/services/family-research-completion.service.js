@@ -19,22 +19,36 @@ export class FamilyResearchCompletionService {
         let valid = false;
         switch (relationship) {
             case FamilyLinkRelation.FATHER:
-                valid = resultMember.gender === Gender.MALE && this.idsMatch(relatedMember.fatherId, resultId);
+                valid =
+                    resultMember.gender === Gender.MALE && this.idsMatch(relatedMember.fatherId, resultId);
                 break;
             case FamilyLinkRelation.MOTHER:
-                valid = resultMember.gender === Gender.FEMALE && this.idsMatch(relatedMember.motherId, resultId);
+                valid =
+                    resultMember.gender === Gender.FEMALE && this.idsMatch(relatedMember.motherId, resultId);
                 break;
             case FamilyLinkRelation.SON:
-                valid = resultMember.gender === Gender.MALE && (this.idsMatch(resultMember.fatherId, relatedId) || this.idsMatch(resultMember.motherId, relatedId));
+                valid =
+                    resultMember.gender === Gender.MALE &&
+                        (this.idsMatch(resultMember.fatherId, relatedId) ||
+                            this.idsMatch(resultMember.motherId, relatedId));
                 break;
             case FamilyLinkRelation.DAUGHTER:
-                valid = resultMember.gender === Gender.FEMALE && (this.idsMatch(resultMember.fatherId, relatedId) || this.idsMatch(resultMember.motherId, relatedId));
+                valid =
+                    resultMember.gender === Gender.FEMALE &&
+                        (this.idsMatch(resultMember.fatherId, relatedId) ||
+                            this.idsMatch(resultMember.motherId, relatedId));
                 break;
             case FamilyLinkRelation.HUSBAND:
-                valid = resultMember.gender === Gender.MALE && relatedMember.spouseIds.some((id) => id.equals(resultId)) && resultMember.spouseIds.some((id) => id.equals(relatedId));
+                valid =
+                    resultMember.gender === Gender.MALE &&
+                        relatedMember.spouseIds.some((id) => id.equals(resultId)) &&
+                        resultMember.spouseIds.some((id) => id.equals(relatedId));
                 break;
             case FamilyLinkRelation.WIFE:
-                valid = resultMember.gender === Gender.FEMALE && relatedMember.spouseIds.some((id) => id.equals(resultId)) && resultMember.spouseIds.some((id) => id.equals(relatedId));
+                valid =
+                    resultMember.gender === Gender.FEMALE &&
+                        relatedMember.spouseIds.some((id) => id.equals(resultId)) &&
+                        resultMember.spouseIds.some((id) => id.equals(relatedId));
                 break;
             case FamilyLinkRelation.BROTHER:
             case FamilyLinkRelation.SISTER: {
@@ -43,7 +57,11 @@ export class FamilyResearchCompletionService {
                 const sameMother = this.idsMatch(relatedMember.motherId, resultMember.motherId);
                 const conflictingFather = Boolean(relatedMember.fatherId && resultMember.fatherId && !sameFather);
                 const conflictingMother = Boolean(relatedMember.motherId && resultMember.motherId && !sameMother);
-                valid = resultMember.gender === expectedGender && (sameFather || sameMother) && !conflictingFather && !conflictingMother;
+                valid =
+                    resultMember.gender === expectedGender &&
+                        (sameFather || sameMother) &&
+                        !conflictingFather &&
+                        !conflictingMother;
                 break;
             }
             default:
@@ -90,23 +108,35 @@ export class FamilyResearchCompletionService {
             throw new HttpError(409, "Research request has already been completed");
         }
         // 3. Only successfully paid requests can be completed.
-        if (request.status !== "IN_PROGRESS" || request.payment.status !== "PAID" || !request.payment.providerPaymentId || !request.payment.paidAt || request.refund != null) {
+        if (request.status !== "IN_PROGRESS" ||
+            request.payment.status !== "PAID" ||
+            !request.payment.providerPaymentId ||
+            !request.payment.paidAt ||
+            request.refund != null) {
             throw new HttpError(409, "Research request is not eligible for completion");
         }
         // Verify that the paying customer still has
         // access to the original research family tree.
         const customerAccess = await resolveCustomerFamilyTreeAccess(request.customerId.toString()).catch((error) => {
-            if (error instanceof Error && (error.message === "Verified active account required" || error.message.includes("Not authorized"))) {
+            if (error instanceof Error &&
+                (error.message === "Verified active account required" ||
+                    error.message.includes("Not authorized"))) {
                 throw new HttpError(409, "Customer no longer has access to the research family tree");
             }
             throw error;
         });
-        if (!customerAccess.hasFamilyTree || customerAccess.type === "NONE" || customerAccess.ownerId !== request.treeOwnerId.toString()) {
+        if (!customerAccess.hasFamilyTree ||
+            customerAccess.type === "NONE" ||
+            customerAccess.ownerId !== request.treeOwnerId.toString()) {
             throw new HttpError(409, "Customer no longer has access to the original family tree. Review the request before completion.");
         }
         // 4. Find the original related member and the researched member.
         const [relatedMember, resultMember] = await Promise.all([
-            FamilyMember.findOne({ _id: request.relatedToMemberId, ownerId: request.treeOwnerId, isDeleted: false }),
+            FamilyMember.findOne({
+                _id: request.relatedToMemberId,
+                ownerId: request.treeOwnerId,
+                isDeleted: false,
+            }),
             FamilyMember.findOne({ _id: resultObjectId, ownerId: request.treeOwnerId, isDeleted: false }),
         ]);
         if (!relatedMember) {
@@ -116,7 +146,8 @@ export class FamilyResearchCompletionService {
             throw new HttpError(404, "Result family member not found in the requested family tree");
         }
         // 5. Prevent invalid result members.
-        if (resultMember._id.equals(relatedMember._id) || resultMember.relation === FamilyRelation.SELF) {
+        if (resultMember._id.equals(relatedMember._id) ||
+            resultMember.relation === FamilyRelation.SELF) {
             throw new HttpError(400, "Invalid result family member");
         }
         // 6. Ensure the result was added after the research payment.
@@ -136,7 +167,7 @@ export class FamilyResearchCompletionService {
         // 9. Atomically complete the request.
         let completedRequest;
         try {
-            completedRequest = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED, session => FamilyResearchRequest.findOneAndUpdate({
+            completedRequest = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_COMPLETED, (session) => FamilyResearchRequest.findOneAndUpdate({
                 _id: requestObjectId,
                 status: "IN_PROGRESS",
                 "payment.status": "PAID",
@@ -154,7 +185,7 @@ export class FamilyResearchCompletionService {
                 new: true,
                 runValidators: true,
                 session,
-            }).exec(), result => result?._id.toString() ?? null);
+            }).exec(), (result) => result?._id.toString() ?? null);
         }
         catch (error) {
             if (error?.code === 11000) {

@@ -66,6 +66,7 @@ export declare class UserQueryService {
     static createUserQueryService(input: CreateUserQueryInput): Promise<never>;
     static getMyQueries(params: {
         requesterId: string;
+        searchTerm?: string;
         status?: UserQueryStatus;
         category?: UserQueryCategory;
         limit?: number;

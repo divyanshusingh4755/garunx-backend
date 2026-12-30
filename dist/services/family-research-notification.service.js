@@ -23,11 +23,13 @@ export class FamilyResearchNotificationService {
         if (isSuperAdmin) {
             return true;
         }
-        return roles.some((role) => role.isActive && Array.isArray(role.permissions) && role.permissions.some((permission) => permission.isActive && permission.key === requiredPermission));
+        return roles.some((role) => role.isActive &&
+            Array.isArray(role.permissions) &&
+            role.permissions.some((permission) => permission.isActive && permission.key === requiredPermission));
     }
     // Notify customer
     static async notifyCustomer(params) {
-        const { customerId, requestId, event, title, message, } = params;
+        const { customerId, requestId, event, title, message } = params;
         return NotificationService.createNotification({
             recipientId: customerId,
             recipientRole: Role.USER,
@@ -41,10 +43,8 @@ export class FamilyResearchNotificationService {
     }
     // Notify authorized active admins
     static async notifyAdmins(params) {
-        const { requestId, event, title, message, requiredPermission, } = params;
-        const admins = await User.find({ role: Role.ADMIN, isActive: true, })
-            .select("_id")
-            .lean();
+        const { requestId, event, title, message, requiredPermission } = params;
+        const admins = await User.find({ role: Role.ADMIN, isActive: true }).select("_id").lean();
         const results = await Promise.allSettled(admins.map(async (admin) => {
             const adminId = admin._id.toString();
             const hasPermission = await this.hasAdminPermission(adminId, requiredPermission);
@@ -71,9 +71,13 @@ export class FamilyResearchNotificationService {
     // Synchronize notifications from database state
     static async syncNotifications(requestId) {
         try {
-            const request = await FamilyResearchRequest
-                .findById(requestId)
-                .select("_id customerId status amount currency " + "payment.status payment.paidAt " + "completedAt cancelledAt " + "refund.status refund.amount " + "refund.walletTransactionId " + "refund.refundedAt")
+            const request = await FamilyResearchRequest.findById(requestId)
+                .select("_id customerId status amount currency " +
+                "payment.status payment.paidAt " +
+                "completedAt cancelledAt " +
+                "refund.status refund.amount " +
+                "refund.walletTransactionId " +
+                "refund.refundedAt")
                 .lean();
             if (!request) {
                 return;
@@ -84,13 +88,17 @@ export class FamilyResearchNotificationService {
             const refundAmount = `${request.currency} ${(request.refund?.amount ?? request.amount).toFixed(2)}`;
             const tasks = [];
             // 1. Research payment successful
-            if (request.status === "IN_PROGRESS" && request.payment.status === "PAID" && request.payment.paidAt) {
+            if (request.status === "IN_PROGRESS" &&
+                request.payment.status === "PAID" &&
+                request.payment.paidAt) {
                 tasks.push(this.notifyAdmins({
                     requestId: referenceId,
                     event: "PAYMENT_SUCCESS",
                     requiredPermission: "family_research.read",
                     title: "Family research payment received",
-                    message: `A family research payment of ${amount} ` + `has been received. Open the research ` + `request to review the details.`,
+                    message: `A family research payment of ${amount} ` +
+                        `has been received. Open the research ` +
+                        `request to review the details.`,
                 }));
             }
             // 2. Research completed
@@ -100,12 +108,15 @@ export class FamilyResearchNotificationService {
                     requestId: referenceId,
                     event: "COMPLETED",
                     title: "Family research completed",
-                    message: "Your family member research has been " + "completed successfully. Open your " + "research request to view the result.",
+                    message: "Your family member research has been " +
+                        "completed successfully. Open your " +
+                        "research request to view the result.",
                 }));
             }
             // 3. Research cancelled
             if (request.status === "CANCELLED" && request.cancelledAt) {
-                const message = "Your family research request has been cancelled. " + "Open your research request to view its current status.";
+                const message = "Your family research request has been cancelled. " +
+                    "Open your research request to view its current status.";
                 tasks.push(this.notifyCustomer({
                     customerId,
                     requestId: referenceId,
@@ -115,40 +126,62 @@ export class FamilyResearchNotificationService {
                 }));
             }
             // 4. Refund awaiting manual processing
-            if (request.status === "CANCELLED" && request.payment.status === "REFUND_PENDING" && request.refund?.status === "PENDING") {
+            if (request.status === "CANCELLED" &&
+                request.payment.status === "REFUND_PENDING" &&
+                request.refund?.status === "PENDING") {
                 tasks.push(this.notifyAdmins({
                     requestId: referenceId,
                     event: "REFUND_REQUESTED",
                     requiredPermission: "family_research.refund",
                     title: "Family research refund requested",
-                    message: `A family research refund of ${refundAmount} ` + `is awaiting manual processing. Review the ` + `request and process the refund to the ` + `customer's wallet.`,
+                    message: `A family research refund of ${refundAmount} ` +
+                        `is awaiting manual processing. Review the ` +
+                        `request and process the refund to the ` +
+                        `customer's wallet.`,
                 }));
                 tasks.push(this.notifyCustomer({
                     customerId,
                     requestId: referenceId,
                     event: "CUSTOMER_REFUND_REQUESTED",
                     title: "Family research refund pending",
-                    message: `Your payment of ${refundAmount} has ` + `been received for a cancelled research ` + `request. Your refund is awaiting admin ` + `processing and will be credited to ` + `your GarunX wallet.`,
+                    message: `Your payment of ${refundAmount} has ` +
+                        `been received for a cancelled research ` +
+                        `request. Your refund is awaiting admin ` +
+                        `processing and will be credited to ` +
+                        `your GarunX wallet.`,
                 }));
             }
             // 5. Refund credited to wallet
-            if (request.status === "CANCELLED" && request.payment.status === "REFUNDED" && request.refund?.status === "SUCCESS" && request.refund.walletTransactionId && request.refund.refundedAt) {
+            if (request.status === "CANCELLED" &&
+                request.payment.status === "REFUNDED" &&
+                request.refund?.status === "SUCCESS" &&
+                request.refund.walletTransactionId &&
+                request.refund.refundedAt) {
                 tasks.push(this.notifyCustomer({
                     customerId,
                     requestId: referenceId,
                     event: "REFUNDED",
                     title: "Family research refund credited",
-                    message: `Your family research refund of ${refundAmount} ` + `has been successfully credited to your ` + `GarunX wallet. You can view your wallet ` + `balance or request a withdrawal using ` + `the existing withdrawal facility.`,
+                    message: `Your family research refund of ${refundAmount} ` +
+                        `has been successfully credited to your ` +
+                        `GarunX wallet. You can view your wallet ` +
+                        `balance or request a withdrawal using ` +
+                        `the existing withdrawal facility.`,
                 }));
             }
             // 6. Refund requires attention
-            if (request.status === "CANCELLED" && request.payment.status === "REFUND_FAILED" && request.refund?.status === "FAILED") {
+            if (request.status === "CANCELLED" &&
+                request.payment.status === "REFUND_FAILED" &&
+                request.refund?.status === "FAILED") {
                 tasks.push(this.notifyAdmins({
                     requestId: referenceId,
                     event: "REFUND_FAILED",
                     requiredPermission: "family_research.refund",
                     title: "Family research refund requires attention",
-                    message: `A family research refund of ${refundAmount} ` + `requires administrative attention. Please ` + `review the refund and wallet transaction ` + `records before processing it again.`,
+                    message: `A family research refund of ${refundAmount} ` +
+                        `requires administrative attention. Please ` +
+                        `review the refund and wallet transaction ` +
+                        `records before processing it again.`,
                 }));
             }
             const results = await Promise.allSettled(tasks);

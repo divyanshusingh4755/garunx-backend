@@ -150,26 +150,39 @@ couponSchema.pre("validate", function () {
   }
 
   if (this.applicableOn === "SERVICE") {
-    if (services.length === 0) { throw new Error("At least one service is required for SERVICE coupons"); }
+    if (services.length === 0) {
+      throw new Error("At least one service is required for SERVICE coupons");
+    }
 
-    if (packages.length > 0) { throw new Error("Packages are not allowed for SERVICE coupons"); }
+    if (packages.length > 0) {
+      throw new Error("Packages are not allowed for SERVICE coupons");
+    }
   }
 
   if (this.applicableOn === "PACKAGE") {
-    if (packages.length === 0) { throw new Error("At least one package is required for PACKAGE coupons"); }
+    if (packages.length === 0) {
+      throw new Error("At least one package is required for PACKAGE coupons");
+    }
 
-    if (services.length > 0) { throw new Error("Services are not allowed for PACKAGE coupons"); }
+    if (services.length > 0) {
+      throw new Error("Services are not allowed for PACKAGE coupons");
+    }
   }
 
-  if (this.applicableOn === "ALL" || this.applicableOn === "REFERRAL") { this.services = []; this.packages = []; }
+  if (this.applicableOn === "ALL" || this.applicableOn === "REFERRAL") {
+    this.services = [];
+    this.packages = [];
+  }
 
-  if (this.applicableOn === "REFERRAL" && !this.assignedUserId) { throw new Error("assignedUserId is required for REFERRAL coupons"); }
+  if (this.applicableOn === "REFERRAL" && !this.assignedUserId) {
+    throw new Error("assignedUserId is required for REFERRAL coupons");
+  }
 });
 
 couponSchema.index({ name: 1 });
 
 couponSchema.index({ isActive: 1, applicableOn: 1, assignedUserId: 1, createdAt: -1 });
 
-couponSchema.index({ name: "text", couponCode: "text", }, { name: "CouponTextSearchIndex" });
+couponSchema.index({ name: "text", couponCode: "text" }, { name: "CouponTextSearchIndex" });
 
 export const Coupon = model<ICoupon>("Coupon", couponSchema);

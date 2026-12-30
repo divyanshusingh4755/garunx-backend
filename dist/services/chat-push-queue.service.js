@@ -1,4 +1,4 @@
-import { notificationChatPushQueue, } from "../queues/notification-chat-push.queue.js";
+import { notificationChatPushQueue } from "../queues/notification-chat-push.queue.js";
 export class ChatPushQueueService {
     static async enqueue(params) {
         const { recipientId, conversationId, messageId, senderId, title, message, bookingId } = params;

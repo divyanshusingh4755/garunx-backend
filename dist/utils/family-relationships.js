@@ -52,12 +52,12 @@ export function deriveRelationships(members, selfId) {
     const parents = [
         {
             id: self.fatherId,
-            side: "PATERNAL"
+            side: "PATERNAL",
         },
         {
             id: self.motherId,
-            side: "MATERNAL"
-        }
+            side: "MATERNAL",
+        },
     ];
     for (const { id, side } of parents) {
         if (!id)
@@ -87,7 +87,11 @@ export function deriveRelationships(members, selfId) {
                 continue;
             const relation = genderRelation(parentSibling, "UNCLE", "AUNT");
             if (relation) {
-                add(parentSibling.id, relation, { side, viaMemberId: parent.id, siblingType: siblingType(parent, parentSibling) });
+                add(parentSibling.id, relation, {
+                    side,
+                    viaMemberId: parent.id,
+                    siblingType: siblingType(parent, parentSibling),
+                });
             }
             // Cousins can be derived even if the parent's sibling has an unspecified gender.
             for (const candidate of members) {

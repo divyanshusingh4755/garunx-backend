@@ -7,19 +7,35 @@ export function auditRbac(action, resourceType, target) {
     return (req, res, next) => {
         const actorId = req.user?.userId;
         const actorRole = req.user?.role;
-        if (!actorId || (actorRole !== "ADMIN" && actorRole !== "USER" && actorRole !== "COORDINATOR")) {
+        if (!actorId ||
+            (actorRole !== "ADMIN" && actorRole !== "USER" && actorRole !== "COORDINATOR")) {
             next();
             return;
         }
         const raw = target ? req.params[target] : undefined;
-        const resourceId = resourceType === "MenuConfig" ? "admin" :
-            typeof raw === "string" && (target === "capability" ? isCapability(raw) : /^[a-fA-F0-9]{24}$/.test(raw)) ? raw : undefined;
+        const resourceId = resourceType === "MenuConfig"
+            ? "admin"
+            : typeof raw === "string" &&
+                (target === "capability" ? isCapability(raw) : /^[a-fA-F0-9]{24}$/.test(raw))
+                ? raw
+                : undefined;
         const requestId = randomUUID();
         res.once("finish", () => {
             const status = res.statusCode;
-            const outcome = status >= 200 && status < 300 ? "SUCCESS" : status === 401 || status === 403 ? "DENIED" : "FAILURE";
-            void AuditLogService.record({ actorId, actorRole, action, resourceType, ...(resourceId ? { resourceId } : {}), requestId, outcome })
-                .catch(() => console.error("RBAC audit write failed", requestId, action));
+            const outcome = status >= 200 && status < 300
+                ? "SUCCESS"
+                : status === 401 || status === 403
+                    ? "DENIED"
+                    : "FAILURE";
+            void AuditLogService.record({
+                actorId,
+                actorRole,
+                action,
+                resourceType,
+                ...(resourceId ? { resourceId } : {}),
+                requestId,
+                outcome,
+            }).catch(() => console.error("RBAC audit write failed", requestId, action));
         });
         next();
     };

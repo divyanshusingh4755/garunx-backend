@@ -29,7 +29,16 @@ const userQuerySchema = new Schema({
     },
     category: {
         type: String,
-        enum: ["BOOKING", "PAYMENT", "REFUND", "SERVICE", "PACKAGE", "ACCOUNT", "TECHNICAL", "OTHER"],
+        enum: [
+            "BOOKING",
+            "PAYMENT",
+            "REFUND",
+            "SERVICE",
+            "PACKAGE",
+            "ACCOUNT",
+            "TECHNICAL",
+            "OTHER",
+        ],
         required: true,
         index: true,
     },
@@ -63,7 +72,16 @@ const userQuerySchema = new Schema({
     },
     lastAction: {
         type: String,
-        enum: ["QUERY_CREATED", "REQUESTER_REPLIED", "ADMIN_REPLIED", "STATUS_CHANGED", "ASSIGNED", "PRIORITY_CHANGED", "CATEGORY_CHANGED", "QUERY_DELETED"],
+        enum: [
+            "QUERY_CREATED",
+            "REQUESTER_REPLIED",
+            "ADMIN_REPLIED",
+            "STATUS_CHANGED",
+            "ASSIGNED",
+            "PRIORITY_CHANGED",
+            "CATEGORY_CHANGED",
+            "QUERY_DELETED",
+        ],
         default: "QUERY_CREATED",
         required: true,
     },
@@ -130,7 +148,8 @@ userQuerySchema.pre("validate", function () {
     if (this.status === "RESOLVED" && (!this.resolvedAt || !this.resolvedBy)) {
         throw new Error("Resolved query requires resolvedAt and resolvedBy");
     }
-    if (this.status === "REJECTED" && (!this.rejectedAt || !this.rejectedBy || !this.rejectionReason?.trim())) {
+    if (this.status === "REJECTED" &&
+        (!this.rejectedAt || !this.rejectedBy || !this.rejectionReason?.trim())) {
         throw new Error("Rejected query requires rejection details");
     }
     if (this.isDeleted && (!this.deletedAt || !this.deletedBy || !this.deletionReason?.trim())) {

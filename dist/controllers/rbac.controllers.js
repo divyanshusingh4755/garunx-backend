@@ -1,6 +1,11 @@
 import { validationResult } from "express-validator";
 import { RbacService } from "../services/rbac.service.js";
-const isDuplicateKeyError = (error) => { return (typeof error === "object" && error !== null && "code" in error && error.code === 11000); };
+const isDuplicateKeyError = (error) => {
+    return (typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === 11000);
+};
 export const createPermission = async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -12,7 +17,12 @@ export const createPermission = async (req, res) => {
         return;
     }
     try {
-        const permission = await RbacService.createPermission({ name: req.body.name, key: req.body.key, module: req.body.module, description: req.body.description });
+        const permission = await RbacService.createPermission({
+            name: req.body.name,
+            key: req.body.key,
+            module: req.body.module,
+            description: req.body.description,
+        });
         res.status(201).json({
             success: true,
             message: "Permission created successfully",
@@ -177,7 +187,9 @@ export const updatePermissionStatus = async (req, res) => {
         const permission = await RbacService.updatePermissionStatus(String(req.params.id), req.body.isActive);
         res.status(200).json({
             success: true,
-            message: permission.isActive ? "Permission activated successfully" : "Permission deactivated successfully",
+            message: permission.isActive
+                ? "Permission activated successfully"
+                : "Permission deactivated successfully",
             data: permission,
         });
     }
@@ -410,7 +422,10 @@ export const addRolePermissions = async (req, res) => {
         return;
     }
     try {
-        const role = await RbacService.addRolePermissions({ roleId: String(req.params.id), permissions: req.body.permissions });
+        const role = await RbacService.addRolePermissions({
+            roleId: String(req.params.id),
+            permissions: req.body.permissions,
+        });
         res.status(200).json({
             success: true,
             message: "Permissions added to role successfully",
@@ -426,7 +441,8 @@ export const addRolePermissions = async (req, res) => {
             });
             return;
         }
-        if (message === "One or more permissions are invalid or inactive" || message === "System role permissions cannot be modified") {
+        if (message === "One or more permissions are invalid or inactive" ||
+            message === "System role permissions cannot be modified") {
             res.status(400).json({
                 success: false,
                 message,
@@ -679,7 +695,8 @@ export const exportRolesCsv = async (req, res) => {
             return;
         }
         res.status(400).json({
-            success: false, message: error instanceof Error ? error.message : "Unable to export roles",
+            success: false,
+            message: error instanceof Error ? error.message : "Unable to export roles",
         });
     }
 };

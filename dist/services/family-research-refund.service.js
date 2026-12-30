@@ -1,7 +1,7 @@
 import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { withResearchEmailEvent } from "./family-research-email-outbox.service.js";
 import { Types } from "mongoose";
-import { FamilyResearchRequest } from "../models/family-research-request.model.js";
+import { FamilyResearchRequest, } from "../models/family-research-request.model.js";
 import { CashfreeService } from "./cashfree.service.js";
 import { FamilyResearchPaymentService } from "./family-research-payment.service.js";
 import { HttpError } from "../utils/httpError.js";
@@ -88,7 +88,8 @@ export class FamilyResearchRefundService {
                 if (latest.order_id === orderId && latest.order_status === "PAID") {
                     return "PAID";
                 }
-                if (latest.order_id !== orderId || !["TERMINATED", "EXPIRED"].includes(latest.order_status)) {
+                if (latest.order_id !== orderId ||
+                    !["TERMINATED", "EXPIRED"].includes(latest.order_status)) {
                     throw error;
                 }
             }
@@ -144,7 +145,7 @@ export class FamilyResearchRefundService {
                 request = await this.getRequest(requestId);
             }
             else {
-                const cancelled = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_CANCELLED, session => FamilyResearchRequest.findOneAndUpdate({
+                const cancelled = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_CANCELLED, (session) => FamilyResearchRequest.findOneAndUpdate({
                     _id: request._id,
                     status: "PENDING_PAYMENT",
                     "payment.status": { $in: ["PENDING", "FAILED"] },
@@ -162,7 +163,7 @@ export class FamilyResearchRefundService {
                     new: true,
                     runValidators: true,
                     session,
-                }).exec(), result => result?._id.toString() ?? null);
+                }).exec(), (result) => result?._id.toString() ?? null);
                 if (!cancelled) {
                     const latest = await this.getRequest(requestId);
                     if (latest.status === "CANCELLED") {
@@ -180,13 +181,19 @@ export class FamilyResearchRefundService {
             await FamilyResearchNotificationService.syncNotifications(request._id.toString());
             return this.formatResponse(request);
         }
-        if (request.status !== "IN_PROGRESS" || request.payment.status !== "PAID" || !request.payment.orderId || !request.payment.providerPaymentId || !request.payment.paidAt || request.refund != null || request.resultMemberId != null) {
+        if (request.status !== "IN_PROGRESS" ||
+            request.payment.status !== "PAID" ||
+            !request.payment.orderId ||
+            !request.payment.providerPaymentId ||
+            !request.payment.paidAt ||
+            request.refund != null ||
+            request.resultMemberId != null) {
             throw new HttpError(409, "Research request is not eligible for cancellation and refund");
         }
         const refundId = this.generateRefundId(request._id.toString());
         const now = new Date();
         // Cancel research and raise refund request. No wallet credit or Cashfree refund occurs here.
-        const cancelled = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_CANCELLED, session => FamilyResearchRequest.findOneAndUpdate({
+        const cancelled = await withResearchEmailEvent(DOMAIN_EVENTS.FAMILY_RESEARCH_CANCELLED, (session) => FamilyResearchRequest.findOneAndUpdate({
             _id: request._id,
             status: "IN_PROGRESS",
             "payment.status": "PAID",
@@ -217,7 +224,7 @@ export class FamilyResearchRefundService {
             new: true,
             runValidators: true,
             session,
-        }).exec(), result => result?._id.toString() ?? null);
+        }).exec(), (result) => result?._id.toString() ?? null);
         if (!cancelled) {
             const latest = await this.getRequest(requestId);
             if (latest.status === "CANCELLED") {
@@ -253,7 +260,11 @@ export class FamilyResearchRefundService {
                 }
                 // 2. Handle repeated refund requests.
                 if (request.status === "CANCELLED" && request.payment.status === "REFUNDED") {
-                    if (request.refund?.status !== "SUCCESS" || !request.refund.walletTransactionId || !request.refund.refundedAt || !request.refund.processedBy || request.refund.amount !== request.amount) {
+                    if (request.refund?.status !== "SUCCESS" ||
+                        !request.refund.walletTransactionId ||
+                        !request.refund.refundedAt ||
+                        !request.refund.processedBy ||
+                        request.refund.amount !== request.amount) {
                         throw new HttpError(409, "Research refund contains an inconsistent completed state");
                     }
                     const existingTransaction = await WalletTransaction.findOne({
@@ -284,16 +295,26 @@ export class FamilyResearchRefundService {
                     throw new HttpError(409, "No pending refund request is available");
                 }
                 // 5. Verify successful original payment.
-                if (!request.payment.orderId || !request.payment.providerPaymentId || !request.payment.paidAt || request.payment.provider !== "CASHFREE") {
+                if (!request.payment.orderId ||
+                    !request.payment.providerPaymentId ||
+                    !request.payment.paidAt ||
+                    request.payment.provider !== "CASHFREE") {
                     throw new HttpError(409, "Original payment has not been verified");
                 }
                 // 6. Prevent refunding completed research or inconsistent refund records.
-                if (request.resultMemberId || request.completedAt || request.refund.walletTransactionId || request.refund.refundedAt || request.refund.processedBy) {
+                if (request.resultMemberId ||
+                    request.completedAt ||
+                    request.refund.walletTransactionId ||
+                    request.refund.refundedAt ||
+                    request.refund.processedBy) {
                     throw new HttpError(409, "Research request contains an inconsistent refund state");
                 }
                 // 7. Verify original refund amount.
                 const refundAmount = request.refund.amount;
-                if (!Number.isFinite(refundAmount) || refundAmount <= 0 || refundAmount !== request.amount || request.currency !== "INR") {
+                if (!Number.isFinite(refundAmount) ||
+                    refundAmount <= 0 ||
+                    refundAmount !== request.amount ||
+                    request.currency !== "INR") {
                     throw new HttpError(409, "Invalid research refund amount");
                 }
                 const expectedRefundId = this.generateRefundId(request._id.toString());

@@ -2,6 +2,10 @@ import { Types } from "mongoose";
 type RewardStatus = "PENDING" | "AWARDED" | "FAILED";
 export declare class ReferralRewardService {
     private static invalidateReferralCache;
+    private static normalizeSearchTerm;
+    private static buildRewardSearchConditions;
+    private static buildCustomerSearchConditions;
+    private static buildAdminSearchConditions;
     private static ensureValidObjectId;
     static processReferralReward(userId: string, bookingId: string): Promise<void>;
     static getReferralInfo(userId: string): Promise<{
@@ -24,7 +28,7 @@ export declare class ReferralRewardService {
             reward: number;
         };
     }>;
-    static getReferralHistory(userId: string, page?: number, limit?: number): Promise<{
+    static getReferralHistory(userId: string, page?: number, limit?: number, searchTerm?: string): Promise<{
         data: (import("../models/referralreward.model.js").IReferralReward & Required<{
             _id: Types.ObjectId;
         }> & {
@@ -35,7 +39,7 @@ export declare class ReferralRewardService {
         limit: number;
         totalPages: number;
     }>;
-    static getReferralRewards(userId?: string, page?: number, limit?: number, status?: RewardStatus): Promise<{
+    static getReferralRewards(userId?: string, page?: number, limit?: number, status?: RewardStatus, searchTerm?: string): Promise<{
         data: (import("../models/referralreward.model.js").IReferralReward & Required<{
             _id: Types.ObjectId;
         }> & {

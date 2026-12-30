@@ -1,5 +1,7 @@
 import { FAQService } from "../services/faq.service.js";
-const getErrorMessage = (error, fallback) => { return error instanceof Error ? error.message : fallback; };
+const getErrorMessage = (error, fallback) => {
+    return error instanceof Error ? error.message : fallback;
+};
 const getErrorStatus = (error) => {
     if (error instanceof Error && error.message === "FAQ not found") {
         return 404;
@@ -34,7 +36,14 @@ export const updateFaq = async (req, res) => {
     try {
         const { id } = req.params;
         const updateData = {};
-        const allowedFields = ["name", "question", "answer", "faqType", "displayOrder", "isActive"];
+        const allowedFields = [
+            "name",
+            "question",
+            "answer",
+            "faqType",
+            "displayOrder",
+            "isActive",
+        ];
         for (const field of allowedFields) {
             if (Object.prototype.hasOwnProperty.call(req.body, field)) {
                 Object.assign(updateData, { [field]: req.body[field] });

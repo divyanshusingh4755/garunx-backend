@@ -41,7 +41,12 @@ export class OutboxProcessorService {
             return { processed: false };
         }
         try {
-            await NotificationEventHandler.handle({ eventId: event.eventId, eventType: event.eventType, aggregateId: event.aggregateId, payload: event.payload });
+            await NotificationEventHandler.handle({
+                eventId: event.eventId,
+                eventType: event.eventType,
+                aggregateId: event.aggregateId,
+                payload: event.payload,
+            });
             await OutboxEvent.updateOne({ _id: event._id, status: "PROCESSING", lockedBy: this.workerId }, {
                 $set: { status: "PROCESSED", processedAt: new Date() },
                 $unset: { lockedAt: "", lockedBy: "", nextRetryAt: "", error: "" },

@@ -41,6 +41,7 @@ export const createPackageCart = async (req: Request, res: Response) => {
 export const getUserCarts = async (req: Request, res: Response) => {
   try {
     const owner = getCartOwner(req);
+
     const result = await CartService.getUserCarts(owner, req.query);
 
     res.status(200).json({
@@ -75,7 +76,11 @@ export const getCartById = async (req: Request, res: Response) => {
 export const updateSelectedComponents = async (req: Request, res: Response) => {
   try {
     const owner = getCartOwner(req);
-    const cart = await CartService.updateSelectedComponents(owner, req.params.cartId as string, req.body);
+    const cart = await CartService.updateSelectedComponents(
+      owner,
+      req.params.cartId as string,
+      req.body,
+    );
 
     res.status(200).json({
       success: true,
@@ -93,7 +98,11 @@ export const updateSelectedComponents = async (req: Request, res: Response) => {
 export const updateAddonComponents = async (req: Request, res: Response) => {
   try {
     const owner = getCartOwner(req);
-    const cart = await CartService.updateAddonComponents(owner, req.params.cartId as string, req.body);
+    const cart = await CartService.updateAddonComponents(
+      owner,
+      req.params.cartId as string,
+      req.body,
+    );
 
     res.status(200).json({
       success: true,
@@ -111,7 +120,11 @@ export const updateAddonComponents = async (req: Request, res: Response) => {
 export const updateAddonServices = async (req: Request, res: Response) => {
   try {
     const owner = getCartOwner(req);
-    const cart = await CartService.updateAddonServices(owner, req.params.cartId as string, req.body);
+    const cart = await CartService.updateAddonServices(
+      owner,
+      req.params.cartId as string,
+      req.body,
+    );
 
     res.status(200).json({
       success: true,
@@ -129,7 +142,11 @@ export const updateAddonServices = async (req: Request, res: Response) => {
 export const updateSelectedServices = async (req: Request, res: Response) => {
   try {
     const owner = getCartOwner(req);
-    const cart = await CartService.updateSelectedServices(owner, req.params.cartId as string, req.body);
+    const cart = await CartService.updateSelectedServices(
+      owner,
+      req.params.cartId as string,
+      req.body,
+    );
 
     res.status(200).json({
       success: true,
@@ -181,7 +198,11 @@ export const updateCustomerDetails = async (req: Request, res: Response) => {
       });
     }
 
-    const cart = await CartService.updateCustomerDetails(owner, req.params.cartId as string, req.body);
+    const cart = await CartService.updateCustomerDetails(
+      owner,
+      req.params.cartId as string,
+      req.body,
+    );
 
     res.status(200).json({
       success: true,
@@ -217,7 +238,9 @@ export const updateCartNotes = async (req: Request, res: Response) => {
 export const recalculateCart = async (req: Request, res: Response) => {
   try {
     const owner = getCartOwner(req);
-    const result = await CartService.recalculateCart(owner, req.params.cartId as string, { persist: true });
+    const result = await CartService.recalculateCart(owner, req.params.cartId as string, {
+      persist: true,
+    });
 
     res.status(200).json({
       success: true,
@@ -265,7 +288,7 @@ export const checkoutCart = async (req: Request, res: Response) => {
     if (!userId) {
       return res.status(401).json({
         success: false,
-        message: "Unauthorized"
+        message: "Unauthorized",
       });
     }
 
@@ -420,7 +443,7 @@ export const exportCartsCsv = async (req: Request, res: Response) => {
 
     return res.status(400).json({
       success: false,
-      message: error.message || "Failed to export carts"
+      message: error.message || "Failed to export carts",
     });
   }
 };

@@ -24,18 +24,25 @@ export const registerReadHandlers = (io, socket) => {
             if (!socket.rooms.has(room)) {
                 throw new Error("Join the conversation before marking it as read");
             }
-            const result = await ChatConversationService.markAsRead({ conversationId, userId, messageId });
+            const result = await ChatConversationService.markAsRead({
+                conversationId,
+                userId,
+                messageId,
+            });
             const readEvent = {
                 conversationId: result.conversationId,
                 userId: result.userId,
                 messageId: result.messageId,
-                readAt: result.readAt.toISOString()
+                readAt: result.readAt.toISOString(),
             };
             // ACK caller
             callback({ success: true, data: readEvent });
             try {
                 // Tell other sockets in the room that this user has read the chat
-                const conversation = await ChatConversationService.getById({ conversationId, requestedBy: userId });
+                const conversation = await ChatConversationService.getById({
+                    conversationId,
+                    requestedBy: userId,
+                });
                 const otherParticipant = conversation.participants.find((participant) => participant.userId.toString() !== userId);
                 if (otherParticipant) {
                     io.to(getUserRoom(otherParticipant.userId.toString())).emit("conversation:read", readEvent);
@@ -44,7 +51,7 @@ export const registerReadHandlers = (io, socket) => {
                 // Get updated unread count using Booking ID
                 const unread = await ChatMessageService.getUnreadCountByBookingId({
                     bookingId: conversation.bookingId.toString(),
-                    userId
+                    userId,
                 });
                 // Send updated unread count to all user's devices
                 io.to(getUserRoom(userId)).emit("booking:unread-count:updated", unread);
@@ -93,14 +100,23 @@ export const registerMessageHandlers = (io, socket) => {
             });
             let replyMessage = null;
             if (message.replyToMessageId) {
-                replyMessage = await ChatMessage.findOne({ _id: message.replyToMessageId, conversationId: message.conversationId, });
+                replyMessage = await ChatMessage.findOne({
+                    _id: message.replyToMessageId,
+                    conversationId: message.conversationId,
+                });
             }
-            const messageDto = { ...toChatMessageSocketDto(message, { replyMessage }), deliveryStatus: "SENT" };
+            const messageDto = {
+                ...toChatMessageSocketDto(message, { replyMessage }),
+                deliveryStatus: "SENT",
+            };
             // Ack the originating ChatSocket
             callback({ success: true, data: messageDto });
             // Broadcast to everyone else currently inside this conversation room.
             if (created) {
-                const conversation = await ChatConversationService.getById({ conversationId, requestedBy: senderId });
+                const conversation = await ChatConversationService.getById({
+                    conversationId,
+                    requestedBy: senderId,
+                });
                 // Send the created message to every participant's
                 for (const participant of conversation.participants) {
                     const participantId = participant.userId.toString();
@@ -110,7 +126,7 @@ export const registerMessageHandlers = (io, socket) => {
                         try {
                             const unread = await ChatMessageService.getUnreadCountByBookingId({
                                 bookingId: conversation.bookingId.toString(),
-                                userId: participantId
+                                userId: participantId,
                             });
                             io.to(getUserRoom(participantId)).emit("booking:unread-count:updated", unread);
                         }
@@ -175,7 +191,10 @@ export const registerPresenceHandlers = (_io, socket) => {
                 throw new Error("Invalid conversation ID");
             }
             const currentUserId = socket.data.userId;
-            const conversation = await ChatConversationService.assertParticipant({ conversationId, userId: currentUserId });
+            const conversation = await ChatConversationService.assertParticipant({
+                conversationId,
+                userId: currentUserId,
+            });
             const otherParticipant = conversation.participants.find((participant) => participant.userId.toString() !== currentUserId);
             if (!otherParticipant) {
                 throw new Error("Other chat participant not found");
@@ -184,7 +203,7 @@ export const registerPresenceHandlers = (_io, socket) => {
             socket.emit("presence:state", {
                 conversationId,
                 userId: otherUserId,
-                isOnline: isUserOnline(otherUserId)
+                isOnline: isUserOnline(otherUserId),
             });
         }
         catch (error) {
@@ -207,15 +226,22 @@ export const registerDeliveryHandlers = (io, socket) => {
                 throw new Error("Invalid message ID");
             }
             const userId = socket.data.userId;
-            const result = await ChatConversationService.markAsDelivered({ conversationId, userId, messageId });
+            const result = await ChatConversationService.markAsDelivered({
+                conversationId,
+                userId,
+                messageId,
+            });
             const deliveredEvent = {
                 conversationId: result.conversationId,
                 userId: result.userId,
                 messageId: result.messageId,
-                deliveredAt: result.deliveredAt.toISOString()
+                deliveredAt: result.deliveredAt.toISOString(),
             };
             callback({ success: true, data: deliveredEvent });
-            const conversation = await ChatConversationService.getById({ conversationId, requestedBy: userId });
+            const conversation = await ChatConversationService.getById({
+                conversationId,
+                requestedBy: userId,
+            });
             const senderParticipant = conversation.participants.find((participant) => participant.userId.toString() !== userId);
             if (!senderParticipant) {
                 return;
@@ -244,11 +270,15 @@ export const registerTypingHandlers = (_io, socket) => {
             if (!socket.rooms.has(room)) {
                 throw new Error("Join the conversation before typing");
             }
-            await ChatConversationService.assertParticipant({ conversationId, userId, requireActive: true });
+            await ChatConversationService.assertParticipant({
+                conversationId,
+                userId,
+                requireActive: true,
+            });
             socket.to(room).emit("typing:changed", {
                 conversationId,
                 userId,
-                isTyping: true
+                isTyping: true,
             });
         }
         catch (error) {
@@ -270,11 +300,15 @@ export const registerTypingHandlers = (_io, socket) => {
             if (!socket.rooms.has(room)) {
                 return;
             }
-            await ChatConversationService.assertParticipant({ conversationId, userId, requireActive: true });
+            await ChatConversationService.assertParticipant({
+                conversationId,
+                userId,
+                requireActive: true,
+            });
             socket.to(room).emit("typing:changed", {
                 conversationId,
                 userId,
-                isTyping: false
+                isTyping: false,
             });
         }
         catch (error) {
@@ -294,12 +328,12 @@ export const registerBookingUnreadCountHandlers = (_io, socket) => {
                 throw new Error("Invalid booking ID");
             }
             const userId = socket.data.userId;
-            const result = await ChatMessageService.getUnreadCountByBookingId({ bookingId, userId, });
-            callback({ success: true, data: result, });
+            const result = await ChatMessageService.getUnreadCountByBookingId({ bookingId, userId });
+            callback({ success: true, data: result });
         }
         catch (error) {
             const message = error instanceof Error ? error.message : "Failed to get unread count";
-            callback({ success: false, message, });
+            callback({ success: false, message });
         }
     });
 };
