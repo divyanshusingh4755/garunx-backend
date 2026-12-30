@@ -1,42 +1,45 @@
 import { model, Schema } from "mongoose";
-const componentSchema = new Schema({
+const componentSchema = new Schema(
+  {
     name: {
-        type: String,
-        required: true,
-        trim: true,
-        index: true,
+      type: String,
+      required: true,
+      trim: true,
+      index: true,
     },
     isRemovable: {
-        type: Boolean,
-        required: true,
-        default: true,
+      type: Boolean,
+      required: true,
+      default: true,
     },
     isBundled: {
-        type: Boolean,
-        required: true,
-        default: true,
+      type: Boolean,
+      required: true,
+      default: true,
     },
     categoryId: {
-        type: Schema.Types.ObjectId,
-        ref: "Category",
-        required: true,
+      type: Schema.Types.ObjectId,
+      ref: "Category",
+      required: true,
     },
     description: {
-        type: String,
-        required: true,
-        trim: true,
+      type: String,
+      required: true,
+      trim: true,
     },
     imageUrl: {
-        type: String,
-        trim: true,
+      type: String,
+      trim: true,
     },
     isActive: {
-        type: Boolean,
-        required: true,
-        default: true,
-        index: true,
+      type: Boolean,
+      required: true,
+      default: true,
+      index: true,
     },
-}, { timestamps: true });
+  },
+  { timestamps: true },
+);
 componentSchema.index({ categoryId: 1 });
 componentSchema.index({ name: "text", description: "text" }, { name: "ComponentTextSearchIndex" });
 componentSchema.index({ isRemovable: 1, createdAt: -1 });

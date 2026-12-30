@@ -1,244 +1,235 @@
 import { NotificationService } from "../services/notification.service.js";
 import { Role } from "../types/rbac.js";
 const getStatusCode = (error) => {
-    if (typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === 11000) {
-        return 409;
-    }
-    if (!(error instanceof Error)) {
-        return 500;
-    }
-    if (error.message === "Notification template not found") {
-        return 404;
-    }
-    if (error.message.includes("already exists")) {
-        return 409;
-    }
-    if (error.message.startsWith("Invalid preference mode")) {
-        return 400;
-    }
+  if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+    return 409;
+  }
+  if (!(error instanceof Error)) {
     return 500;
+  }
+  if (error.message === "Notification template not found") {
+    return 404;
+  }
+  if (error.message.includes("already exists")) {
+    return 409;
+  }
+  if (error.message.startsWith("Invalid preference mode")) {
+    return 400;
+  }
+  return 500;
 };
 export const getMyNotifications = async (req, res) => {
-    try {
-        const userId = req.user?.userId;
-        if (!userId) {
-            return res.status(401).json({
-                success: false,
-                message: "Unauthorized",
-            });
-        }
-        const page = req.query.page ? Number(req.query.page) : undefined;
-        const limit = req.query.limit ? Number(req.query.limit) : undefined;
-        const isRead = req.query.isRead !== undefined ? ["true", "1"].includes(String(req.query.isRead)) : undefined;
-        const type = typeof req.query.type === "string" ? req.query.type : undefined;
-        const searchTerm = typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : undefined;
-        const result = await NotificationService.getMyNotifications({
-            userId,
-            ...(page !== undefined && {
-                page,
-            }),
-            ...(limit !== undefined && {
-                limit,
-            }),
-            ...(isRead !== undefined && {
-                isRead,
-            }),
-            ...(type && {
-                type,
-            }),
-            ...(searchTerm && {
-                searchTerm,
-            }),
-        });
-        return res.status(200).json({
-            success: true,
-            message: "Notifications fetched successfully",
-            data: result,
-        });
+  try {
+    const userId = req.user?.userId;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
     }
-    catch (error) {
-        return res.status(getStatusCode(error)).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to fetch notifications",
-        });
-    }
+    const page = req.query.page ? Number(req.query.page) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+    const isRead =
+      req.query.isRead !== undefined ? ["true", "1"].includes(String(req.query.isRead)) : undefined;
+    const type = typeof req.query.type === "string" ? req.query.type : undefined;
+    const searchTerm =
+      typeof req.query.searchTerm === "string" ? req.query.searchTerm.trim() : undefined;
+    const result = await NotificationService.getMyNotifications({
+      userId,
+      ...(page !== undefined && {
+        page,
+      }),
+      ...(limit !== undefined && {
+        limit,
+      }),
+      ...(isRead !== undefined && {
+        isRead,
+      }),
+      ...(type && {
+        type,
+      }),
+      ...(searchTerm && {
+        searchTerm,
+      }),
+    });
+    return res.status(200).json({
+      success: true,
+      message: "Notifications fetched successfully",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to fetch notifications",
+    });
+  }
 };
 export const getUnreadCount = async (req, res) => {
-    try {
-        const userId = req.user?.userId;
-        if (!userId) {
-            return res.status(401).json({
-                success: false,
-                message: "Unauthorized",
-            });
-        }
-        const result = await NotificationService.getUnreadCount(userId);
-        return res.status(200).json({
-            success: true,
-            message: "Unread notification count fetched successfully",
-            data: result,
-        });
+  try {
+    const userId = req.user?.userId;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
     }
-    catch (error) {
-        return res.status(getStatusCode(error)).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to fetch unread count",
-        });
-    }
+    const result = await NotificationService.getUnreadCount(userId);
+    return res.status(200).json({
+      success: true,
+      message: "Unread notification count fetched successfully",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to fetch unread count",
+    });
+  }
 };
 export const markAsRead = async (req, res) => {
-    try {
-        const userId = req.user?.userId;
-        const notificationId = req.params.id;
-        if (!userId) {
-            return res.status(401).json({
-                success: false,
-                message: "Unauthorized",
-            });
-        }
-        if (!notificationId || Array.isArray(notificationId)) {
-            return res.status(400).json({
-                success: false,
-                message: "Valid Notification ID is required",
-            });
-        }
-        const notification = await NotificationService.markAsRead({ notificationId, userId });
-        return res.status(200).json({
-            success: true,
-            message: "Notification marked as read successfully",
-            data: notification,
-        });
+  try {
+    const userId = req.user?.userId;
+    const notificationId = req.params.id;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
     }
-    catch (error) {
-        return res.status(getStatusCode(error)).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to mark notification as read",
-        });
+    if (!notificationId || Array.isArray(notificationId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid Notification ID is required",
+      });
     }
+    const notification = await NotificationService.markAsRead({ notificationId, userId });
+    return res.status(200).json({
+      success: true,
+      message: "Notification marked as read successfully",
+      data: notification,
+    });
+  } catch (error) {
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to mark notification as read",
+    });
+  }
 };
 export const markAllAsRead = async (req, res) => {
-    try {
-        const userId = req.user?.userId;
-        if (!userId) {
-            return res.status(401).json({
-                success: false,
-                message: "Unauthorized",
-            });
-        }
-        const result = await NotificationService.markAllAsRead(userId);
-        return res.status(200).json({
-            success: true,
-            message: "All notifications marked as read successfully",
-            data: result,
-        });
+  try {
+    const userId = req.user?.userId;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
     }
-    catch (error) {
-        return res.status(getStatusCode(error)).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to mark all notifications as read",
-        });
-    }
+    const result = await NotificationService.markAllAsRead(userId);
+    return res.status(200).json({
+      success: true,
+      message: "All notifications marked as read successfully",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to mark all notifications as read",
+    });
+  }
 };
 export const deleteNotification = async (req, res) => {
-    try {
-        const userId = req.user?.userId;
-        const notificationId = req.params.id;
-        if (!userId) {
-            return res.status(401).json({
-                success: false,
-                message: "Unauthorized",
-            });
-        }
-        if (!notificationId || Array.isArray(notificationId)) {
-            return res.status(400).json({
-                success: false,
-                message: "Valid Notification ID is required",
-            });
-        }
-        const result = await NotificationService.deleteNotification({ notificationId, userId });
-        return res.status(200).json({
-            success: true,
-            message: "Notification deleted successfully",
-            data: result,
-        });
+  try {
+    const userId = req.user?.userId;
+    const notificationId = req.params.id;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
     }
-    catch (error) {
-        return res.status(getStatusCode(error)).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to delete notification",
-        });
+    if (!notificationId || Array.isArray(notificationId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid Notification ID is required",
+      });
     }
+    const result = await NotificationService.deleteNotification({ notificationId, userId });
+    return res.status(200).json({
+      success: true,
+      message: "Notification deleted successfully",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to delete notification",
+    });
+  }
 };
 export const sendAdminNotification = async (req, res) => {
-    try {
-        const { title, message, type, audience, referenceId } = req.body;
-        const result = await NotificationService.sendAdminNotification({
-            title,
-            message,
-            type: type,
-            audience: audience,
-            ...(referenceId && { referenceId }),
-        });
-        return res.status(201).json({
-            success: true,
-            message: "Notification sent successfully",
-            data: result,
-        });
-    }
-    catch (error) {
-        return res.status(getStatusCode(error)).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to send notification",
-        });
-    }
+  try {
+    const { title, message, type, audience, referenceId } = req.body;
+    const result = await NotificationService.sendAdminNotification({
+      title,
+      message,
+      type: type,
+      audience: audience,
+      ...(referenceId && { referenceId }),
+    });
+    return res.status(201).json({
+      success: true,
+      message: "Notification sent successfully",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to send notification",
+    });
+  }
 };
 export const retryNotificationEmail = async (req, res) => {
-    try {
-        const notificationId = req.params.id;
-        if (!notificationId || Array.isArray(notificationId)) {
-            return res.status(400).json({
-                success: false,
-                message: "Valid notification ID is required",
-            });
-        }
-        const result = await NotificationService.retryEmail(notificationId);
-        return res.status(200).json({
-            success: true,
-            message: "Notification email queued for retry",
-            data: result,
-        });
+  try {
+    const notificationId = req.params.id;
+    if (!notificationId || Array.isArray(notificationId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid notification ID is required",
+      });
     }
-    catch (error) {
-        return res.status(getStatusCode(error)).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to retry notification email",
-        });
-    }
+    const result = await NotificationService.retryEmail(notificationId);
+    return res.status(200).json({
+      success: true,
+      message: "Notification email queued for retry",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to retry notification email",
+    });
+  }
 };
 export const retryNotificationPush = async (req, res) => {
-    try {
-        const notificationId = req.params.id;
-        if (!notificationId || Array.isArray(notificationId)) {
-            return res.status(400).json({
-                success: false,
-                message: "Valid notification ID is required",
-            });
-        }
-        const result = await NotificationService.retryPush(notificationId);
-        return res.status(200).json({
-            success: true,
-            message: "Notification push queued for retry",
-            data: result,
-        });
+  try {
+    const notificationId = req.params.id;
+    if (!notificationId || Array.isArray(notificationId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid notification ID is required",
+      });
     }
-    catch (error) {
-        return res.status(getStatusCode(error)).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to retry push notification",
-        });
-    }
+    const result = await NotificationService.retryPush(notificationId);
+    return res.status(200).json({
+      success: true,
+      message: "Notification push queued for retry",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(getStatusCode(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to retry push notification",
+    });
+  }
 };
 //# sourceMappingURL=notification.controller.js.map

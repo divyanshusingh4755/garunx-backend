@@ -1,5 +1,6 @@
 import { RESEARCH_EMAIL_TEMPLATES } from "../utils/familyResearchEmail.js";
-export const FAMILY_RESEARCH_EMAIL_TEMPLATES = Object.entries(RESEARCH_EMAIL_TEMPLATES).map(([code, t]) => ({
+export const FAMILY_RESEARCH_EMAIL_TEMPLATES = Object.entries(RESEARCH_EMAIL_TEMPLATES).map(
+  ([code, t]) => ({
     code,
     type: t.category,
     category: t.category,
@@ -11,5 +12,6 @@ export const FAMILY_RESEARCH_EMAIL_TEMPLATES = Object.entries(RESEARCH_EMAIL_TEM
     pushTitle: t.title,
     pushMessage: t.body,
     isActive: true,
-}));
+  }),
+);
 //# sourceMappingURL=family-research-email-templates.js.map

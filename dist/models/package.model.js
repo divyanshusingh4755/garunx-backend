@@ -1,108 +1,117 @@
 import { Schema, model, Types, Document } from "mongoose";
-const packageLocationSchema = new Schema({
+const packageLocationSchema = new Schema(
+  {
     name: {
-        type: String,
-        required: true,
-        trim: true,
+      type: String,
+      required: true,
+      trim: true,
     },
     isActive: {
-        type: Boolean,
-        default: true,
+      type: Boolean,
+      default: true,
     },
     locationId: {
-        type: Schema.Types.ObjectId,
-        required: true,
-        ref: "Location",
-        index: true,
+      type: Schema.Types.ObjectId,
+      required: true,
+      ref: "Location",
+      index: true,
     },
-}, { _id: false });
-const packageTierSchema = new Schema({
+  },
+  { _id: false },
+);
+const packageTierSchema = new Schema(
+  {
     name: {
-        type: String,
-        required: true,
-        trim: true,
+      type: String,
+      required: true,
+      trim: true,
     },
     tierId: {
-        type: Schema.Types.ObjectId,
-        required: true,
-        ref: "Tier",
-        index: true,
+      type: Schema.Types.ObjectId,
+      required: true,
+      ref: "Tier",
+      index: true,
     },
-}, { _id: false });
-const packageSchema = new Schema({
+  },
+  { _id: false },
+);
+const packageSchema = new Schema(
+  {
     name: {
-        type: String,
-        required: true,
-        trim: true,
+      type: String,
+      required: true,
+      trim: true,
     },
     shortDescription: {
-        type: String,
-        required: true,
-        maxlength: 200,
+      type: String,
+      required: true,
+      maxlength: 200,
     },
     fullDescription: {
-        type: String,
-        required: true,
+      type: String,
+      required: true,
     },
     thumbnailImage: {
-        type: String,
-        required: true,
+      type: String,
+      required: true,
     },
     bannerImage: {
-        type: String,
+      type: String,
     },
     categoryId: {
-        type: Schema.Types.ObjectId,
-        ref: "Category",
-        required: true,
-        index: true,
+      type: Schema.Types.ObjectId,
+      ref: "Category",
+      required: true,
+      index: true,
     },
     locations: [packageLocationSchema],
     tiers: [packageTierSchema],
     isActive: {
-        type: Boolean,
-        default: true,
-        index: true,
+      type: Boolean,
+      default: true,
+      index: true,
     },
     packageReference: {
-        type: String,
-        unique: true,
+      type: String,
+      unique: true,
     },
     isComplete: {
-        type: Boolean,
-        default: false,
-        index: true,
+      type: Boolean,
+      default: false,
+      index: true,
     },
     startingPrice: {
-        type: Number,
-        default: 0,
-        min: 0,
+      type: Number,
+      default: 0,
+      min: 0,
     },
     commissionPercentage: {
-        type: Number,
-        required: true,
-        default: 0,
-        min: 0,
-        max: 100,
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
+      max: 100,
     },
-}, {
+  },
+  {
     timestamps: true,
     toJSON: {
-        virtuals: true,
+      virtuals: true,
     },
     toObject: {
-        virtuals: true,
+      virtuals: true,
     },
-});
+  },
+);
 packageSchema.virtual("tierMappings", {
-    ref: "PackageTierMap",
-    localField: "_id",
-    foreignField: "packageId",
+  ref: "PackageTierMap",
+  localField: "_id",
+  foreignField: "packageId",
 });
 packageSchema.virtual("tierPricing", {
-    ref: "PackageTierPricing",
-    localField: "_id",
-    foreignField: "packageId",
+  ref: "PackageTierPricing",
+  localField: "_id",
+  foreignField: "packageId",
 });
 packageSchema.index({ categoryId: 1, isActive: 1, isComplete: 1 });
 packageSchema.index({ name: 1 });

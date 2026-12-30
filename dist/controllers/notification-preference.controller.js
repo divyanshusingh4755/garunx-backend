@@ -1,54 +1,52 @@
 import { NotificationPreferenceService } from "../services/notification-preference.service.js";
 export const getMyNotificationPreferences = async (req, res) => {
-    try {
-        const userId = req.user?.userId;
-        if (!userId) {
-            return res.status(401).json({
-                success: false,
-                message: "Unauthorized",
-            });
-        }
-        const preference = await NotificationPreferenceService.getOrCreatePreferences(userId);
-        return res.status(200).json({
-            success: true,
-            message: "Notification preferences fetched successfully",
-            data: preference,
-        });
+  try {
+    const userId = req.user?.userId;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
     }
-    catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to fetch notification preferences",
-        });
-    }
+    const preference = await NotificationPreferenceService.getOrCreatePreferences(userId);
+    return res.status(200).json({
+      success: true,
+      message: "Notification preferences fetched successfully",
+      data: preference,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to fetch notification preferences",
+    });
+  }
 };
 export const updateMyNotificationPreferences = async (req, res) => {
-    try {
-        const userId = req.user?.userId;
-        if (!userId) {
-            return res.status(401).json({
-                success: false,
-                message: "Unauthorized",
-            });
-        }
-        const { categories, channels, promotionalEmailConsent } = req.body;
-        const preference = await NotificationPreferenceService.updatePreferences({
-            userId,
-            ...(typeof promotionalEmailConsent === "boolean" && { promotionalEmailConsent }),
-            ...(categories && { categories }),
-            ...(channels && { channels }),
-        });
-        return res.status(200).json({
-            success: true,
-            message: "Notification preferences updated successfully",
-            data: preference,
-        });
+  try {
+    const userId = req.user?.userId;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
     }
-    catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: error instanceof Error ? error.message : "Failed to update notification preferences",
-        });
-    }
+    const { categories, channels, promotionalEmailConsent } = req.body;
+    const preference = await NotificationPreferenceService.updatePreferences({
+      userId,
+      ...(typeof promotionalEmailConsent === "boolean" && { promotionalEmailConsent }),
+      ...(categories && { categories }),
+      ...(channels && { channels }),
+    });
+    return res.status(200).json({
+      success: true,
+      message: "Notification preferences updated successfully",
+      data: preference,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to update notification preferences",
+    });
+  }
 };
 //# sourceMappingURL=notification-preference.controller.js.map

@@ -1,8 +1,8 @@
 let ioInstance = null;
 export const setSocketServer = (io) => {
-    ioInstance = io;
+  ioInstance = io;
 };
 export const getSocketServer = () => {
-    return ioInstance;
+  return ioInstance;
 };
 //# sourceMappingURL=socket.instance.js.map

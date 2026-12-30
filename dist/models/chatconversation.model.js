@@ -1,60 +1,66 @@
 import { model, Schema } from "mongoose";
 export var ChatConversationStatus;
 (function (ChatConversationStatus) {
-    ChatConversationStatus["ACTIVE"] = "ACTIVE";
-    ChatConversationStatus["CLOSED"] = "CLOSED";
+  ChatConversationStatus["ACTIVE"] = "ACTIVE";
+  ChatConversationStatus["CLOSED"] = "CLOSED";
 })(ChatConversationStatus || (ChatConversationStatus = {}));
-const participantSchema = new Schema({
+const participantSchema = new Schema(
+  {
     userId: {
-        type: Schema.Types.ObjectId,
-        ref: "User",
-        required: true,
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
     },
     role: {
-        type: String,
-        enum: ["USER", "COORDINATOR", "ADMIN"],
-        required: true,
+      type: String,
+      enum: ["USER", "COORDINATOR", "ADMIN"],
+      required: true,
     },
     lastDeliveredMessageId: {
-        type: Schema.Types.ObjectId,
-        ref: "ChatMessage",
+      type: Schema.Types.ObjectId,
+      ref: "ChatMessage",
     },
     lastDeliveredAt: {
-        type: Date,
+      type: Date,
     },
     lastReadMessageId: {
-        type: Schema.Types.ObjectId,
-        ref: "ChatMessage",
+      type: Schema.Types.ObjectId,
+      ref: "ChatMessage",
     },
     lastReadAt: {
-        type: Date,
+      type: Date,
     },
-}, {
+  },
+  {
     _id: false,
-});
-const chatConversationSchema = new Schema({
+  },
+);
+const chatConversationSchema = new Schema(
+  {
     bookingId: {
-        type: Schema.Types.ObjectId,
-        ref: "Booking",
-        required: true,
-        unique: true,
-        index: true,
+      type: Schema.Types.ObjectId,
+      ref: "Booking",
+      required: true,
+      unique: true,
+      index: true,
     },
     participants: {
-        type: [participantSchema],
-        required: true,
+      type: [participantSchema],
+      required: true,
     },
     status: {
-        type: String,
-        enum: Object.values(ChatConversationStatus),
-        default: ChatConversationStatus.ACTIVE,
+      type: String,
+      enum: Object.values(ChatConversationStatus),
+      default: ChatConversationStatus.ACTIVE,
     },
     lastMessageAt: {
-        type: Date,
+      type: Date,
     },
-}, {
+  },
+  {
     timestamps: true,
-});
+  },
+);
 chatConversationSchema.index({ "participants.userId": 1 });
 export const ChatConversation = model("ChatConversation", chatConversationSchema);
 //# sourceMappingURL=chatconversation.model.js.map

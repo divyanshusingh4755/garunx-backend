@@ -1,6 +1,11 @@
 import { Schema, model, Types } from "mongoose";
-import { EMAIL_LOG_KINDS, EMAIL_LOG_STATUSES, EMAIL_FAILURE_CODES, } from "../utils/emailAuditPolicy.js";
-const schema = new Schema({
+import {
+  EMAIL_LOG_KINDS,
+  EMAIL_LOG_STATUSES,
+  EMAIL_FAILURE_CODES,
+} from "../utils/emailAuditPolicy.js";
+const schema = new Schema(
+  {
     kind: { type: String, enum: EMAIL_LOG_KINDS, required: true },
     status: { type: String, enum: EMAIL_LOG_STATUSES, required: true },
     source: { type: String, enum: ["DIRECT", "QUEUE"], required: true },
@@ -17,7 +22,9 @@ const schema = new Schema({
     acceptedAt: Date,
     durationMs: Number,
     expiresAt: { type: Date, required: true },
-}, { versionKey: false });
+  },
+  { versionKey: false },
+);
 schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 schema.index({ startedAt: -1, _id: -1 });
 schema.index({ status: 1, startedAt: -1 });
