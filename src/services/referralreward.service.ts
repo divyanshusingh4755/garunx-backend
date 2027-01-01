@@ -245,31 +245,26 @@ export class ReferralRewardService {
           return;
         }
 
+        // The earliest eligible paid booking wins, including recovery after
+        // more than one successful checkout. The unique referral reward index
+        // and the transaction prevent a double award.
         const qualifyingBooking = await Booking.findOne({
-          _id: bookingId,
           userId: user._id,
+          isDeleted: false,
           "payment.status": "PAID",
+          status: { $nin: ["CANCELLED", "EXPIRED"] },
         })
+          .sort({ "payment.paidAt": 1, _id: 1 })
           .select("_id")
           .session(session)
           .lean();
-        if (!qualifyingBooking) {
-          throw new Error("Paid booking not found for user");
-        }
+        if (!qualifyingBooking) return;
 
         const existingReward = await ReferralReward.findOne({ referredUserId: user._id })
           .select("_id")
           .session(session)
           .lean();
         if (existingReward) {
-          return;
-        }
-
-        const paidBookings = await Booking.countDocuments({
-          userId: user._id,
-          "payment.status": "PAID",
-        }).session(session);
-        if (paidBookings !== 1) {
           return;
         }
 

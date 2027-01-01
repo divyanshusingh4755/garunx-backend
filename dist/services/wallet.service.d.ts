@@ -82,6 +82,15 @@ export declare class WalletService {
     } & {
         id: string;
     }>;
+    static reverseCoordinatorEarning(params: AdminDebitParams & {
+        bookingId: Types.ObjectId;
+    }): Promise<(import("mongoose").Document<unknown, {}, import("../models/wallet-transaction.model.js").IWalletTransaction, {}, import("mongoose").DefaultSchemaOptions> & import("../models/wallet-transaction.model.js").IWalletTransaction & Required<{
+        _id: Types.ObjectId;
+    }> & {
+        __v: number;
+    } & {
+        id: string;
+    }) | null>;
     static creditBookingRefund(params: {
         userId: string | Types.ObjectId;
         bookingId: string | Types.ObjectId;

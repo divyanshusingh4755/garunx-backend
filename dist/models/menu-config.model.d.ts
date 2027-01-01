@@ -1,21 +1,21 @@
 import { Schema } from "mongoose";
 export declare const MenuConfig: import("mongoose").Model<{
-    key: string;
     items: any;
+    key: string;
     updatedBy: import("mongoose").Types.ObjectId;
 } & import("mongoose").DefaultTimestampProps, {}, {}, {
     id: string;
 }, import("mongoose").Document<unknown, {}, {
-    key: string;
     items: any;
+    key: string;
     updatedBy: import("mongoose").Types.ObjectId;
 } & import("mongoose").DefaultTimestampProps, {
     id: string;
 }, {
     timestamps: true;
 }> & Omit<{
-    key: string;
     items: any;
+    key: string;
     updatedBy: import("mongoose").Types.ObjectId;
 } & import("mongoose").DefaultTimestampProps & {
     _id: import("mongoose").Types.ObjectId;
@@ -26,20 +26,20 @@ export declare const MenuConfig: import("mongoose").Model<{
 }, Schema<any, import("mongoose").Model<any, any, any, any, any, any, any>, {}, {}, {}, {}, {
     timestamps: true;
 }, {
-    key: string;
     items: any;
+    key: string;
     updatedBy: import("mongoose").Types.ObjectId;
 } & import("mongoose").DefaultTimestampProps, import("mongoose").Document<unknown, {}, {
-    key: string;
     items: any;
+    key: string;
     updatedBy: import("mongoose").Types.ObjectId;
 } & import("mongoose").DefaultTimestampProps, {
     id: string;
 }, Omit<import("mongoose").DefaultSchemaOptions, "timestamps"> & {
     timestamps: true;
 }> & Omit<{
-    key: string;
     items: any;
+    key: string;
     updatedBy: import("mongoose").Types.ObjectId;
 } & import("mongoose").DefaultTimestampProps & {
     _id: import("mongoose").Types.ObjectId;
@@ -48,8 +48,8 @@ export declare const MenuConfig: import("mongoose").Model<{
 }, "id"> & {
     id: string;
 }, unknown, {
-    key: string;
     items: any;
+    key: string;
     updatedBy: import("mongoose").Types.ObjectId;
     createdAt: NativeDate;
     updatedAt: NativeDate;
@@ -58,8 +58,8 @@ export declare const MenuConfig: import("mongoose").Model<{
 } & {
     __v: number;
 }>, {
-    key: string;
     items: any;
+    key: string;
     updatedBy: import("mongoose").Types.ObjectId;
     createdAt: NativeDate;
     updatedAt: NativeDate;

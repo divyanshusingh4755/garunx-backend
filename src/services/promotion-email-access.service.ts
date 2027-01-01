@@ -62,6 +62,7 @@ export async function authorizedPromotionEmail(
       email,
       isActive: true,
       isOtpVerified: true,
+      isEmailVerified: true,
     }))
   )
     return null;

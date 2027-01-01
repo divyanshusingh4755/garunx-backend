@@ -4,7 +4,7 @@ export declare const PUSH_DELIVERY_STATUSES: readonly ["NOT_REQUESTED", "PENDING
 export type PushDeliveryStatus = (typeof PUSH_DELIVERY_STATUSES)[number];
 export declare const EMAIL_DELIVERY_STATUSES: readonly ["NOT_REQUESTED", "PENDING", "RETRYING", "SENT", "FAILED"];
 export type EmailDeliveryStatus = (typeof EMAIL_DELIVERY_STATUSES)[number];
-export declare const NOTIFICATION_TYPES: readonly ["BOOKING", "PAYMENT", "QUERY", "REVIEW", "SYSTEM"];
+export declare const NOTIFICATION_TYPES: readonly ["BOOKING", "PAYMENT", "QUERY", "REVIEW", "SYSTEM", "PROMOTIONAL", "APP_UPDATE", "NEW_FEATURE"];
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export interface INotification extends Document {
     recipientId: Types.ObjectId;
@@ -18,6 +18,8 @@ export interface INotification extends Document {
     dedupeKey?: string;
     emailDelivery: {
         status: EmailDeliveryStatus;
+        retryGeneration?: number;
+        recoveryCheckedAt?: Date;
         subject?: string;
         body?: string;
         sentAt?: Date;
@@ -27,6 +29,8 @@ export interface INotification extends Document {
     };
     pushDelivery: {
         status: PushDeliveryStatus;
+        retryGeneration?: number;
+        recoveryCheckedAt?: Date;
         title?: string;
         message?: string;
         attemptedCount?: number;
@@ -36,7 +40,7 @@ export interface INotification extends Document {
         failedAt?: Date;
         error?: string;
         skippedAt?: Date;
-        skipReason?: "NO_ACTIVE_DEVICES";
+        skipReason?: "NO_ACTIVE_DEVICES" | "FAMILY_TREE_PUSH_OUTDATED";
     };
     isRead: boolean;
     readAt?: Date;

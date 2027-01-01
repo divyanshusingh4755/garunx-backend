@@ -1,3 +1,9 @@
+import {
+  canUseLoginIdentifier,
+  contactVerificationStatus,
+  passwordRecoveryEmailFilter,
+} from "../utils/verifiedContacts.js";
+import { isOtpTestMode, canExposeResetOtp } from "../utils/otpTestMode.js";
 import { AuditLogService } from "./audit-log.service.js";
 import { Booking } from "../models/booking.model.js";
 import { bookingRangeForLeaveLabel } from "../utils/coordinatorBookingDate.js";
@@ -40,7 +46,6 @@ import {
 } from "../types/enums.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
 import { BookingService } from "./booking.service.js";
-import { NotificationService } from "./notification.service.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
@@ -231,10 +236,6 @@ class AuthService {
     };
   }
 
-  private static registrationOtpTestMode(): boolean {
-    return process.env.NODE_ENV !== "production" && process.env.OTP_TEST_MODE === "true";
-  }
-
   private static async invalidateUserCache(userId: string): Promise<void> {
     await Promise.all([
       RedisCacheService.delete(CacheKeys.userDetail(userId)),
@@ -256,18 +257,15 @@ class AuthService {
     push?: boolean;
   }): Promise<void> {
     try {
-      await NotificationService.createFromTemplate({
-        recipientId: params.recipientId,
-        recipientRole: params.recipientRole,
-        templateCode: params.templateCode,
-        ...(params.variables && { variables: params.variables }),
-        dedupeKey: params.dedupeKey,
-        channels: { email: params.email ?? false, push: params.push ?? true },
+      await AccountEmailService.queueAccountNotice({
+        ...params,
+        email: params.email ?? false,
+        push: params.push ?? true,
       });
     } catch (error) {
       console.error(
-        `[AUTH NOTIFICATION] Failed to send ${params.templateCode} to ${params.recipientId}:`,
-        error,
+        "[AUTH NOTIFICATION] Could not persist account notification",
+        params.templateCode,
       );
     }
   }
@@ -319,7 +317,7 @@ class AuthService {
     delete userObject.resetOtpAttempts;
 
     return {
-      user: userObject,
+      user: { ...userObject, ...contactVerificationStatus(userObject) },
       accessToken,
       refreshToken,
     };
@@ -419,7 +417,7 @@ class AuthService {
       )) as HydratedDocument<IUser>;
 
       await session.commitTransaction();
-      const testMode = this.registrationOtpTestMode();
+      const testMode = isOtpTestMode();
       if (!testMode)
         await this.deliverOtp(
           user._id.toString(),
@@ -456,7 +454,7 @@ class AuthService {
       throw new SocialAuthError("Email does not match Google identity.", 401);
     try {
       let user = await User.findOne({ role, googleSubject: identity.subject });
-      if (user && user.email !== identity.email)
+      if (user && !user.isComplete && user.email !== identity.email)
         throw new SocialAuthError("Google email changed. Contact support.", 409);
       if (!user) {
         const existing = await User.findOne({ role, email: identity.email });
@@ -531,6 +529,23 @@ class AuthService {
           registrationToken,
           isNewUser: true,
         };
+      }
+      // An existing linked subject can log in after an app contact change;
+      // only the exact provider-confirmed email is eligible for verification.
+      if (user.email === identity.email && user.isEmailVerified !== true) {
+        const verified = await User.findOneAndUpdate(
+          {
+            _id: user._id,
+            googleSubject: identity.subject,
+            email: identity.email,
+            isActive: true,
+            isComplete: true,
+          },
+          { $set: { isEmailVerified: true, isOtpVerified: true } },
+          { new: true },
+        );
+        if (!verified) throw new SocialAuthError("Account changed. Please retry.", 409);
+        user = verified;
       }
       await this.invalidateUserCache(user._id.toString());
       const sessionData = await this.generateUserSession(user, userAgent, ip);
@@ -636,6 +651,7 @@ class AuthService {
     if (!email) throw invalid();
     const accounts = await User.find({
       email: email.toLowerCase(),
+      ...passwordRecoveryEmailFilter(),
       isActive: true,
       isComplete: true,
       ...(role && { role }),
@@ -650,6 +666,7 @@ class AuthService {
     const filter = {
       _id: account._id,
       email: accountEmail,
+      ...passwordRecoveryEmailFilter(),
       role: account.role,
       isActive: true,
       isComplete: true,
@@ -723,7 +740,7 @@ class AuthService {
         throw Object.assign(new Error("Please wait before requesting another code"), {
           statusCode: 429,
         });
-      const testMode = this.registrationOtpTestMode() && account.role !== Role.ADMIN;
+      const testMode = isOtpTestMode() && account.role !== Role.ADMIN;
       if (!testMode) await this.deliverOtp(userId, identity, account.role, otp, digest, "register");
       return {
         success: true,
@@ -767,7 +784,7 @@ class AuthService {
       .limit(2);
     const user = users.length === 1 ? users[0] : null;
 
-    if (!user || !user.password) {
+    if (!user || !user.password || !canUseLoginIdentifier(user, normalizedIdentifier)) {
       await AuditLogService.record({
         actorRole: "SYSTEM",
         action: "security.login.invalid_credentials",
@@ -804,7 +821,7 @@ class AuthService {
       console.error("Failed to link beneficiary bookings:", bookingError);
     }
 
-    return sessionData as {
+    return sessionData as unknown as {
       user: IUser;
       accessToken: string;
       refreshToken: string;
@@ -964,6 +981,7 @@ class AuthService {
       {
         email: normalized,
         role,
+        ...passwordRecoveryEmailFilter(),
         isActive: true,
         isComplete: true,
         $and: [
@@ -999,6 +1017,9 @@ class AuthService {
       success: true,
       message: "If an eligible account exists, a reset code will be sent to its email.",
     };
+    if (user && canExposeResetOtp(normalized, role)) {
+      return { ...result, message: "Test password reset code generated", testOtp: otp };
+    }
     if (user) await this.deliverOtp(user._id.toString(), normalized, role, otp, digest, "reset");
     return result;
   }
@@ -1013,6 +1034,7 @@ class AuthService {
       const updated = await User.findOneAndUpdate(
         {
           _id: userId,
+          ...passwordRecoveryEmailFilter(),
           isActive: true,
           isComplete: true,
           isResetVerified: true,
@@ -1337,14 +1359,6 @@ class AuthService {
       );
       if (secondaryEmail && secondaryEmail !== user.email?.toLowerCase() && !addingSecondaryEmail)
         throw new Error("Email must be verified separately before it can be changed.");
-      if (addingSecondaryEmail && secondaryEmail) {
-        const existing = await User.exists({
-          email: secondaryEmail,
-          role: user.role,
-          _id: { $ne: user._id },
-        }).session(session);
-        if (existing) throw new Error("This email is already registered.");
-      }
       const secondaryPhone = phoneNumber ? normalizeIndianPhone(phoneNumber) : undefined;
       const addingSecondaryPhone = Boolean(
         secondaryPhone &&
@@ -1359,15 +1373,14 @@ class AuthService {
         (!user.phoneNumber || secondaryPhone !== normalizeIndianPhone(user.phoneNumber))
       )
         throw new Error("Phone number must be verified separately before it can be changed.");
-      if (
-        addingSecondaryPhone &&
-        (await User.exists({
-          role: user.role,
-          phoneNumber: { $in: phoneAliases(secondaryPhone!) },
-          _id: { $ne: user._id },
-        }).session(session))
-      )
-        throw new Error("This phone number is already registered.");
+      // Enrollment accepts optional contact input only as a client-side follow-up hint.
+      // Do not reserve another person's address or phone before proving ownership.
+      const pendingContact =
+        addingSecondaryEmail && secondaryEmail
+          ? { type: "EMAIL" as const, email: secondaryEmail }
+          : addingSecondaryPhone && secondaryPhone
+            ? { type: "PHONE" as const, phoneNumber: secondaryPhone }
+            : undefined;
 
       let referredById: Types.ObjectId | null = null;
 
@@ -1404,12 +1417,6 @@ class AuthService {
             dob,
             profileImage,
             isComplete: true,
-            ...(addingSecondaryEmail && {
-              email: secondaryEmail,
-              isEmailVerified: false,
-              verifiedPhoneNumber: user.phoneNumber,
-            }),
-            ...(addingSecondaryPhone && { phoneNumber: secondaryPhone, verifiedPhoneNumber: null }),
             otp: null,
             otpExpiresAt: null,
             otpAttempts: 0,
@@ -1476,7 +1483,14 @@ class AuthService {
         { session },
       );
 
-      const { password: _, ...userWithoutPassword } = updatedUser;
+      const userWithoutPassword = { ...updatedUser };
+      delete userWithoutPassword.password;
+      delete userWithoutPassword.otp;
+      delete userWithoutPassword.otpExpiresAt;
+      delete userWithoutPassword.resetPasswordToken;
+      delete userWithoutPassword.resetPasswordExpires;
+      delete userWithoutPassword.otpAttempts;
+      delete userWithoutPassword.resetOtpAttempts;
 
       await session.commitTransaction();
 
@@ -1487,7 +1501,7 @@ class AuthService {
         updatedUser.role,
         updatedUser.role === Role.COORDINATOR ? "AUTH_COORDINATOR_WELCOME" : "AUTH_WELCOME",
         userId,
-        Boolean(updatedUser.email && updatedUser.isEmailVerified !== false),
+        Boolean(updatedUser.email && updatedUser.isEmailVerified === true),
       );
       if (updatedUser.role === Role.COORDINATOR)
         await AccountEmailService.notifyAdmins(
@@ -1507,7 +1521,15 @@ class AuthService {
         );
       }
 
-      return { user: userWithoutPassword as unknown as IUser, accessToken, refreshToken };
+      return {
+        user: {
+          ...userWithoutPassword,
+          ...contactVerificationStatus(userWithoutPassword),
+        } as unknown as IUser,
+        accessToken,
+        refreshToken,
+        ...(pendingContact ? { pendingContact } : {}),
+      };
     } catch (error: any) {
       await session.abortTransaction();
 
@@ -1732,7 +1754,7 @@ class AuthService {
   }
 
   static async getCurrentUser(userId: string) {
-    return RedisCacheService.getOrSet({
+    const currentUser = await RedisCacheService.getOrSet({
       key: CacheKeys.currentUser(userId),
       ttlSeconds: CACHE_TTL_SECONDS.CURRENT_USER,
 
@@ -1747,6 +1769,7 @@ class AuthService {
         return user;
       },
     });
+    return { ...currentUser, ...contactVerificationStatus(currentUser) };
   }
 
   static async updateCoordinatorApproval(

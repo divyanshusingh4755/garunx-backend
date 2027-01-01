@@ -1,3 +1,4 @@
+export declare const MAX_OUTBOX_ATTEMPTS = 10;
 export declare class OutboxProcessorService {
     private static readonly workerId;
     private static getRetryDelay;

@@ -1,3 +1,4 @@
+import { Role } from "../types/rbac.js";
 import { User } from "../models/user.model.js";
 import { Booking } from "../models/booking.model.js";
 import { FamilyResearchRequest } from "../models/family-research-request.model.js";
@@ -984,7 +985,7 @@ class FamilyTreeService {
     }
     const actor = await User.exists({
       _id: new Types.ObjectId(context.actorId),
-      role: "COORDINATOR",
+      role: Role.COORDINATOR,
       isActive: true,
       isOtpVerified: true,
     });
@@ -1485,7 +1486,7 @@ class FamilyTreeService {
         visitors,
         createdBy: new Types.ObjectId(context.actorId),
         updatedBy: new Types.ObjectId(context.actorId),
-        source: context.source,
+        source: context.source as IFamilyMember["source"],
         ...(context.bookingId && { sourceBookingId: new Types.ObjectId(context.bookingId) }),
         ...(context.bookingReference && { sourceBookingReference: context.bookingReference }),
         isDeleted: false,
@@ -1496,8 +1497,8 @@ class FamilyTreeService {
         ...(nativeVillage !== undefined && { nativeVillage }),
         ...(state !== undefined && { state }),
         ...(district !== undefined && { district }),
-        ...(caste !== undefined && { caste }),
-        ...(gotra !== undefined && { gotra }),
+        ...(caste !== undefined && { caste: caste as NonNullable<IFamilyMember["caste"]> }),
+        ...(gotra !== undefined && { gotra: gotra as NonNullable<IFamilyMember["gotra"]> }),
         ...(designatedPandit !== undefined && { designatedPandit }),
         ...(profileImage !== undefined && { profileImage }),
         ...(notes !== undefined && { notes }),

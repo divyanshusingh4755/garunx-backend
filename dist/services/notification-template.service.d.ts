@@ -16,8 +16,8 @@ export declare class NotificationTemplateService {
         emailSubject?: string;
         templateId: import("mongoose").Types.ObjectId;
         code: string;
-        type: "SYSTEM" | "PAYMENT" | "BOOKING" | "QUERY" | "REVIEW";
-        category: "SYSTEM" | "PAYMENT" | "BOOKING" | "QUERY" | "REVIEW" | "PROMOTIONAL" | "APP_UPDATE" | "NEW_FEATURE";
+        type: "QUERY" | "SYSTEM" | "BOOKING" | "PAYMENT" | "REVIEW" | "PROMOTIONAL" | "APP_UPDATE" | "NEW_FEATURE";
+        category: "QUERY" | "SYSTEM" | "BOOKING" | "PAYMENT" | "REVIEW" | "PROMOTIONAL" | "APP_UPDATE" | "NEW_FEATURE";
         preferenceMode: "REQUIRED" | "OPTIONAL";
         title: string;
         message: string;

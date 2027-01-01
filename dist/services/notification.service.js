@@ -1,3 +1,5 @@
+import { isValidNotificationTypeCategory, isValidPreferenceModeForCategory, } from "../constants/notification-policy.js";
+import { isCurrentBookingNotification } from "./booking-notification-state.service.js";
 import { couponEmailContent, PROMOTION_EMAIL_CODES } from "../utils/promotionEmail.js";
 import { supportEmailContent } from "../utils/supportEmail.js";
 import { researchEmailTemplate } from "../utils/familyResearchEmail.js";
@@ -261,7 +263,8 @@ export class NotificationService {
         // 3. Prepare notifications
         const notifications = userPreferences
             .filter(({ preferences }) => {
-            return preferences.channels.inApp || preferences.channels.push;
+            return ((type === "SYSTEM" || this.isCategoryEnabled({ category: type, preferences })) &&
+                (preferences.channels.inApp || preferences.channels.push));
         })
             .map(({ user, preferences }) => {
             const pushEnabled = preferences.channels.push === true;
@@ -292,6 +295,7 @@ export class NotificationService {
             // In-app realtime notification
             if (io && notification.showInApp) {
                 io.to(getUserRoom(notification.recipientId.toString())).emit("notification:new", toNotificationSocketDto(notification));
+                await this.emitUnreadCount(notification.recipientId).catch(() => { });
             }
             // Firebase device push through BullMQ
             if (notification.pushDelivery.status === "PENDING") {
@@ -300,12 +304,10 @@ export class NotificationService {
                     pushQueued++;
                 }
                 catch (error) {
-                    console.error(`Failed to queue admin push notification ${notification._id}:`, error);
+                    console.error("[NOTIFICATION] Admin push enqueue failed; recovery will retry");
                     await Notification.updateOne({ _id: notification._id }, {
                         $set: {
-                            "pushDelivery.status": "FAILED",
-                            "pushDelivery.failedAt": new Date(),
-                            "pushDelivery.error": error instanceof Error ? error.message : "Failed to queue push notification",
+                            "pushDelivery.error": "Queue unavailable; recovery pending",
                         },
                     });
                 }
@@ -315,6 +317,22 @@ export class NotificationService {
     }
     static async createFromTemplate(params) {
         const { recipientId, recipientRole, templateCode, variables = {}, referenceId, dedupeKey, channels = {}, } = params;
+        if (referenceId &&
+            !(await isCurrentBookingNotification({
+                recipientId,
+                recipientRole,
+                templateCode,
+                referenceId,
+                ...(dedupeKey && { dedupeKey }),
+            }))) {
+            return {
+                notification: null,
+                created: false,
+                skipped: true,
+                skipReason: "STALE_EVENT",
+                delivery: { inApp: false, email: false, push: false },
+            };
+        }
         // 1. Render notification template
         const fixedEmail = familyTreeEmailContent(templateCode) ??
             supportEmailContent(templateCode) ??
@@ -330,6 +348,10 @@ export class NotificationService {
         let showInApp = channels.inApp !== false;
         let effectiveEmail = channels.email === true;
         let effectivePush = channels.push === true;
+        if (!isValidNotificationTypeCategory(rendered.type, rendered.category) ||
+            (PROMOTION_EMAIL_CODES.has(rendered.code) &&
+                (rendered.category !== "PROMOTIONAL" || rendered.preferenceMode !== "OPTIONAL")))
+            throw new Error("Invalid marketing notification preference policy");
         if (rendered.preferenceMode === "OPTIONAL") {
             const preferences = await NotificationPreferenceService.getOrCreatePreferences(recipientId.toString());
             const categoryEnabled = this.isCategoryEnabled({ category: rendered.category, preferences });
@@ -394,10 +416,10 @@ export class NotificationService {
         if (!created) {
             // Notification already exists. Normally we don't want duplicate deliveries. But if delivery is still PENDING, the previous attempt may have failed before the BullMQ job was created. Deterministic BullMQ job IDs make re-enqueueing safe while the original job still exists.
             if (notification.emailDelivery.status === "PENDING") {
-                await NotificationQueueService.enqueueEmail(notification._id.toString());
+                await NotificationQueueService.enqueueEmail(notification._id.toString(), notification.emailDelivery.retryGeneration);
             }
             if (notification.pushDelivery.status === "PENDING") {
-                await NotificationQueueService.enqueuePush(notification._id.toString());
+                await NotificationQueueService.enqueuePush(notification._id.toString(), notification.pushDelivery.retryGeneration);
             }
             return {
                 notification,
@@ -412,10 +434,10 @@ export class NotificationService {
         }
         // QUEUE DELIVERY Notification is already persisted. Email and push are now processed asynchronously by BullMQ workers.
         if (emailRequested) {
-            await NotificationQueueService.enqueueEmail(notification._id.toString());
+            await NotificationQueueService.enqueueEmail(notification._id.toString(), notification.emailDelivery.retryGeneration);
         }
         if (pushRequested) {
-            await NotificationQueueService.enqueuePush(notification._id.toString());
+            await NotificationQueueService.enqueuePush(notification._id.toString(), notification.pushDelivery.retryGeneration);
         }
         return {
             notification,
@@ -426,6 +448,49 @@ export class NotificationService {
                 push: pushRequested ? "QUEUED" : false,
             },
         };
+    }
+    static async isDeliveryAllowed(notification, channel) {
+        const code = notification.templateCode;
+        if (code === "AUTH_ADMIN_APPLICATION_PENDING" || code === "AUTH_COORDINATOR_PENDING_ADMIN") {
+            const { notificationAdminHasPermission } = await import("./notification-admin-recipient.service.js");
+            if (!(await notificationAdminHasPermission(String(notification.recipientId), code === "AUTH_ADMIN_APPLICATION_PENDING" ? "admin.create" : "coordinator.approve")))
+                return false;
+        }
+        if (["BOOKING_LIFECYCLE", "BOOKING_REVIEW_REQUIRED", "HOMEPAGE_ENQUIRY_CREATED"].includes(code))
+            return true;
+        if (code) {
+            const { NotificationTemplate } = await import("../models/notification-template.model.js");
+            const template = await NotificationTemplate.findOne({ code })
+                .select("category preferenceMode isActive")
+                .lean();
+            if (!template?.isActive ||
+                !isValidNotificationTypeCategory(notification.type, template.category) ||
+                !isValidPreferenceModeForCategory(template.category, template.preferenceMode) ||
+                (PROMOTION_EMAIL_CODES.has(code) &&
+                    (template.category !== "PROMOTIONAL" || template.preferenceMode !== "OPTIONAL")))
+                return false;
+            if (channel === "email" &&
+                template?.category === "PROMOTIONAL" &&
+                !PROMOTION_EMAIL_CODES.has(code))
+                return false;
+            if (template?.preferenceMode === "REQUIRED" &&
+                template.isActive &&
+                !["PROMOTIONAL", "APP_UPDATE", "NEW_FEATURE"].includes(template.category))
+                return true;
+            const prefs = await NotificationPreferenceService.getOrCreatePreferences(String(notification.recipientId));
+            return (prefs.channels[channel] &&
+                this.isCategoryEnabled({ category: template.category, preferences: prefs }) &&
+                (channel !== "email" ||
+                    template.category !== "PROMOTIONAL" ||
+                    prefs.promotionalEmailConsent === true));
+        }
+        const prefs = await NotificationPreferenceService.getOrCreatePreferences(String(notification.recipientId));
+        // Raw broadcasts have no template category. Their transport type is the category.
+        // Raw marketing email has no approved coupon content and is never sent.
+        return (prefs.channels[channel] === true &&
+            (notification.type === "SYSTEM" ||
+                (this.isCategoryEnabled({ category: notification.type, preferences: prefs }) === true &&
+                    !(channel === "email" && notification.type === "PROMOTIONAL"))));
     }
     static async deliverEmail(notificationId) {
         if (!Types.ObjectId.isValid(notificationId)) {
@@ -455,8 +520,20 @@ export class NotificationService {
             // Configuration/data problem. Retrying will not fix it.
             return { skipped: true, reason: "EMAIL_CONTENT_MISSING" };
         }
-        const user = await User.findById(notification.recipientId).select("email role isEmailVerified");
-        if (user?.isEmailVerified === false) {
+        const user = await User.findById(notification.recipientId).select("email role isEmailVerified isOtpVerified isActive");
+        const code = notification.templateCode ?? "";
+        const recipientId = notification.recipientId.toString();
+        // Direct admin provisioning skips public OTP/email verification. Allow only its
+        // generic self-addressed onboarding notice, never privileged or sensitive mail.
+        // A known-unverified/changed address (explicit false) stays blocked.
+        const provisionedAdminNotice = code === "AUTH_ADMIN_CREATED" &&
+            notification.recipientRole === Role.ADMIN &&
+            user?.role === Role.ADMIN &&
+            user.isActive &&
+            user.isOtpVerified === true &&
+            user.isEmailVerified === undefined &&
+            notification.dedupeKey === `AUTH_ADMIN_CREATED:${recipientId}:${recipientId}`;
+        if (user?.isEmailVerified !== true && !provisionedAdminNotice) {
             await this.markEmailDeliveryFailed(notificationId, new Error("Recipient email is unverified"));
             return { skipped: true, reason: "RECIPIENT_EMAIL_UNVERIFIED" };
         }
@@ -471,7 +548,20 @@ export class NotificationService {
             // Permanent failure. Retrying cannot create an email address for the user.
             return { skipped: true, reason: "RECIPIENT_EMAIL_NOT_FOUND" };
         }
-        const code = notification.templateCode ?? "";
+        if (!(await isCurrentBookingNotification(notification))) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Booking message is no longer current"));
+            return { skipped: true, reason: "BOOKING_EMAIL_OUTDATED" };
+        }
+        if (!user ||
+            user.role !== notification.recipientRole ||
+            (!user.isActive && code !== "AUTH_ACCOUNT_STATUS_CHANGED")) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Recipient is no longer eligible"));
+            return { skipped: true, reason: "RECIPIENT_INELIGIBLE" };
+        }
+        if (!(await this.isDeliveryAllowed(notification, "email"))) {
+            await this.markEmailDeliveryFailed(notificationId, new Error("Delivery preference changed"));
+            return { skipped: true, reason: "PREFERENCE_CHANGED" };
+        }
         const isBookingEmail = BOOKING_EMAIL_CODES.has(code);
         const isFinancialEmail = FINANCIAL_EMAIL_CODES.has(code);
         if (isFinancialEmail &&
@@ -510,7 +600,17 @@ export class NotificationService {
             await this.markEmailDeliveryFailed(notificationId, new Error("Promotional email skipped: consent or coupon no longer eligible"));
             return { skipped: true, reason: "PROMOTION_EMAIL_OUTDATED" };
         }
-        const safeEmail = familyEmail ?? supportEmail ?? promotionEmail;
+        const safeEmail = (provisionedAdminNotice
+            ? {
+                title: "Your GarunX admin account is ready",
+                paragraphs: [
+                    "An administrator account has been created. Contact your administrator for access instructions. If this was unexpected, ignore this message.",
+                ],
+            }
+            : null) ??
+            familyEmail ??
+            supportEmail ??
+            promotionEmail;
         const paragraphs = safeEmail?.paragraphs ?? body.split(/\r?\n/).filter(Boolean);
         if (isBookingEmail &&
             (code === "BOOKING_CONFIRMED" ||
@@ -523,7 +623,7 @@ export class NotificationService {
                     .lean()
                 : null;
             const recipientId = notification.recipientId.toString();
-            const coordinatorMessage = code === "COORDINATOR_BOOKING_24_HOUR_REMINDER" || code === "COORDINATOR_BOOKING_ASSIGNED";
+            const coordinatorMessage = code.startsWith("COORDINATOR_BOOKING_");
             const ownsBooking = booking &&
                 (coordinatorMessage
                     ? notification.recipientRole === Role.COORDINATOR &&
@@ -560,6 +660,7 @@ export class NotificationService {
                 isBookingEmail ||
                 isFinancialEmail ||
                 safeEmail ||
+                code === "HOMEPAGE_ENQUIRY_CREATED" ||
                 researchEmail
                 ? renderEmail({ title: safeEmail?.title ?? subject, paragraphs })
                 : { html: body }),
@@ -586,6 +687,7 @@ export class NotificationService {
             throw new Error("Notification not found");
         }
         if (notification.isDeleted) {
+            await Notification.updateOne({ _id: notification._id, "pushDelivery.status": { $in: ["PENDING", "RETRYING"] } }, { $set: { "pushDelivery.status": "SKIPPED", "pushDelivery.skippedAt": new Date() } });
             return { skipped: true, reason: "NOTIFICATION_DELETED" };
         }
         if (notification.pushDelivery.status === "NOT_REQUESTED") {
@@ -594,6 +696,43 @@ export class NotificationService {
         // Prevent resending an already successful push notification.
         if (["SENT", "PARTIAL", "SKIPPED"].includes(notification.pushDelivery.status)) {
             return { skipped: true, reason: "PUSH_ALREADY_FINALIZED" };
+        }
+        if (!(await isCurrentBookingNotification(notification))) {
+            await Notification.updateOne({ _id: notification._id }, {
+                $set: {
+                    "pushDelivery.status": "SKIPPED",
+                    "pushDelivery.error": "Booking message is no longer current",
+                    "pushDelivery.skippedAt": new Date(),
+                },
+            });
+            return { skipped: true, reason: "BOOKING_PUSH_OUTDATED" };
+        }
+        const user = await User.findById(notification.recipientId).select("role isActive").lean();
+        if (!user ||
+            !user.isActive ||
+            user.role !== notification.recipientRole ||
+            !(await this.isDeliveryAllowed(notification, "push"))) {
+            await Notification.updateOne({ _id: notification._id }, {
+                $set: {
+                    "pushDelivery.status": "SKIPPED",
+                    "pushDelivery.skippedAt": new Date(),
+                    "pushDelivery.error": "Recipient or preference no longer eligible",
+                },
+            });
+            return { skipped: true, reason: "RECIPIENT_OR_PREFERENCE_CHANGED" };
+        }
+        const code = notification.templateCode ?? "";
+        if (familyTreeEmailContent(code) &&
+            !(await (await import("./family-tree-notification-access.service.js")).isFamilyTreePushEligible(code, notification.referenceId?.toString(), notification.recipientId.toString(), notification.recipientRole))) {
+            await Notification.updateOne({ _id: notification._id }, {
+                $set: {
+                    "pushDelivery.status": "SKIPPED",
+                    "pushDelivery.skippedAt": new Date(),
+                    "pushDelivery.error": "Family tree message is no longer current",
+                    "pushDelivery.skipReason": "FAMILY_TREE_PUSH_OUTDATED",
+                },
+            });
+            return { skipped: true, reason: "FAMILY_TREE_PUSH_OUTDATED" };
         }
         const { title, message } = notification.pushDelivery;
         if (!title || !message) {
@@ -723,6 +862,10 @@ export class NotificationService {
             "Support email skipped: recipient or record no longer eligible",
             "Promotional email skipped: consent or coupon no longer eligible",
             "Booking email skipped: booking no longer eligible or reminder outdated",
+            "Booking message is no longer current",
+            "Recipient email is unverified",
+            "Recipient is no longer eligible",
+            "Delivery preference changed",
         ]);
         const code = message.startsWith("Email delivery failed: ")
             ? message.slice("Email delivery failed: ".length)
@@ -775,6 +918,7 @@ export class NotificationService {
         // Atomic claim. Only ONE retry request can change FAILED -> RETRYING.
         const notification = await Notification.findOneAndUpdate({ _id: notificationId, isDeleted: false, "emailDelivery.status": "FAILED" }, {
             $set: { "emailDelivery.status": "RETRYING" },
+            $inc: { "emailDelivery.retryGeneration": 1 },
             $unset: {
                 "emailDelivery.failedAt": "",
                 "emailDelivery.error": "",
@@ -793,19 +937,17 @@ export class NotificationService {
             throw new Error("Email content not found for this notification");
         }
         try {
-            await NotificationQueueService.enqueueEmailRetry(notification._id.toString());
+            await NotificationQueueService.enqueueEmailRetry(notification._id.toString(), notification.emailDelivery.retryGeneration);
             return { queued: true, notificationId: notification._id };
         }
         catch (error) {
             // Redis failed. Restore the retryable state.
             await Notification.updateOne({ _id: notification._id, "emailDelivery.status": "RETRYING" }, {
                 $set: {
-                    "emailDelivery.status": "FAILED",
-                    "emailDelivery.failedAt": new Date(),
-                    "emailDelivery.error": "Failed to queue email retry",
+                    "emailDelivery.error": "Queue unavailable; recovery pending",
                 },
             });
-            throw new Error("Failed to queue email retry");
+            return { queued: false, recoveryPending: true, notificationId: notification._id };
         }
     }
     static async retryPush(notificationId) {
@@ -821,24 +963,23 @@ export class NotificationService {
             "pushDelivery.message": { $exists: true, $nin: [null, ""] },
         }, {
             $set: { "pushDelivery.status": "RETRYING" },
+            $inc: { "pushDelivery.retryGeneration": 1 },
             $unset: { "pushDelivery.failedAt": "", "pushDelivery.error": "" },
         }, { new: true });
         if (!notification) {
             throw new Error("Only failed push notifications with valid content can be retried");
         }
         try {
-            await NotificationQueueService.enqueuePushRetry(notification._id.toString());
+            await NotificationQueueService.enqueuePushRetry(notification._id.toString(), notification.pushDelivery.retryGeneration);
             return { queued: true, notificationId: notification._id };
         }
         catch {
             await Notification.updateOne({ _id: notification._id, "pushDelivery.status": "RETRYING" }, {
                 $set: {
-                    "pushDelivery.status": "FAILED",
-                    "pushDelivery.failedAt": new Date(),
-                    "pushDelivery.error": "Failed to queue push retry",
+                    "pushDelivery.error": "Queue unavailable; recovery pending",
                 },
             });
-            throw new Error("Failed to queue push retry");
+            return { queued: false, recoveryPending: true, notificationId: notification._id };
         }
     }
 }

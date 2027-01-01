@@ -1,3 +1,4 @@
+import { adminDisplayNames } from "../utils/adminDisplayNames.js";
 import type { Request, Response } from "express";
 import { BookingService, type CoordinatorBookingView } from "../services/booking.service.js";
 import { mapRoleToReassignmentRole } from "../utils/mapRole.js";
@@ -139,10 +140,22 @@ export const getBookingById = async (req: Request, res: Response) => {
     }
 
     const result = await BookingService.getBookingById(bookingId as string);
+    const a = result.assignment;
+    const actorNames = await adminDisplayNames([
+      a?.assignedBy,
+      a?.assignedCoordinatorId,
+      a?.reassignment?.previousCoordinatorId,
+      a?.reassignment?.replacementCoordinatorId,
+      a?.reassignment?.requestedBy,
+      a?.pendingReschedule?.requestedBy,
+      ...(a?.requests ?? []).map((r) => r.coordinatorId),
+      ...(result.rescheduleHistory ?? []).map((r) => r.rescheduledBy),
+      result.cancellation?.cancelledBy,
+    ]);
 
     return res.status(200).json({
       success: true,
-      data: result,
+      data: { ...result, actorNames },
     });
   } catch (error: any) {
     return res.status(400).json({
@@ -325,7 +338,7 @@ export const updateBookingStatus = async (req: Request, res: Response) => {
       data: result,
     });
   } catch (error: any) {
-    return res.status(400).json({
+    return res.status(error instanceof HttpError ? error.statusCode : 400).json({
       success: false,
       message: error.message,
     });
@@ -1228,6 +1241,7 @@ export const completeBookingExecution = async (req: Request, res: Response) => {
 };
 
 export const generateBookingOtp = async (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const { bookingId } = req.params;
     const coordinatorId = req.user?.userId;
@@ -1250,7 +1264,9 @@ export const generateBookingOtp = async (req: Request, res: Response) => {
 
     return res.status(200).json({
       success: true,
-      message: "Booking OTP sent successfully",
+      message: result.otpTestMode
+        ? "Booking test OTP generated"
+        : "Booking OTP queued for delivery",
       data: result,
     });
   } catch (error: any) {

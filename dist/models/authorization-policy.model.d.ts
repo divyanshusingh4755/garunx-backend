@@ -1,28 +1,28 @@
 import { Schema } from "mongoose";
 export declare const AuthorizationPolicy: import("mongoose").Model<{
     isActive: boolean;
+    updatedBy: import("mongoose").Types.ObjectId;
     capability: string;
     requiredPermissions: string[];
-    matchType: "ANY" | "ALL";
-    updatedBy: import("mongoose").Types.ObjectId;
+    matchType: "ALL" | "ANY";
 } & import("mongoose").DefaultTimestampProps, {}, {}, {
     id: string;
 }, import("mongoose").Document<unknown, {}, {
     isActive: boolean;
+    updatedBy: import("mongoose").Types.ObjectId;
     capability: string;
     requiredPermissions: string[];
-    matchType: "ANY" | "ALL";
-    updatedBy: import("mongoose").Types.ObjectId;
+    matchType: "ALL" | "ANY";
 } & import("mongoose").DefaultTimestampProps, {
     id: string;
 }, {
     timestamps: true;
 }> & Omit<{
     isActive: boolean;
+    updatedBy: import("mongoose").Types.ObjectId;
     capability: string;
     requiredPermissions: string[];
-    matchType: "ANY" | "ALL";
-    updatedBy: import("mongoose").Types.ObjectId;
+    matchType: "ALL" | "ANY";
 } & import("mongoose").DefaultTimestampProps & {
     _id: import("mongoose").Types.ObjectId;
 } & {
@@ -33,26 +33,26 @@ export declare const AuthorizationPolicy: import("mongoose").Model<{
     timestamps: true;
 }, {
     isActive: boolean;
+    updatedBy: import("mongoose").Types.ObjectId;
     capability: string;
     requiredPermissions: string[];
-    matchType: "ANY" | "ALL";
-    updatedBy: import("mongoose").Types.ObjectId;
+    matchType: "ALL" | "ANY";
 } & import("mongoose").DefaultTimestampProps, import("mongoose").Document<unknown, {}, {
     isActive: boolean;
+    updatedBy: import("mongoose").Types.ObjectId;
     capability: string;
     requiredPermissions: string[];
-    matchType: "ANY" | "ALL";
-    updatedBy: import("mongoose").Types.ObjectId;
+    matchType: "ALL" | "ANY";
 } & import("mongoose").DefaultTimestampProps, {
     id: string;
 }, Omit<import("mongoose").DefaultSchemaOptions, "timestamps"> & {
     timestamps: true;
 }> & Omit<{
     isActive: boolean;
+    updatedBy: import("mongoose").Types.ObjectId;
     capability: string;
     requiredPermissions: string[];
-    matchType: "ANY" | "ALL";
-    updatedBy: import("mongoose").Types.ObjectId;
+    matchType: "ALL" | "ANY";
 } & import("mongoose").DefaultTimestampProps & {
     _id: import("mongoose").Types.ObjectId;
 } & {
@@ -61,10 +61,10 @@ export declare const AuthorizationPolicy: import("mongoose").Model<{
     id: string;
 }, unknown, {
     isActive: boolean;
+    updatedBy: import("mongoose").Types.ObjectId;
     capability: string;
     requiredPermissions: string[];
-    matchType: "ANY" | "ALL";
-    updatedBy: import("mongoose").Types.ObjectId;
+    matchType: "ALL" | "ANY";
     createdAt: NativeDate;
     updatedAt: NativeDate;
 } & {
@@ -73,10 +73,10 @@ export declare const AuthorizationPolicy: import("mongoose").Model<{
     __v: number;
 }>, {
     isActive: boolean;
+    updatedBy: import("mongoose").Types.ObjectId;
     capability: string;
     requiredPermissions: string[];
-    matchType: "ANY" | "ALL";
-    updatedBy: import("mongoose").Types.ObjectId;
+    matchType: "ALL" | "ANY";
     createdAt: NativeDate;
     updatedAt: NativeDate;
 } & {

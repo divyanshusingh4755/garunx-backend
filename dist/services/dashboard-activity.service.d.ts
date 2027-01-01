@@ -79,14 +79,14 @@ export declare class DashboardActivityService {
         } | {
             status: "success";
             data: ({
-                actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
                 action: string;
+                actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
                 resourceType: string;
                 outcome: "SUCCESS" | "DENIED" | "FAILURE";
                 occurredAt: NativeDate;
+                requestId?: string | null;
                 actorId?: import("mongoose").Types.ObjectId | null;
                 resourceId?: string | null;
-                requestId?: string | null;
             } & {
                 _id: import("mongoose").Types.ObjectId;
             } & {

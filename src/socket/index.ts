@@ -87,7 +87,13 @@ export const initializeSocket = (httpServer: HttpServer): ChatSocketServer => {
     const userRoom = getUserRoom(userId);
     await socket.join(userRoom);
 
-    console.log(`User ${userId} joined personal room ${userRoom}`);
+    // DB is the source of truth after reconnect, even if realtime events were missed.
+    try {
+      const { NotificationService } = await import("../services/notification.service.js");
+      socket.emit("notification:unread-count", await NotificationService.getUnreadCount(userId));
+    } catch {
+      console.error("[SOCKET] Notification unread sync failed");
+    }
 
     const activeSocketCount = addUserSocket(userId, socket.id);
 

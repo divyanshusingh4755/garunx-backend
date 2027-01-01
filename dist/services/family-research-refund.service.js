@@ -1,3 +1,5 @@
+import { BookingPaymentIncident } from "../models/booking-payment-incident.model.js";
+import { terminalWithoutCapture } from "./payment-incident-evidence.js";
 import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { withResearchEmailEvent } from "./family-research-email-outbox.service.js";
 import { Types } from "mongoose";
@@ -57,6 +59,8 @@ export class FamilyResearchRefundService {
     // Confirm unpaid order cannot accept payment
     static async closeUnpaidOrder(request) {
         const orderId = request.payment.orderId;
+        if (request.payment.reconciliationState === "REVIEW_REQUIRED")
+            throw new HttpError(409, "Resolve research payment incident before cancellation");
         // No payment order has been reserved.
         if (!orderId) {
             return "UNPAID";
@@ -76,6 +80,23 @@ export class FamilyResearchRefundService {
             throw new HttpError(409, "Cashfree order ID mismatch");
         }
         if (order.order_status === "PAID") {
+            if (request.payment.reconciliationState === "CLOSED" && !request.payment.providerPaymentId) {
+                const captures = await CashfreeService.listOrderPayments(orderId);
+                if (captures.length &&
+                    captures.every((p) => p.payment_status === "SUCCESS" ||
+                        ["FAILED", "USER_DROPPED", "VOID", "CANCELLED"].includes(p.payment_status))) {
+                    const successful = captures.filter((p) => p.payment_status === "SUCCESS");
+                    const resolved = await BookingPaymentIncident.countDocuments({
+                        researchRequestId: request._id,
+                        providerOrderId: orderId,
+                        status: "RESOLVED",
+                        "resolution.action": "RECORD_GATEWAY_REFUND",
+                        providerPaymentId: { $in: successful.map((p) => String(p.cf_payment_id)) },
+                    });
+                    if (successful.length && resolved === successful.length)
+                        return "UNPAID";
+                }
+            }
             return "PAID";
         }
         if (order.order_status === "ACTIVE") {
@@ -106,10 +127,11 @@ export class FamilyResearchRefundService {
             throw new HttpError(409, "Payment order is not yet safely closed. Please retry cancellation");
         }
         // Additional check for successful transactions.
-        const successfulPayment = await CashfreeService.getSuccessfulPaymentForOrder(orderId);
-        if (successfulPayment) {
+        const attempts = await CashfreeService.listOrderPayments(orderId);
+        if (attempts.some((p) => p.payment_status === "SUCCESS"))
             return "PAID";
-        }
+        if (!terminalWithoutCapture(order.order_status, attempts))
+            throw new HttpError(409, "Payment attempt remains unresolved");
         return "UNPAID";
     }
     // ADMIN: Cancel research request
@@ -321,7 +343,7 @@ export class FamilyResearchRefundService {
                 if (request.refund.refundId !== expectedRefundId) {
                     throw new HttpError(409, "Invalid family research refund reference");
                 }
-                if (request.payment.orderId !== `FR_${request._id.toString()}`) {
+                if (!new RegExp(`^FR_${request._id.toString()}(?:_[2-5])?$`).test(request.payment.orderId)) {
                     throw new HttpError(409, "Invalid family research payment reference");
                 }
                 // 8. Credit the original paying customer's existing GarunX wallet.

@@ -62,6 +62,7 @@ export async function isResearchEmailEligible(
         email,
         isActive: true,
         isOtpVerified: true,
+        isEmailVerified: true,
       }),
     )
   );

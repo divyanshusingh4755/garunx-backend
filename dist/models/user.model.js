@@ -146,6 +146,7 @@ const coordinatorProfileSchema = new Schema({
         default: ApprovalStatus.PENDING,
         required: true,
     },
+    bookingScheduleVersion: { type: Number, default: 0, select: false },
     availabilityStatus: {
         type: String,
         enum: Object.values(AvailabilityStatus),

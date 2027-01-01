@@ -25,6 +25,7 @@ const walletTransactionSchema = new Schema({
             "BOOKING_REFUND",
             "FAMILY_RESEARCH_REFUND",
             "COORDINATOR_EARNING",
+            "COORDINATOR_EARNING_REVERSAL",
             "WITHDRAWAL",
             "WITHDRAWAL_REVERSAL",
             "ADMIN_CREDIT",

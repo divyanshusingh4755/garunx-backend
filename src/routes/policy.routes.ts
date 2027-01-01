@@ -6,6 +6,7 @@ import {
   updatePolicy,
   getAllPolicies,
   togglePolicyStatus,
+  reviewPolicy,
   getPolicyByType,
   exportPoliciesCsv,
 } from "../controllers/policy.controllers.js";
@@ -162,6 +163,21 @@ router.post(
 );
 
 // ADMIN - SPECIFIC POLICY ACTIONS
+router.patch(
+  "/:id/review",
+  authenticate,
+  auditAdmin("admin.policy.review_policy", "policy", "id"),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("policy.read"),
+  requirePermission("policy.status"),
+  param("id").isMongoId(),
+  body("expectedRevision")
+    .custom((value) => Number.isSafeInteger(value) && value >= 0)
+    .withMessage("expectedRevision must be a non-negative integer"),
+  validate,
+  reviewPolicy,
+);
+
 router.patch(
   "/:id/status",
   authenticate,

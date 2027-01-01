@@ -21,7 +21,16 @@ export const EMAIL_DELIVERY_STATUSES = [
 ] as const;
 export type EmailDeliveryStatus = (typeof EMAIL_DELIVERY_STATUSES)[number];
 
-export const NOTIFICATION_TYPES = ["BOOKING", "PAYMENT", "QUERY", "REVIEW", "SYSTEM"] as const;
+export const NOTIFICATION_TYPES = [
+  "BOOKING",
+  "PAYMENT",
+  "QUERY",
+  "REVIEW",
+  "SYSTEM",
+  "PROMOTIONAL",
+  "APP_UPDATE",
+  "NEW_FEATURE",
+] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 export interface INotification extends Document {
@@ -36,6 +45,8 @@ export interface INotification extends Document {
   dedupeKey?: string;
   emailDelivery: {
     status: EmailDeliveryStatus;
+    retryGeneration?: number;
+    recoveryCheckedAt?: Date;
     subject?: string;
     body?: string;
     sentAt?: Date;
@@ -45,6 +56,8 @@ export interface INotification extends Document {
   };
   pushDelivery: {
     status: PushDeliveryStatus;
+    retryGeneration?: number;
+    recoveryCheckedAt?: Date;
     title?: string;
     message?: string;
     attemptedCount?: number;
@@ -54,7 +67,7 @@ export interface INotification extends Document {
     failedAt?: Date;
     error?: string;
     skippedAt?: Date;
-    skipReason?: "NO_ACTIVE_DEVICES";
+    skipReason?: "NO_ACTIVE_DEVICES" | "FAMILY_TREE_PUSH_OUTDATED";
   };
   isRead: boolean;
   readAt?: Date;
@@ -128,6 +141,8 @@ const notificationSchema = new Schema<INotification>(
         enum: EMAIL_DELIVERY_STATUSES,
         default: "NOT_REQUESTED",
       },
+      retryGeneration: Number,
+      recoveryCheckedAt: Date,
       subject: String,
       body: String,
       sentAt: Date,
@@ -146,6 +161,8 @@ const notificationSchema = new Schema<INotification>(
         default: "NOT_REQUESTED",
       },
 
+      retryGeneration: Number,
+      recoveryCheckedAt: Date,
       title: {
         type: String,
         maxlength: 200,
@@ -180,7 +197,7 @@ const notificationSchema = new Schema<INotification>(
       },
 
       skippedAt: Date,
-      skipReason: { type: String, enum: ["NO_ACTIVE_DEVICES"] },
+      skipReason: { type: String, enum: ["NO_ACTIVE_DEVICES", "FAMILY_TREE_PUSH_OUTDATED"] },
       error: {
         type: String,
         maxlength: 1000,
@@ -220,6 +237,13 @@ notificationSchema.index({
   _id: -1,
 });
 notificationSchema.index({ isDeleted: 1, "emailDelivery.status": 1, updatedAt: 1 });
+
+notificationSchema.index({
+  "emailDelivery.status": 1,
+  "emailDelivery.recoveryCheckedAt": 1,
+  _id: 1,
+});
+notificationSchema.index({ "pushDelivery.status": 1, "pushDelivery.recoveryCheckedAt": 1, _id: 1 });
 
 export const Notification: Model<INotification> = model<INotification>(
   "Notification",

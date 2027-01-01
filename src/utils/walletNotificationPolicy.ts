@@ -2,6 +2,7 @@
 export const WALLET_CODES = {
   COORDINATOR_EARNING: "WALLET_COORDINATOR_EARNING",
   ADMIN_CREDIT: "WALLET_ADMIN_CREDIT",
+  COORDINATOR_EARNING_REVERSAL: "WALLET_ADMIN_DEBIT",
   ADMIN_DEBIT: "WALLET_ADMIN_DEBIT",
   FAMILY_RESEARCH_REFUND: "WALLET_FAMILY_RESEARCH_REFUND",
   WITHDRAWAL_REVERSAL: "WALLET_WITHDRAWAL_REVERSAL",
@@ -40,7 +41,8 @@ export function walletTemplate(type: string, direction: string): string | null {
   )
     return null;
   if (!Object.hasOwn(WALLET_CODES, type)) throw new Error("Unsupported wallet transaction type");
-  const expected = type === "ADMIN_DEBIT" ? "DEBIT" : "CREDIT";
+  const expected =
+    type === "ADMIN_DEBIT" || type === "COORDINATOR_EARNING_REVERSAL" ? "DEBIT" : "CREDIT";
   if (direction !== expected) throw new Error("Invalid wallet transaction direction");
   return WALLET_CODES[type as keyof typeof WALLET_CODES];
 }

@@ -27,24 +27,110 @@ export declare class BookingService {
     private static assignReplacementCoordinatorRequest;
     private static handleFailedReassignmentAttempt;
     private static clearAcceptedCoordinator;
+    private static recordPaymentIncident;
     private static confirmSuccessfulPayment;
-    private static generateOtp;
+    static applyPaymentIncident(id: string, actorId: string, reason: string): Promise<(mongoose.Document<unknown, {}, {
+        _id: string;
+        status: "RESOLVED" | "OPEN";
+        reason: "LATE_PAYMENT" | "SUPERSEDED_ORDER" | "AMOUNT_MISMATCH" | "CART_STATE_CONFLICT" | "DUPLICATE_CAPTURE";
+        providerOrderId: string;
+        providerPaymentId: string;
+        amount?: number | null;
+        bookingId?: Types.ObjectId | null;
+        currency?: string | null;
+        firstSeenAt?: NativeDate | null;
+        lastSeenAt?: NativeDate | null;
+        researchRequestId?: Types.ObjectId | null;
+        resolution?: {
+            providerRefundIds: string[];
+            reason?: string | null;
+            resolvedAt?: NativeDate | null;
+            actorId?: Types.ObjectId | null;
+            action?: string | null;
+        } | null;
+    }, {
+        id: string;
+    }, {
+        versionKey: false;
+    }> & Omit<{
+        _id: string;
+        status: "RESOLVED" | "OPEN";
+        reason: "LATE_PAYMENT" | "SUPERSEDED_ORDER" | "AMOUNT_MISMATCH" | "CART_STATE_CONFLICT" | "DUPLICATE_CAPTURE";
+        providerOrderId: string;
+        providerPaymentId: string;
+        amount?: number | null;
+        bookingId?: Types.ObjectId | null;
+        currency?: string | null;
+        firstSeenAt?: NativeDate | null;
+        lastSeenAt?: NativeDate | null;
+        researchRequestId?: Types.ObjectId | null;
+        resolution?: {
+            providerRefundIds: string[];
+            reason?: string | null;
+            resolvedAt?: NativeDate | null;
+            actorId?: Types.ObjectId | null;
+            action?: string | null;
+        } | null;
+    } & Required<{
+        _id: string;
+    }>, "id"> & {
+        id: string;
+    }) | null>;
     private static generateBeneficiaryAccessToken;
     private static hashBeneficiaryAccessToken;
     private static buildServiceExecutions;
-    private static validateBookingOtp;
     private static getBookingLocationIds;
     private static getRequestedCoordinatorIds;
     private static getUnavailableDateRange;
     private static buildCoordinatorUnavailableDateFilter;
+    private static coordinatorEligibility;
+    private static hasCoordinatorCapacity;
+    private static lockCoordinatorCapacity;
+    private static closePending;
+    private static clearHandover;
+    private static bookingNotice;
     private static findNextAvailableCoordinator;
     private static assignCoordinatorRequest;
     private static calculateExecutionProgress;
     private static addMilestoneIfMissing;
     static process(req: Request): Promise<void>;
+    static ensureCheckoutPaymentOrder(bookingId: string, userId: string): Promise<{
+        paymentCompleted: true;
+        orderId?: never;
+        paymentSessionId?: never;
+        reusedPaymentSession?: never;
+    } | {
+        orderId: string;
+        paymentSessionId: string;
+        reusedPaymentSession: boolean;
+        paymentCompleted?: never;
+    }>;
     static retryPayment(bookingId: string, userId: string): Promise<{
-        orderId: any;
-        paymentSessionId: any;
+        paymentCompleted: true;
+        orderId?: never;
+        paymentSessionId?: never;
+        reusedPaymentSession?: never;
+    } | {
+        orderId: string;
+        paymentSessionId: string;
+        reusedPaymentSession: boolean;
+        paymentCompleted?: never;
+    } | {
+        orderId: string | undefined;
+        paymentSessionId: string | undefined;
+        paymentCompleted: boolean;
+        providerOrderId: undefined;
+        bookingId: Types.ObjectId;
+        bookingReference: string;
+        totalAmount: number;
+    } | {
+        orderId: string | undefined;
+        paymentSessionId: string | undefined;
+        providerOrderId: string;
+        reusedPaymentSession: boolean;
+        bookingId: Types.ObjectId;
+        bookingReference: string;
+        totalAmount: number;
     }>;
     static getPaymentStatus(cartId: string, userId: string): Promise<{
         hasPendingPayment: boolean;
@@ -55,6 +141,7 @@ export declare class BookingService {
         cashfreeOrderStatus?: never;
         totalAmount?: never;
         canRetry?: never;
+        reconciliationState?: never;
         paymentSessionId?: never;
     } | {
         hasPendingPayment: boolean;
@@ -62,9 +149,10 @@ export declare class BookingService {
         bookingReference: string;
         bookingStatus: BookingStatus;
         paymentStatus: import("../models/booking.model.js").PaymentStatus;
-        cashfreeOrderStatus: any;
+        cashfreeOrderStatus: string | null;
         totalAmount: number;
         canRetry: boolean;
+        reconciliationState: "WAITING" | "CLOSED" | "REVIEW_REQUIRED" | null;
         paymentSessionId: string | undefined;
     }>;
     static findBookings(params: {
@@ -152,6 +240,7 @@ export declare class BookingService {
             requests: import("../models/booking.model.js").IAssignmentRequest[];
             pendingReschedule?: {
                 previousScheduledAt?: Date;
+                previousCoordinatorId?: Types.ObjectId;
                 requestedScheduledAt: Date;
                 reason: string;
                 requestedBy: Types.ObjectId;
@@ -175,6 +264,8 @@ export declare class BookingService {
             otpVerification?: {
                 status: "PENDING" | "VERIFIED" | "FAILED" | "EXPIRED";
                 otpHash?: string;
+                requestId?: string;
+                recipientHash?: string;
                 expiresAt?: Date;
                 generatedAt?: Date;
                 verifiedAt?: Date;
@@ -268,7 +359,7 @@ export declare class BookingService {
         bookingReference: string;
         previousScheduledAt: Date | undefined;
         scheduledAt: Date;
-        bookingStatus: "EXPIRED" | "CANCELLED" | "COMPLETED" | "PENDING_PAYMENT" | "CONFIRMED" | "ASSIGNMENT_PENDING" | "ASSIGNED";
+        bookingStatus: "EXPIRED" | "PENDING_PAYMENT" | "CANCELLED" | "COMPLETED" | "CONFIRMED" | "ASSIGNMENT_PENDING" | "ASSIGNED";
         coordinatorId: Types.ObjectId | null;
         rescheduledAt: Date;
         message: string;
@@ -286,6 +377,50 @@ export declare class BookingService {
         assignmentStatus?: string;
         executionStage?: string;
     }>;
+    static resolveBookingReview(input: {
+        bookingId: string;
+        actorId: string;
+        action: string;
+        reason: string;
+        idempotencyKey: string;
+        expectedFlaggedAt?: string;
+        scheduledAt?: string;
+        amount?: number;
+    }): Promise<mongoose.Document<unknown, {}, {
+        _id: string;
+        status: "RESOLVED" | "PENDING_FUNDS";
+        reason: string;
+        bookingId: Types.ObjectId;
+        actorId: Types.ObjectId;
+        action: string;
+        fingerprint: string;
+        createdAt?: NativeDate | null;
+        amount?: number | null;
+        scheduledAt?: NativeDate | null;
+        walletTransactionId?: Types.ObjectId | null;
+        resolvedAt?: NativeDate | null;
+    }, {
+        id: string;
+    }, {
+        versionKey: false;
+    }> & Omit<{
+        _id: string;
+        status: "RESOLVED" | "PENDING_FUNDS";
+        reason: string;
+        bookingId: Types.ObjectId;
+        actorId: Types.ObjectId;
+        action: string;
+        fingerprint: string;
+        createdAt?: NativeDate | null;
+        amount?: number | null;
+        scheduledAt?: NativeDate | null;
+        walletTransactionId?: Types.ObjectId | null;
+        resolvedAt?: NativeDate | null;
+    } & Required<{
+        _id: string;
+    }>, "id"> & {
+        id: string;
+    }>;
     static refundBooking(bookingId: string, amount: number, reason: string, refundedBy: string, idempotencyKey: string): Promise<{
         bookingId: Types.ObjectId;
         bookingReference: string;
@@ -295,9 +430,55 @@ export declare class BookingService {
         remainingAmount: number;
         refundId: string;
     }>;
+    private static closeUnpaidBooking;
+    static reconcileBookingPayment(bookingId: string): Promise<{
+        expired: boolean;
+        released: boolean;
+        outcome: "CLOSED";
+    } | {
+        outcome: "SKIPPED";
+        expired: boolean;
+        released: boolean;
+        providerStatus?: never;
+    } | {
+        outcome: "WAITING";
+        expired: boolean;
+        released: boolean;
+        providerStatus?: never;
+    } | {
+        outcome: "CONFIRMED" | "REVIEW_OR_ALREADY_PROCESSED";
+        expired: boolean;
+        released: boolean;
+        providerStatus?: never;
+    } | {
+        outcome: "WAITING";
+        providerStatus: any;
+        expired: boolean;
+        released: boolean;
+    } | {
+        outcome: "ERROR";
+        expired: boolean;
+        released: boolean;
+        providerStatus?: never;
+    }>;
+    private static processPaymentRecoveryBatch;
     static expirePendingPayments(): Promise<{
+        processed: number;
         expiredBookings: number;
         releasedCarts: number;
+        confirmed: number;
+        deferred: number;
+        reviewOrAlreadyProcessed: number;
+        failed: number;
+    }>;
+    static reconcilePendingPayments(): Promise<{
+        processed: number;
+        expiredBookings: number;
+        releasedCarts: number;
+        confirmed: number;
+        deferred: number;
+        reviewOrAlreadyProcessed: number;
+        failed: number;
     }>;
     static cancelBooking(bookingId: string, userId: string, role: string, reason: string): Promise<{
         bookingId: Types.ObjectId;
@@ -324,6 +505,8 @@ export declare class BookingService {
             otpVerification?: {
                 status: "PENDING" | "VERIFIED" | "FAILED" | "EXPIRED";
                 otpHash?: string;
+                requestId?: string;
+                recipientHash?: string;
                 expiresAt?: Date;
                 generatedAt?: Date;
                 verifiedAt?: Date;
@@ -431,6 +614,7 @@ export declare class BookingService {
             currentRound: number;
             pendingReschedule?: {
                 previousScheduledAt?: Date;
+                previousCoordinatorId?: Types.ObjectId;
                 requestedScheduledAt: Date;
                 reason: string;
                 requestedBy: Types.ObjectId;
@@ -594,6 +778,11 @@ export declare class BookingService {
         waitingForSelection: number;
         reassignmentRetry: number;
         reassignmentFailed: number;
+        failed: number;
+    }>;
+    static cancelPendingReschedule(bookingId: string, userId: string): Promise<{
+        bookingId: string;
+        cancelled: boolean;
     }>;
     static getBookingExecution(params: {
         bookingId: string;
@@ -613,6 +802,8 @@ export declare class BookingService {
             otpVerification?: {
                 status: "PENDING" | "VERIFIED" | "FAILED" | "EXPIRED";
                 otpHash?: string;
+                requestId?: string;
+                recipientHash?: string;
                 expiresAt?: Date;
                 generatedAt?: Date;
                 verifiedAt?: Date;
@@ -643,12 +834,8 @@ export declare class BookingService {
         bookingId: string;
         otp: string;
         verifiedBy: string;
-    }): Promise<{
-        bookingId: Types.ObjectId;
-        otpStatus: "VERIFIED";
-        executionStage: "SERVICE_EXECUTION";
-        verifiedAt: Date;
-    }>;
+    }): Promise<any>;
+    private static assertExecutionAccess;
     static startBookingService(params: {
         bookingId: string;
         executionId: string;
@@ -707,15 +894,7 @@ export declare class BookingService {
     static generateBookingOtp(params: {
         bookingId: string;
         coordinatorId: string;
-    }): Promise<{
-        bookingId: Types.ObjectId;
-        bookingReference: string;
-        expiresAt: Date | undefined;
-        resendAvailableAt: Date;
-        resendCount: number | undefined;
-        remainingResends: number;
-        otp: string;
-    }>;
+    }): Promise<any>;
     static getBookingInvoice(params: {
         bookingId: string;
         requestedBy: string;
@@ -797,6 +976,8 @@ export declare class BookingService {
             otpVerification?: {
                 status: "PENDING" | "VERIFIED" | "FAILED" | "EXPIRED";
                 otpHash?: string;
+                requestId?: string;
+                recipientHash?: string;
                 expiresAt?: Date;
                 generatedAt?: Date;
                 verifiedAt?: Date;
@@ -816,6 +997,15 @@ export declare class BookingService {
     static linkBeneficiaryBookingsToUser(userId: string): Promise<{
         linkedCount: number;
     }>;
+    static processPostPaymentFollowups(): Promise<{
+        processed: number;
+        failed: number;
+    }>;
+    static processBookingExceptions(): Promise<{
+        flagged: number;
+        failed: number;
+    }>;
+    private static failHandover;
     static processAutoAssignments(): Promise<{
         processed: number;
         assigned: number;
@@ -824,6 +1014,7 @@ export declare class BookingService {
         waitingForUserSelection: number;
         noCoordinatorAvailable: number;
         skipped: number;
+        failed: number;
     }>;
     static expirePastDueBookings(): Promise<{
         processed: number;

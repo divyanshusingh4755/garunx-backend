@@ -1,15 +1,21 @@
+import { enrichPolicyActors } from "../utils/adminDisplayNames.js";
+import mongoose from "mongoose";
+import { HttpError } from "../utils/httpError.js";
 import { PolicyService } from "../services/policy.service.js";
-const getErrorMessage = (error, fallback) => error instanceof Error ? error.message : fallback;
+const getErrorMessage = (error, fallback) => {
+    if (error instanceof HttpError)
+        return error.message;
+    if (error instanceof mongoose.Error.ValidationError)
+        return "Invalid policy fields";
+    return fallback;
+};
 const getErrorStatus = (error) => {
-    if (!(error instanceof Error)) {
+    if (error instanceof HttpError)
+        return error.statusCode;
+    if (error instanceof mongoose.Error.ValidationError)
         return 400;
-    }
-    if (error.message === "Policy not found" ||
-        error.message.includes("policy not found") ||
-        error.message === "No policies found for export") {
-        return 404;
-    }
-    return 400;
+    // Do not disguise database/transaction failures as bad client input.
+    return 500;
 };
 export const createPolicy = async (req, res) => {
     try {
@@ -30,7 +36,7 @@ export const createPolicy = async (req, res) => {
                 message: "A policy version was created concurrently. Please retry.",
             });
         }
-        return res.status(400).json({
+        return res.status(getErrorStatus(error)).json({
             success: false,
             message: getErrorMessage(error, "Failed to create policy"),
         });
@@ -59,6 +65,7 @@ export const updatePolicy = async (req, res) => {
     }
 };
 export const getAllPolicies = async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
     try {
         const { page, isActive, limit, type, userType } = req.query;
         const parsedPage = typeof page === "number" ? page : Number(page);
@@ -67,10 +74,11 @@ export const getAllPolicies = async (req, res) => {
         return res.status(200).json({
             success: true,
             ...result,
+            data: await enrichPolicyActors(result.data),
         });
     }
     catch (error) {
-        return res.status(400).json({
+        return res.status(getErrorStatus(error)).json({
             success: false,
             message: getErrorMessage(error, "Failed to fetch policies"),
         });
@@ -78,10 +86,10 @@ export const getAllPolicies = async (req, res) => {
 };
 export const togglePolicyStatus = async (req, res) => {
     try {
-        const data = await PolicyService.togglePolicyStatus(req.params.id, req.body.isActive);
+        const data = await PolicyService.togglePolicyStatus(req.params.id, req.body.isActive, req.user?.userId);
         return res.status(200).json({
             success: true,
-            data,
+            data: (await enrichPolicyActors([data]))[0],
         });
     }
     catch (error) {
@@ -91,7 +99,21 @@ export const togglePolicyStatus = async (req, res) => {
         });
     }
 };
+export const reviewPolicy = async (req, res) => {
+    try {
+        if (!req.user?.userId)
+            return res.status(401).json({ success: false, message: "Authentication required" });
+        const data = await PolicyService.reviewPolicy(req.params.id, req.body.expectedRevision, req.user.userId);
+        return res.status(200).json({ success: true, data: (await enrichPolicyActors([data]))[0] });
+    }
+    catch (error) {
+        return res
+            .status(getErrorStatus(error))
+            .json({ success: false, message: getErrorMessage(error, "Failed to review policy") });
+    }
+};
 export const getPolicyByType = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
         const data = await PolicyService.getPolicyByType(req.params.type, req.query.userType);
         return res.status(200).json({

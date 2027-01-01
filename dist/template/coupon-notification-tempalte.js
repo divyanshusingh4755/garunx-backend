@@ -1,7 +1,8 @@
 export const COUPON_NOTIFICATION_TEMPLATES = [
     {
         code: "REFERRAL_COUPON_ASSIGNED",
-        // NotificationType currently does not contain PROMOTIONAL. Keep the transport type as SYSTEM for now, while the category remains PROMOTIONAL so user promotional preferences are respected. If PROMOTIONAL is later added to NOTIFICATION_TYPES, change this type to "PROMOTIONAL".
+        // Retain the existing coupon transport type for compatible clients and stored templates.
+        // Its PROMOTIONAL category—not SYSTEM transport type—governs preferences.
         type: "SYSTEM",
         category: "PROMOTIONAL",
         preferenceMode: "OPTIONAL",

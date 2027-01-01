@@ -44,6 +44,7 @@ export async function isResearchEmailEligible(code, requestId, recipientId, role
             email,
             isActive: true,
             isOtpVerified: true,
+            isEmailVerified: true,
         })));
 }
 //# sourceMappingURL=family-research-email-access.service.js.map

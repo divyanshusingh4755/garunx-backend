@@ -16,7 +16,16 @@ export const EMAIL_DELIVERY_STATUSES = [
     "SENT",
     "FAILED",
 ];
-export const NOTIFICATION_TYPES = ["BOOKING", "PAYMENT", "QUERY", "REVIEW", "SYSTEM"];
+export const NOTIFICATION_TYPES = [
+    "BOOKING",
+    "PAYMENT",
+    "QUERY",
+    "REVIEW",
+    "SYSTEM",
+    "PROMOTIONAL",
+    "APP_UPDATE",
+    "NEW_FEATURE",
+];
 const notificationSchema = new Schema({
     recipientId: {
         type: Schema.Types.ObjectId,
@@ -72,6 +81,8 @@ const notificationSchema = new Schema({
             enum: EMAIL_DELIVERY_STATUSES,
             default: "NOT_REQUESTED",
         },
+        retryGeneration: Number,
+        recoveryCheckedAt: Date,
         subject: String,
         body: String,
         sentAt: Date,
@@ -88,6 +99,8 @@ const notificationSchema = new Schema({
             enum: PUSH_DELIVERY_STATUSES,
             default: "NOT_REQUESTED",
         },
+        retryGeneration: Number,
+        recoveryCheckedAt: Date,
         title: {
             type: String,
             maxlength: 200,
@@ -115,7 +128,7 @@ const notificationSchema = new Schema({
             type: Date,
         },
         skippedAt: Date,
-        skipReason: { type: String, enum: ["NO_ACTIVE_DEVICES"] },
+        skipReason: { type: String, enum: ["NO_ACTIVE_DEVICES", "FAMILY_TREE_PUSH_OUTDATED"] },
         error: {
             type: String,
             maxlength: 1000,
@@ -148,5 +161,11 @@ notificationSchema.index({
     _id: -1,
 });
 notificationSchema.index({ isDeleted: 1, "emailDelivery.status": 1, updatedAt: 1 });
+notificationSchema.index({
+    "emailDelivery.status": 1,
+    "emailDelivery.recoveryCheckedAt": 1,
+    _id: 1,
+});
+notificationSchema.index({ "pushDelivery.status": 1, "pushDelivery.recoveryCheckedAt": 1, _id: 1 });
 export const Notification = model("Notification", notificationSchema);
 //# sourceMappingURL=notification.model.js.map

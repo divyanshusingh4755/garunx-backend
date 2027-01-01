@@ -207,7 +207,9 @@ export const retryNotificationEmail = async (req, res) => {
         const result = await NotificationService.retryEmail(notificationId);
         return res.status(200).json({
             success: true,
-            message: "Notification email queued for retry",
+            message: result.queued
+                ? "Notification email queued for retry"
+                : "Retry saved; queue recovery pending",
             data: result,
         });
     }
@@ -230,7 +232,9 @@ export const retryNotificationPush = async (req, res) => {
         const result = await NotificationService.retryPush(notificationId);
         return res.status(200).json({
             success: true,
-            message: "Notification push queued for retry",
+            message: result.queued
+                ? "Notification push queued for retry"
+                : "Retry saved; queue recovery pending",
             data: result,
         });
     }

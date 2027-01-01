@@ -348,6 +348,7 @@ const cartSchema = new Schema({
         index: true,
     },
     convertedToBookingAt: Date,
+    checkoutRecoveryNextAt: Date,
 }, { timestamps: true });
 cartSchema.pre("validate", function () {
     const hasService = Boolean(this.serviceId);
@@ -371,6 +372,7 @@ cartSchema.pre("validate", function () {
 cartSchema.index({ userId: 1, status: 1 });
 cartSchema.index({ guestId: 1, status: 1 });
 cartSchema.index({ status: 1, checkoutExpiresAt: 1 });
+cartSchema.index({ status: 1, checkoutRecoveryNextAt: 1 });
 cartSchema.index({ createdAt: 1 }, {
     expireAfterSeconds: 86400,
     partialFilterExpression: {

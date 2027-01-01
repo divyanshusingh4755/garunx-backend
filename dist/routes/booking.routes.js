@@ -4,6 +4,7 @@ import { getAdminReconciliation } from "../controllers/admin-reconciliation.cont
 import { getFinanceOverview } from "../controllers/admin-finance-overview.controller.js";
 import { listAdminRefunds, getAdminRefund, exportAdminRefundsCsv, } from "../controllers/admin-refund.controller.js";
 import { Router } from "express";
+import { BookingService } from "../services/booking.service.js";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
 import { paymentStatus, retryPayment, expirePayments, getMyBookings, getMyBookingById, cancelBooking, rescheduleBooking, updateBookingNotes, getAllBookings, getBookingById, getBookingStats, searchBookings, updateBookingStatus, refundBooking, getAvailableCoordinators, selectCoordinator, respondToAssignment, requestReassignment, getCoordinatorBookingList, processAssignmentTimeouts, getBookingExecution, markCoordinatorArrived, verifyBookingOtp, startBookingService, completeBookingService, skipBookingService, addBookingMilestone, completeBookingExecution, generateBookingOtp, getBookingInvoice, getBeneficiaryBooking, exportBookingsCsv, getCoordinatorSelectionConfig, updateCoordinatorSelectionConfig, exportBookingPaymentsCsv, } from "../controllers/booking.controllers.js";
@@ -157,6 +158,19 @@ router.patch("/:bookingId/reschedule", authenticate, authorizeRoles(Role.USER), 
     .withMessage("Reschedule reason is required")
     .isLength({ max: 500 })
     .withMessage("Reschedule reason cannot exceed 500 characters"), validate, rescheduleBooking);
+router.post("/:bookingId/reschedule/cancel", authenticate, authorizeRoles(Role.USER), param("bookingId").isMongoId(), validate, async (req, res, next) => {
+    try {
+        if (!req.user?.userId || typeof req.params.bookingId !== "string")
+            return void res.status(401).json({ success: false, message: "Unauthorized" });
+        res.json({
+            success: true,
+            data: await BookingService.cancelPendingReschedule(req.params.bookingId, req.user.userId),
+        });
+    }
+    catch (error) {
+        next(error);
+    }
+});
 router.patch("/:bookingId/notes", authenticate, authorizeRoles(Role.USER), param("bookingId").isMongoId().withMessage("Invalid booking ID"), body("notes")
     .isString()
     .withMessage("Notes must be a string")
@@ -184,6 +198,23 @@ router.post("/:bookingId/assignment/reassign", authenticate, authorizeRoles(Role
     .withMessage("Reassignment reason is required")
     .isLength({ max: 500 })
     .withMessage("Reason cannot exceed 500 characters"), validate, requestReassignment);
+// Privileged support recovery: automatic replacement without releasing current coordinator.
+router.post("/:bookingId/assignment/admin-reassign", authenticate, auditAdmin("admin.booking.request_reassignment", "booking", "bookingId"), authorizeRoles(Role.ADMIN), requirePermission("booking.status"), param("bookingId").isMongoId(), body("reason").isString().trim().isLength({ min: 1, max: 500 }), validate, async (req, res, next) => {
+    try {
+        if (!req.user?.userId || typeof req.params.bookingId !== "string")
+            return void res.status(401).json({ success: false, message: "Unauthorized" });
+        const data = await BookingService.requestReassignment({
+            bookingId: req.params.bookingId,
+            requestedBy: req.user.userId,
+            requestedByRole: "ADMIN",
+            reason: req.body.reason,
+        });
+        res.json({ success: true, data });
+    }
+    catch (error) {
+        next(error);
+    }
+});
 // EXECUTION - SERVICE LEVEL ACTIONS
 router.post("/:bookingId/execution/services/:executionId/start", authenticate, authorizeRoles(Role.COORDINATOR), executionValidation, startBookingService);
 router.post("/:bookingId/execution/services/:executionId/complete", authenticate, authorizeRoles(Role.COORDINATOR), executionValidation, completeBookingService);

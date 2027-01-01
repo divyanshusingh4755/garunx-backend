@@ -3,41 +3,10 @@ import { ChatMessage, ChatMessageType } from "../models/chatmessage.model.js";
 import { ChatConversationService } from "./chatconversation.service.js";
 import { ChatConversation, ChatConversationStatus } from "../models/chatconversation.model.js";
 import { toChatMessageSocketDto } from "../socket/socket.dto.js";
-import { ChatPushQueueService } from "./chat-push-queue.service.js";
+import { OutboxService } from "./outbox.service.js";
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
 export class ChatMessageService {
-    static buildPushPreview(params) {
-        const { type, text, imageCount } = params;
-        if (type === ChatMessageType.TEXT && text) {
-            const preview = text.trim();
-            return preview.length > 140 ? `${preview.slice(0, 137)}...` : preview;
-        }
-        if (type === ChatMessageType.IMAGE) {
-            return imageCount > 1 ? `Sent you ${imageCount} images` : "Sent you an image";
-        }
-        return "You received a new message";
-    }
-    static async enqueuePushSafely(params) {
-        try {
-            await ChatPushQueueService.enqueue({
-                recipientId: params.recipientId,
-                conversationId: params.conversationId,
-                messageId: params.messageId,
-                senderId: params.senderId,
-                bookingId: params.bookingId,
-                title: "New message",
-                message: this.buildPushPreview({
-                    type: params.type,
-                    ...(params.text && { text: params.text }),
-                    imageCount: params.imageCount,
-                }),
-            });
-        }
-        catch (error) {
-            // A chat message has already been persisted. Redis / push failure must not make the sender think the message itself failed.
-            console.error(`[CHAT PUSH] Failed to enqueue message ${params.messageId}:`, error);
-        }
-    }
     static async sendMessage(params) {
         const { conversationId, senderId, clientMessageId, type, text, images = [], replyToMessageId, } = params;
         const normalizedText = text?.trim();
@@ -165,6 +134,14 @@ export class ChatMessageService {
                     if (conversationUpdate.matchedCount === 0) {
                         throw new Error("Active chat conversation not found or access denied");
                     }
+                    await OutboxService.createEvent({
+                        eventId: `CHAT.MESSAGE_CREATED:${message.id}`,
+                        eventType: DOMAIN_EVENTS.CHAT_MESSAGE_CREATED,
+                        aggregateType: "CHAT_MESSAGE",
+                        aggregateId: message.id,
+                        payload: { messageId: message.id },
+                        session,
+                    });
                     createdMessage = message;
                 });
             }
@@ -191,22 +168,6 @@ export class ChatMessageService {
             throw new Error("Message creation failed");
         }
         const message = createdMessage;
-        const recipient = conversation.participants.find((participant) => participant.userId.toString() !== senderId);
-        if (recipient) {
-            await this.enqueuePushSafely({
-                recipientId: recipient.userId.toString(),
-                conversationId: conversation._id.toString(),
-                messageId: message._id.toString(),
-                senderId,
-                bookingId: conversation.bookingId.toString(),
-                type,
-                ...(normalizedText && { text: normalizedText }),
-                imageCount: normalizedImages.length,
-            });
-        }
-        else {
-            console.error(`[CHAT PUSH] Recipient not found for conversation ${conversation._id.toString()}`);
-        }
         return { message, created: true };
     }
     static buildMessageSearchFilter(searchTerm) {

@@ -237,6 +237,7 @@ export const forgotPassword = async (req, res) => {
             success: true,
             message: result.message || "Reset code sent to your email",
             nextStep: "RESET_PASSWORD",
+            ...("testOtp" in result && result.testOtp ? { otp: result.testOtp, otpTestMode: true } : {}),
         });
     }
     catch (error) {
@@ -518,7 +519,7 @@ export const completeProfile = async (req, res) => {
             });
         }
         const { userAgent, ip } = getClientIp(req);
-        const { user, accessToken, refreshToken } = await AuthService.completeProfile(userId, fullName, dob, gender, referralCode, password, profileImage, userAgent, ip, email, phoneNumber, caste, gotra, req.body.registrationToken, req.user?.userId);
+        const { user, accessToken, refreshToken, pendingContact } = await AuthService.completeProfile(userId, fullName, dob, gender, referralCode, password, profileImage, userAgent, ip, email, phoneNumber, caste, gotra, req.body.registrationToken, req.user?.userId);
         res.cookie("refreshToken", refreshToken, {
             httpOnly: true,
             secure: true,
@@ -531,6 +532,7 @@ export const completeProfile = async (req, res) => {
             user,
             accessToken,
             refreshToken,
+            ...(pendingContact ? { pendingContact } : {}),
         });
     }
     catch (error) {

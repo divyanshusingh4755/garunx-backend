@@ -1,1 +1,1 @@
-{"version":3,"file":"index.d.ts","sourceRoot":"","sources":["../../src/workers/index.ts"],"names":[],"mappings":"AACA,eAAO,MAAM,eAAe,qBAAwC,CAAC;AACrE,OAAO,+BAA+B,CAAC;AACvC,OAAO,oCAAoC,CAAC"}
+{"version":3,"file":"index.d.ts","sourceRoot":"","sources":["../../src/workers/index.ts"],"names":[],"mappings":"AAsBA,eAAO,MAAM,eAAe,qBAAwC,CAAC;AACrE,wBAAsB,qBAAqB,kBAW1C"}

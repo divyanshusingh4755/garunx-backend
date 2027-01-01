@@ -7,6 +7,7 @@ import { connectDB } from "./config/db.js";
 import { initializeSocket } from "./socket/index.js";
 import { startBookingCronJobs } from "./cron/booking.cron.js";
 import { startCartCronJobs } from "./cron/cart.cron.js";
+import { stopManagedSchedules } from "./background/scheduler.js";
 import { startNotificationReminderJob } from "./cron/notification-reminder.cron.js";
 const rawPort = process.env.PORT?.trim() ?? "3000";
 const port = Number(rawPort);
@@ -16,7 +17,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 let server;
 let io;
 let isShuttingDown = false;
-let stopEmailWorker;
+let stopBackgroundWorkers;
 const shutdown = async (reason, exitCode) => {
     if (isShuttingDown) {
         return;
@@ -24,18 +25,18 @@ const shutdown = async (reason, exitCode) => {
     isShuttingDown = true;
     console.error(`Shutting down: ${reason}`);
     const closeDatabase = async () => {
-        if (stopEmailWorker) {
+        {
             let timeout;
             try {
                 await Promise.race([
-                    stopEmailWorker(),
+                    Promise.allSettled([stopManagedSchedules(), stopBackgroundWorkers?.()]),
                     new Promise((_, reject) => {
                         timeout = setTimeout(() => reject(new Error("Timeout")), 25000);
                     }),
                 ]);
             }
             catch {
-                console.error("[EMAIL] Worker shutdown exceeded deadline or failed");
+                console.error("[BACKGROUND] Shutdown exceeded deadline or failed");
             }
             finally {
                 if (timeout)
@@ -90,7 +91,7 @@ const startServer = async () => {
      * Workers may depend on MongoDB and Socket.IO.
      * Start them only after both are initialized.
      */
-    stopEmailWorker = (await import("./workers/index.js")).stopEmailWorker;
+    stopBackgroundWorkers = (await import("./workers/index.js")).stopBackgroundWorkers;
     startCartCronJobs();
     startBookingCronJobs();
     startNotificationReminderJob();

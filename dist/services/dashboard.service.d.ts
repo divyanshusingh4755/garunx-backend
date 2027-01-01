@@ -1,3 +1,4 @@
+import { type BookingFinancials } from "./dashboard-booking-finance.service.js";
 type DashboardSection<T> = {
     status: "success";
     data: T;
@@ -18,6 +19,7 @@ type DashboardSummary = {
         pending: number;
         fullyPaidBookingValue: number;
     }>;
+    bookingFinancials?: DashboardSection<BookingFinancials>;
     research?: DashboardSection<{
         active: number;
     }>;

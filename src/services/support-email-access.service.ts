@@ -52,7 +52,14 @@ export async function authorizedSupportEmail(
     if (role !== Role.ADMIN || !(await isSupportAdmin(recipientId, email))) return null;
   } else if (
     ![Role.USER, Role.COORDINATOR].includes(role) ||
-    !(await User.exists({ _id: recipientId, role, email, isActive: true, isOtpVerified: true }))
+    !(await User.exists({
+      _id: recipientId,
+      role,
+      email,
+      isActive: true,
+      isOtpVerified: true,
+      isEmailVerified: true,
+    }))
   )
     return null;
 

@@ -282,6 +282,7 @@ export const forgotPassword = async (req: Request, res: Response) => {
       success: true,
       message: result.message || "Reset code sent to your email",
       nextStep: "RESET_PASSWORD",
+      ...("testOtp" in result && result.testOtp ? { otp: result.testOtp, otpTestMode: true } : {}),
     });
   } catch (error: any) {
     const statusCode = error.statusCode === 503 ? 503 : 500;
@@ -651,7 +652,7 @@ export const completeProfile = async (req: Request, res: Response) => {
 
     const { userAgent, ip } = getClientIp(req);
 
-    const { user, accessToken, refreshToken } = await AuthService.completeProfile(
+    const { user, accessToken, refreshToken, pendingContact } = await AuthService.completeProfile(
       userId,
       fullName,
       dob,
@@ -682,6 +683,7 @@ export const completeProfile = async (req: Request, res: Response) => {
       user,
       accessToken,
       refreshToken,
+      ...(pendingContact ? { pendingContact } : {}),
     });
   } catch (error: any) {
     res.status(400).json({

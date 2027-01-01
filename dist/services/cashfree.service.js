@@ -1,17 +1,44 @@
 import axios, {} from "axios";
 import crypto from "crypto";
 export class CashfreeService {
+    static async listOrderPayments(orderId) {
+        try {
+            const { data } = await axios.get(`${this.baseUrl}/orders/${encodeURIComponent(this.validateOrderId(orderId))}/payments`, this.getRequestConfig());
+            if (!Array.isArray(data))
+                throw new Error("Invalid provider payment list");
+            return data;
+        }
+        catch (error) {
+            throw this.getProviderError(error, "Failed to fetch payments");
+        }
+    }
+    static async listOrderRefunds(orderId) {
+        try {
+            const { data } = await axios.get(`${this.baseUrl}/orders/${encodeURIComponent(this.validateOrderId(orderId))}/refunds`, this.getRequestConfig());
+            if (!Array.isArray(data))
+                throw new Error("Invalid provider refund list");
+            return data;
+        }
+        catch (error) {
+            throw this.getProviderError(error, "Failed to fetch refunds");
+        }
+    }
     static async getSuccessfulPaymentForOrder(orderId) {
         const normalizedOrderId = this.validateOrderId(orderId);
         try {
             const response = await axios.get(`${this.baseUrl}/orders/${encodeURIComponent(normalizedOrderId)}/payments`, this.getRequestConfig());
-            const payments = Array.isArray(response.data) ? response.data : [];
+            if (!Array.isArray(response.data))
+                throw new Error("Invalid Cashfree payment list response");
+            const payments = response.data;
             const successfulPayments = payments.filter((payment) => payment.payment_status === "SUCCESS");
             if (successfulPayments.length === 0) {
                 return null;
             }
             // Normally an order should have one successful payment. Selecting the latest makes the recovery flow deterministic if Cashfree returns multiple attempts.
             successfulPayments.sort((a, b) => {
+                const captureOrder = Number(b.is_captured !== false) - Number(a.is_captured !== false);
+                if (captureOrder)
+                    return captureOrder;
                 const aTime = new Date(a.payment_completion_time ?? a.payment_time ?? 0).getTime();
                 const bTime = new Date(b.payment_completion_time ?? b.payment_time ?? 0).getTime();
                 return bTime - aTime;

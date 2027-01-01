@@ -1,24 +1,24 @@
 import { Schema } from "mongoose";
 export declare const AuditLog: import("mongoose").Model<{
-    actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
     action: string;
+    actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
     resourceType: string;
     outcome: "SUCCESS" | "DENIED" | "FAILURE";
     occurredAt: NativeDate;
+    requestId?: string | null;
     actorId?: import("mongoose").Types.ObjectId | null;
     resourceId?: string | null;
-    requestId?: string | null;
 }, {}, {}, {
     id: string;
 }, import("mongoose").Document<unknown, {}, {
-    actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
     action: string;
+    actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
     resourceType: string;
     outcome: "SUCCESS" | "DENIED" | "FAILURE";
     occurredAt: NativeDate;
+    requestId?: string | null;
     actorId?: import("mongoose").Types.ObjectId | null;
     resourceId?: string | null;
-    requestId?: string | null;
 }, {
     id: string;
 }, {
@@ -26,14 +26,14 @@ export declare const AuditLog: import("mongoose").Model<{
     strict: "throw";
     collection: string;
 }> & Omit<{
-    actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
     action: string;
+    actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
     resourceType: string;
     outcome: "SUCCESS" | "DENIED" | "FAILURE";
     occurredAt: NativeDate;
+    requestId?: string | null;
     actorId?: import("mongoose").Types.ObjectId | null;
     resourceId?: string | null;
-    requestId?: string | null;
 } & {
     _id: import("mongoose").Types.ObjectId;
 }, "id"> & {
@@ -43,23 +43,23 @@ export declare const AuditLog: import("mongoose").Model<{
     strict: "throw";
     collection: string;
 }, {
-    actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
     action: string;
+    actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
     resourceType: string;
     outcome: "SUCCESS" | "DENIED" | "FAILURE";
     occurredAt: NativeDate;
+    requestId?: string | null;
     actorId?: import("mongoose").Types.ObjectId | null;
     resourceId?: string | null;
-    requestId?: string | null;
 }, import("mongoose").Document<unknown, {}, {
-    actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
     action: string;
+    actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
     resourceType: string;
     outcome: "SUCCESS" | "DENIED" | "FAILURE";
     occurredAt: NativeDate;
+    requestId?: string | null;
     actorId?: import("mongoose").Types.ObjectId | null;
     resourceId?: string | null;
-    requestId?: string | null;
 }, {
     id: string;
 }, Omit<import("mongoose").DefaultSchemaOptions, "versionKey" | "collection" | "strict"> & {
@@ -67,40 +67,40 @@ export declare const AuditLog: import("mongoose").Model<{
     strict: "throw";
     collection: string;
 }> & Omit<{
-    actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
     action: string;
+    actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
     resourceType: string;
     outcome: "SUCCESS" | "DENIED" | "FAILURE";
     occurredAt: NativeDate;
+    requestId?: string | null;
     actorId?: import("mongoose").Types.ObjectId | null;
     resourceId?: string | null;
-    requestId?: string | null;
 } & {
     _id: import("mongoose").Types.ObjectId;
 }, "id"> & {
     id: string;
 }, unknown, {
-    actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
     action: string;
+    actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
     resourceType: string;
     outcome: "SUCCESS" | "DENIED" | "FAILURE";
     occurredAt: NativeDate;
+    requestId?: string | null;
     actorId?: import("mongoose").Types.ObjectId | null;
     resourceId?: string | null;
-    requestId?: string | null;
 } & {
     _id: import("mongoose").Types.ObjectId;
 } & {
     __v: number;
 }>, {
-    actorRole: "ADMIN" | "USER" | "COORDINATOR" | "SYSTEM";
     action: string;
+    actorRole: "ADMIN" | "COORDINATOR" | "USER" | "SYSTEM";
     resourceType: string;
     outcome: "SUCCESS" | "DENIED" | "FAILURE";
     occurredAt: NativeDate;
+    requestId?: string | null;
     actorId?: import("mongoose").Types.ObjectId | null;
     resourceId?: string | null;
-    requestId?: string | null;
 } & {
     _id: import("mongoose").Types.ObjectId;
 } & {

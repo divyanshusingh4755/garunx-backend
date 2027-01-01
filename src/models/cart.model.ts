@@ -3,7 +3,13 @@ import type { ILineTax, ITaxSummary } from "../types/tax.types.js";
 import { lineTaxSchema } from "./tax.schema.js";
 
 export type CartStatus =
-  "ACTIVE" | "SCHEDULED" | "CHECKOUT_PENDING" | "CHECKED_OUT" | "EXPIRED" | "CANCELLED" | "DELETED";
+  | "ACTIVE"
+  | "SCHEDULED"
+  | "CHECKOUT_PENDING"
+  | "CHECKED_OUT"
+  | "EXPIRED"
+  | "CANCELLED"
+  | "DELETED";
 export type BookingFor = "MYSELF" | "OTHER";
 
 export interface ICartTaxSummary extends ITaxSummary {
@@ -119,6 +125,7 @@ export interface ICart extends Document {
   updatedAt: Date;
   checkedOutAt?: Date;
   checkoutExpiresAt?: Date;
+  checkoutRecoveryNextAt?: Date;
   convertedToBookingAt?: Date;
 }
 
@@ -479,6 +486,7 @@ const cartSchema = new Schema<ICart>(
       index: true,
     },
     convertedToBookingAt: Date,
+    checkoutRecoveryNextAt: Date,
   },
   { timestamps: true },
 );
@@ -512,6 +520,7 @@ cartSchema.pre("validate", function () {
 cartSchema.index({ userId: 1, status: 1 });
 cartSchema.index({ guestId: 1, status: 1 });
 cartSchema.index({ status: 1, checkoutExpiresAt: 1 });
+cartSchema.index({ status: 1, checkoutRecoveryNextAt: 1 });
 
 cartSchema.index(
   { createdAt: 1 },

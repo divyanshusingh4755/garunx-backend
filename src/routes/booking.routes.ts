@@ -8,6 +8,7 @@ import {
   exportAdminRefundsCsv,
 } from "../controllers/admin-refund.controller.js";
 import { Router } from "express";
+import { BookingService } from "../services/booking.service.js";
 import { body, param, query } from "express-validator";
 import { authenticate } from "../middleware/authenticate.js";
 import {
@@ -464,6 +465,25 @@ router.patch(
   validate,
   rescheduleBooking,
 );
+router.post(
+  "/:bookingId/reschedule/cancel",
+  authenticate,
+  authorizeRoles(Role.USER),
+  param("bookingId").isMongoId(),
+  validate,
+  async (req, res, next) => {
+    try {
+      if (!req.user?.userId || typeof req.params.bookingId !== "string")
+        return void res.status(401).json({ success: false, message: "Unauthorized" });
+      res.json({
+        success: true,
+        data: await BookingService.cancelPendingReschedule(req.params.bookingId, req.user.userId),
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 router.patch(
   "/:bookingId/notes",
   authenticate,
@@ -534,6 +554,33 @@ router.post(
     .withMessage("Reason cannot exceed 500 characters"),
   validate,
   requestReassignment,
+);
+
+// Privileged support recovery: automatic replacement without releasing current coordinator.
+router.post(
+  "/:bookingId/assignment/admin-reassign",
+  authenticate,
+  auditAdmin("admin.booking.request_reassignment", "booking", "bookingId"),
+  authorizeRoles(Role.ADMIN),
+  requirePermission("booking.status"),
+  param("bookingId").isMongoId(),
+  body("reason").isString().trim().isLength({ min: 1, max: 500 }),
+  validate,
+  async (req, res, next) => {
+    try {
+      if (!req.user?.userId || typeof req.params.bookingId !== "string")
+        return void res.status(401).json({ success: false, message: "Unauthorized" });
+      const data = await BookingService.requestReassignment({
+        bookingId: req.params.bookingId,
+        requestedBy: req.user.userId,
+        requestedByRole: "ADMIN",
+        reason: req.body.reason,
+      });
+      res.json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
 );
 
 // EXECUTION - SERVICE LEVEL ACTIONS

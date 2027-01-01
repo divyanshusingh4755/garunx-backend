@@ -3,11 +3,19 @@ import { FamilyLinkRelation } from "../types/enums.js";
 
 // Research request statuses
 export type FamilyResearchRequestStatus =
-  "PENDING_PAYMENT" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+  | "PENDING_PAYMENT"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "CANCELLED";
 
 // Payment statuses
 export type FamilyResearchPaymentStatus =
-  "PENDING" | "PAID" | "FAILED" | "REFUND_PENDING" | "REFUNDED" | "REFUND_FAILED";
+  | "PENDING"
+  | "PAID"
+  | "FAILED"
+  | "REFUND_PENDING"
+  | "REFUNDED"
+  | "REFUND_FAILED";
 
 // Refund statuses
 export type FamilyResearchRefundStatus = "PENDING" | "SUCCESS" | "FAILED";
@@ -17,6 +25,11 @@ export interface IFamilyResearchPayment {
   status: FamilyResearchPaymentStatus;
   provider: "CASHFREE";
   orderId?: string | null;
+  previousOrderIds?: string[];
+  orderVersion?: number;
+  reconciliationState?: "WAITING" | "CLOSED" | "REVIEW_REQUIRED";
+  nextReconciliationAt?: Date;
+  reconciliationCheckedAt?: Date;
   providerPaymentId?: string | null;
   paymentSessionId?: string | null;
   paymentMethod?: string | null;
@@ -85,6 +98,11 @@ const paymentSchema = new Schema<IFamilyResearchPayment>(
       default: null,
     },
 
+    previousOrderIds: { type: [String], default: [] },
+    orderVersion: { type: Number, default: 1 },
+    reconciliationState: { type: String, enum: ["WAITING", "CLOSED", "REVIEW_REQUIRED"] },
+    nextReconciliationAt: Date,
+    reconciliationCheckedAt: Date,
     providerPaymentId: {
       type: String,
       trim: true,
@@ -414,6 +432,8 @@ familyResearchRequestSchema.index(
   },
 );
 
+familyResearchRequestSchema.index({ "payment.nextReconciliationAt": 1, "payment.orderId": 1 });
+familyResearchRequestSchema.index({ "payment.previousOrderIds": 1 });
 export const FamilyResearchRequest = model<IFamilyResearchRequest>(
   "FamilyResearchRequest",
   familyResearchRequestSchema,

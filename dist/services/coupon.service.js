@@ -1,3 +1,4 @@
+import { Role } from "../types/rbac.js";
 import mongoose, { Types } from "mongoose";
 import { Coupon } from "../models/coupon.model.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
@@ -87,7 +88,7 @@ export class CouponService {
             if (!coupon.assignedUserId) {
                 throw new Error("assignedUserId is required for REFERRAL coupons");
             }
-            const assignedUser = await User.exists({ _id: coupon.assignedUserId, role: "USER" });
+            const assignedUser = await User.exists({ _id: coupon.assignedUserId, role: Role.USER });
             if (!assignedUser) {
                 throw new Error("Assigned user not found");
             }

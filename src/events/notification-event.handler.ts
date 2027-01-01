@@ -1,3 +1,5 @@
+import { isCurrentBookingNotification } from "../services/booking-notification-state.service.js";
+import { Booking } from "../models/booking.model.js";
 import { BookingEmailService } from "../services/booking-email.service.js";
 import { Types } from "mongoose";
 import { DOMAIN_EVENTS, type DomainEventType } from "./domain-events.js";
@@ -9,6 +11,7 @@ export interface ProcessDomainEventParams {
   eventType: DomainEventType;
   aggregateId: string;
   payload: Record<string, unknown>;
+  attempt?: number;
 }
 
 export class NotificationEventHandler {
@@ -18,7 +21,8 @@ export class NotificationEventHandler {
     if (value === undefined || value === null) {
       throw new Error(`${key} missing in notification event`);
     }
-    const parsed = new Date(String(value));
+    // BSON Mixed payloads retain Date objects; String(Date) drops milliseconds.
+    const parsed = value instanceof Date ? new Date(value.getTime()) : new Date(String(value));
 
     if (Number.isNaN(parsed.getTime())) {
       throw new Error(`Invalid ${key} in notification event`);
@@ -30,6 +34,54 @@ export class NotificationEventHandler {
     const { eventId, eventType, payload } = params;
 
     switch (eventType) {
+      case DOMAIN_EVENTS.HOMEPAGE_ENQUIRY_CREATED: {
+        const enquiryId = this.requireObjectId(payload, "enquiryId");
+        const { HomepageEnquiry } = await import("../models/homepage.model.js");
+        if (!(await HomepageEnquiry.exists({ _id: enquiryId, status: "PENDING" })))
+          return { skipped: true };
+        return (
+          await import("../services/notification-admin-recipient.service.js")
+        ).notifyPermissionedAdmins({
+          permission: "user_query.read",
+          code: "HOMEPAGE_ENQUIRY_CREATED",
+          eventId,
+          referenceId: enquiryId,
+        });
+      }
+      case DOMAIN_EVENTS.CHAT_MESSAGE_CREATED:
+        return (
+          await import("../services/chat-notification-delivery.service.js")
+        ).deliverChatNotification(this.requireObjectId(payload, "messageId"));
+      case DOMAIN_EVENTS.EXTERNAL_EMAIL_REQUESTED:
+        return (
+          await import("../services/external-notification-delivery.service.js")
+        ).deliverDurableExternalEmail(
+          this.requireString(payload, "jobId"),
+          payload.data,
+          params.attempt ?? 1,
+        );
+      case DOMAIN_EVENTS.ACCOUNT_NOTIFICATION: {
+        const recipientId = this.requireObjectId(payload, "recipientId");
+        const code = this.requireString(payload, "templateCode");
+        const role = payload.recipientRole as Role;
+        if (!code.startsWith("AUTH_") || !Object.values(Role).includes(role))
+          throw new Error("Invalid account notification");
+        return NotificationService.createFromTemplate({
+          recipientId,
+          recipientRole: role,
+          templateCode: code,
+          dedupeKey: this.requireString(payload, "dedupeKey"),
+          variables: (payload.variables ?? {}) as Record<string, string | number | boolean | null>,
+          channels: { email: payload.email === true, push: payload.push === true },
+        });
+      }
+      case DOMAIN_EVENTS.BOOKING_OTP_REQUESTED:
+        return (await import("../services/booking-otp.service.js")).BookingOtpService.deliver(
+          this.requireObjectId(payload, "bookingId"),
+          this.requireString(payload, "requestId"),
+        );
+      case DOMAIN_EVENTS.BOOKING_LIFECYCLE:
+        return this.handleLifecycle(eventId, payload);
       case DOMAIN_EVENTS.BOOKING_CONFIRMED:
         return this.handleBookingConfirmed({ eventId, payload });
       case DOMAIN_EVENTS.BOOKING_ASSIGNMENT_REQUESTED:
@@ -170,11 +222,89 @@ export class NotificationEventHandler {
       return undefined;
     }
 
-    const parsed = new Date(String(value));
+    // BSON Mixed payloads retain Date objects; String(Date) drops milliseconds.
+    const parsed = value instanceof Date ? new Date(value.getTime()) : new Date(String(value));
     if (Number.isNaN(parsed.getTime())) {
       throw new Error(`Invalid ${key} in notification event`);
     }
     return parsed;
+  }
+
+  private static async lifecycleNotification(
+    eventId: string,
+    bookingId: string,
+    recipientId: string,
+    role: Role,
+    message: string,
+  ) {
+    const dedupeKey = `OUTBOX-${eventId}-${role}-${recipientId}`;
+    if (
+      !(await isCurrentBookingNotification({
+        recipientId,
+        recipientRole: role,
+        templateCode: "BOOKING_LIFECYCLE",
+        referenceId: bookingId,
+        dedupeKey,
+      }))
+    )
+      return;
+    await NotificationService.createFromTemplate({
+      recipientId,
+      recipientRole: role,
+      templateCode: "BOOKING_LIFECYCLE",
+      referenceId: bookingId,
+      dedupeKey,
+      variables: { message },
+      channels: { email: true, push: true },
+    });
+  }
+
+  private static async handleLifecycle(eventId: string, payload: Record<string, unknown>) {
+    const bookingId = this.requireObjectId(payload, "bookingId");
+    const message = this.requireString(payload, "message");
+    const kind = this.requireString(payload, "kind");
+    const userId = this.optionalObjectId(payload, "userId");
+    const coordinatorId = this.optionalObjectId(payload, "coordinatorId");
+    if (userId) await this.lifecycleNotification(eventId, bookingId, userId, Role.USER, message);
+    if (coordinatorId)
+      await this.lifecycleNotification(
+        eventId,
+        bookingId,
+        coordinatorId,
+        Role.COORDINATOR,
+        message,
+      );
+    const request = kind.match(/^REQUEST_(EXPIRED|REJECTED|UNAVAILABLE):([a-f0-9]{24})$/i);
+    if (request)
+      await this.lifecycleNotification(
+        eventId,
+        bookingId,
+        request[2]!,
+        Role.COORDINATOR,
+        "Your booking request is closed. Check the app for current assignments.",
+      );
+    if (
+      ["ACTION_REQUIRED", "COORDINATOR_INELIGIBLE", "PARTIAL_EXECUTION_SETTLEMENT"].includes(kind)
+    ) {
+      const { notifyPermissionedAdmins } =
+        await import("../services/notification-admin-recipient.service.js");
+      const booking = await Booking.findOne({
+        _id: bookingId,
+        isDeleted: false,
+        "lifecycleReview.flaggedAt": { $exists: true },
+      })
+        .select("bookingReference")
+        .lean();
+      if (booking)
+        await notifyPermissionedAdmins({
+          permission: "booking.read",
+          code: "BOOKING_REVIEW_REQUIRED",
+          eventId,
+          referenceId: bookingId,
+          variables: { bookingReference: booking.bookingReference },
+        });
+    }
+    return { handled: true };
   }
 
   private static async handleBookingConfirmed(params: {
@@ -211,6 +341,26 @@ export class NotificationEventHandler {
     const scheduledAt = this.requireDate(payload, "scheduledAt");
     const responseDeadlineAt = this.requireDate(payload, "responseDeadlineAt");
 
+    const booking = await Booking.findOne({
+      _id: bookingId,
+      isDeleted: false,
+      "payment.status": "PAID",
+    })
+      .select("status assignment")
+      .lean();
+    if (
+      !booking ||
+      !["CONFIRMED", "ASSIGNMENT_PENDING", "ASSIGNED"].includes(booking.status) ||
+      !booking.assignment?.requests.some(
+        (r) =>
+          r.status === "PENDING" &&
+          String(r.coordinatorId) === coordinatorId &&
+          r.assignmentRound === booking.assignment?.currentRound &&
+          +new Date(r.responseDeadlineAt ?? 0) === +responseDeadlineAt &&
+          +responseDeadlineAt > Date.now(),
+      )
+    )
+      return { skipped: true, reason: "STALE_ASSIGNMENT_REQUEST" };
     return NotificationService.createFromTemplate({
       recipientId: coordinatorId,
       recipientRole: Role.COORDINATOR,
@@ -233,6 +383,15 @@ export class NotificationEventHandler {
     const scheduledAt = this.optionalDate(payload, "scheduledAt") ?? "To be scheduled";
     const coordinatorId = this.optionalObjectId(payload, "coordinatorId");
 
+    const previousCoordinatorId = this.optionalObjectId(payload, "previousCoordinatorId");
+    if (previousCoordinatorId && previousCoordinatorId !== coordinatorId)
+      await this.lifecycleNotification(
+        eventId + ":RELEASED",
+        bookingId,
+        previousCoordinatorId,
+        Role.COORDINATOR,
+        "A replacement has accepted this booking. You are no longer responsible for it.",
+      );
     const result = await NotificationService.createFromTemplate({
       recipientId: userId,
       recipientRole: Role.USER,

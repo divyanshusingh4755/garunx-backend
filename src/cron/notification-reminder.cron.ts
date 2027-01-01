@@ -1,26 +1,15 @@
-import cron from "node-cron";
+import { recoverNotificationDeliveries } from "../services/notification-recovery.service.js";
 import { NotificationReminderService } from "../services/notification-reminder.service.js";
+import { BACKGROUND_JOBS as J } from "../background/job-definitions.js";
+import { startManagedSchedule } from "../background/scheduler.js";
 
-export const startNotificationReminderJob = (): void => {
-  cron.schedule(
-    "*/10 * * * *",
-    async () => {
-      try {
-        const upcomingResult = await NotificationReminderService.processUpcomingBookingReminders();
-        const paymentResult = await NotificationReminderService.processPaymentExpiryReminders();
-
-        if (upcomingResult.processed > 0 || paymentResult.processed > 0) {
-          console.log("[CRON] Notification reminders:", {
-            upcomingBookings: upcomingResult.processed,
-            paymentExpiry: paymentResult.processed,
-          });
-        }
-      } catch (error) {
-        console.error("[CRON] Notification reminder failed:", error);
-      }
-    },
-    { name: "notification-reminders", timezone: "UTC", noOverlap: true },
-  );
-
-  console.log("Notification reminder cron started");
+// Each operation has independent error reporting; one reminder failure cannot suppress the other.
+export const startNotificationReminderJob = () => {
+  startManagedSchedule("notification-reminders", "*/10 * * * *", [
+    [J.bookingReminder, () => NotificationReminderService.processUpcomingBookingReminders()],
+    [J.paymentReminder, () => NotificationReminderService.processPaymentExpiryReminders()],
+  ]);
+  startManagedSchedule("notification-recovery", "* * * * *", [
+    [J.notificationRecovery, recoverNotificationDeliveries],
+  ]);
 };

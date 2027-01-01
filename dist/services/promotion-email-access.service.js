@@ -39,6 +39,7 @@ export async function authorizedPromotionEmail(code, referenceId, recipientId, r
         email,
         isActive: true,
         isOtpVerified: true,
+        isEmailVerified: true,
     })))
         return null;
     // A disabled or recategorized template cannot bypass marketing consent.

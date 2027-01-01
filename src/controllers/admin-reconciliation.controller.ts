@@ -353,6 +353,33 @@ export async function getAdminReconciliation(req: Request, res: Response) {
                 different("$_id", "$b.coordinatorSettlement.walletTransactionId"),
               ],
             }),
+            issue("UNLINKED_EARNING_REVERSAL", {
+              $and: [
+                { $eq: ["$type", "COORDINATOR_EARNING_REVERSAL"] },
+                {
+                  $or: [
+                    {
+                      $not: [
+                        {
+                          $in: [
+                            "$_id",
+                            {
+                              $ifNull: [
+                                "$b.coordinatorSettlement.reversalWalletTransactionIds",
+                                [],
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                    different("$ownerId", "$b.coordinatorSettlement.coordinatorId"),
+                    different("$direction", "DEBIT"),
+                    different("$ownerRole", "COORDINATOR"),
+                  ],
+                },
+              ],
+            }),
             issue("UNLINKED_WITHDRAWAL", {
               $and: [{ $eq: ["$type", "WITHDRAWAL"] }, different("$r.status", "PAID")],
             }),

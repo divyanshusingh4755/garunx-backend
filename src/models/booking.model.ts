@@ -6,7 +6,10 @@ import { lineTaxSchema } from "./tax.schema.js";
 
 export type RescheduledByRole = "USER" | "ADMIN" | "SUBADMIN";
 export type ReassignmentStatus =
-  "PENDING_REPLACEMENT" | "REPLACEMENT_REQUESTED" | "COMPLETED" | "FAILED";
+  | "PENDING_REPLACEMENT"
+  | "REPLACEMENT_REQUESTED"
+  | "COMPLETED"
+  | "FAILED";
 export type ReassignmentMode = "AUTO" | "NOMINATED";
 export type BookingStatus =
   | "PENDING_PAYMENT"
@@ -19,7 +22,12 @@ export type BookingStatus =
   | "EXPIRED";
 export type BookingFor = "MYSELF" | "OTHER";
 export type PaymentStatus =
-  "PENDING" | "PROCESSING" | "PAID" | "FAILED" | "PARTIAL_REFUND" | "REFUNDED";
+  | "PENDING"
+  | "PROCESSING"
+  | "PAID"
+  | "FAILED"
+  | "PARTIAL_REFUND"
+  | "REFUNDED";
 export type AssignmentStatus =
   | "NOT_STARTED"
   | "PENDING_SELECTION"
@@ -28,7 +36,12 @@ export type AssignmentStatus =
   | "REJECTED"
   | "REASSIGNMENT_REQUESTED";
 export type BookingCategory =
-  "UPCOMING" | "ONGOING" | "COMPLETED" | "CANCELLED" | "PAYMENT_PENDING" | "EXPIRED";
+  | "UPCOMING"
+  | "ONGOING"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "PAYMENT_PENDING"
+  | "EXPIRED";
 export type BookingExecutionStage =
   | "NOT_STARTED"
   | "COORDINATOR_ARRIVED"
@@ -47,7 +60,12 @@ export type BookingMilestone =
   | "ALL_SERVICES_COMPLETED"
   | "FINAL_REPORT_GENERATED";
 export type AssignmentRequestStatus =
-  "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "SUPERSEDED" | "CANCELLED";
+  | "PENDING"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "EXPIRED"
+  | "SUPERSEDED"
+  | "CANCELLED";
 export type AssignmentRequestClosureReason =
   | "ANOTHER_COORDINATOR_ACCEPTED"
   | "REASSIGNMENT_STARTED"
@@ -86,6 +104,9 @@ export interface ICoordinatorSettlement {
   creditedAt?: Date;
   reversedAmount?: number;
   reversedAt?: Date;
+  settledAt?: Date;
+  reversalWalletTransactionIds?: Types.ObjectId[];
+  refundApprovedAmount?: number;
 }
 
 export interface IBookingTierSnapshot {
@@ -137,7 +158,11 @@ export interface IBookingRefund {
 }
 
 export type ServiceExecutionStatus =
-  "PENDING" | "IN_PROGRESS" | "COMPLETED" | "SKIPPED" | "CANCELLED";
+  | "PENDING"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "SKIPPED"
+  | "CANCELLED";
 
 export interface IServiceExecution {
   executionId: string;
@@ -157,6 +182,7 @@ export interface IBookingTaxSummary extends ITaxSummary {
 export interface IPendingReschedule {
   previousScheduledAt?: Date;
   requestedScheduledAt: Date;
+  previousCoordinatorId?: Types.ObjectId;
   reason: string;
   requestedBy: Types.ObjectId;
   requestedAt: Date;
@@ -176,6 +202,7 @@ const pendingRescheduleSchema = new Schema<IPendingReschedule>(
       type: Date,
     },
 
+    previousCoordinatorId: { type: Schema.Types.ObjectId, ref: "User" },
     requestedScheduledAt: {
       type: Date,
       required: true,
@@ -1063,6 +1090,9 @@ const coordinatorSettlementSchema = new Schema<ICoordinatorSettlement>(
     },
     creditedAt: Date,
     reversedAt: Date,
+    settledAt: Date,
+    reversalWalletTransactionIds: [Schema.Types.ObjectId],
+    refundApprovedAmount: Number,
   },
   { _id: false },
 );
@@ -1114,6 +1144,8 @@ export interface IBooking extends Document {
     otpVerification?: {
       status: "PENDING" | "VERIFIED" | "FAILED" | "EXPIRED";
       otpHash?: string;
+      requestId?: string;
+      recipientHash?: string;
       expiresAt?: Date;
       generatedAt?: Date;
       verifiedAt?: Date;
@@ -1138,6 +1170,12 @@ export interface IBooking extends Document {
     refundedAt?: Date;
     currency?: string;
     providerOrderId?: string;
+    previousProviderOrderIds?: string[];
+    reconciliationState?: "WAITING" | "CLOSED" | "REVIEW_REQUIRED";
+    reconciliationCheckedAt?: Date;
+    postPaymentCompletedAt?: Date;
+    postPaymentNextAt?: Date;
+    nextReconciliationAt?: Date;
     providerPaymentId?: string;
     paymentSessionId?: string;
     attempts?: number;
@@ -1167,6 +1205,7 @@ export interface IBooking extends Document {
     requests: IAssignmentRequest[];
     pendingReschedule?: {
       previousScheduledAt?: Date;
+      previousCoordinatorId?: Types.ObjectId;
       requestedScheduledAt: Date;
       reason: string;
       requestedBy: Types.ObjectId;
@@ -1176,6 +1215,8 @@ export interface IBooking extends Document {
     reassignment?: IReassignment;
   };
   scheduledAt?: Date;
+  lifecycleReview?: { reason: string; flaggedAt: Date };
+  lifecycleReviewResumeAt?: Date;
   rescheduleHistory?: IBookingReschedule[];
   completedAt?: Date;
   notes?: string;
@@ -1357,6 +1398,12 @@ const bookingSchema = new Schema<IBooking>(
         default: "PENDING",
       },
       providerOrderId: String,
+      previousProviderOrderIds: { type: [String], default: [] },
+      reconciliationState: { type: String, enum: ["WAITING", "CLOSED", "REVIEW_REQUIRED"] },
+      reconciliationCheckedAt: Date,
+      postPaymentCompletedAt: Date,
+      postPaymentNextAt: Date,
+      nextReconciliationAt: Date,
       providerPaymentId: String,
       paymentSessionId: String,
       paymentMethod: String,
@@ -1505,6 +1552,8 @@ const bookingSchema = new Schema<IBooking>(
           default: "PENDING",
         },
 
+        requestId: String,
+        recipientHash: { type: String, select: false },
         otpHash: {
           type: String,
           select: false,
@@ -1577,6 +1626,8 @@ const bookingSchema = new Schema<IBooking>(
     },
 
     scheduledAt: Date,
+    lifecycleReview: { reason: String, flaggedAt: Date },
+    lifecycleReviewResumeAt: Date,
     completedAt: Date,
     notes: { type: String, maxlength: 1000 },
     cartSnapshot: Schema.Types.Mixed,
@@ -1596,8 +1647,19 @@ const bookingSchema = new Schema<IBooking>(
   },
   {
     timestamps: true,
+    optimisticConcurrency: true,
   },
 );
+
+// Query-based mutations participate in the same version protection as document saves.
+bookingSchema.pre(["updateOne", "updateMany", "findOneAndUpdate"], function () {
+  const update = this.getUpdate();
+  if (update && !Array.isArray(update)) {
+    const change = update as Record<string, any>;
+    change.$inc = { ...change.$inc, __v: 1 };
+    this.setUpdate(change);
+  }
+});
 
 bookingSchema.pre("save", async function () {
   if (!this.isNew) return;
@@ -1646,6 +1708,16 @@ bookingSchema.index({ userId: 1, createdAt: -1 });
 bookingSchema.index({ createdAt: -1 });
 bookingSchema.index({ scheduledAt: 1, status: 1 });
 bookingSchema.index({ "payment.status": 1 });
+bookingSchema.index({
+  "payment.status": 1,
+  "payment.postPaymentCompletedAt": 1,
+  "payment.postPaymentNextAt": 1,
+  "payment.paidAt": 1,
+});
+bookingSchema.index({ status: 1, "lifecycleReview.flaggedAt": 1, scheduledAt: 1 });
+bookingSchema.index({ status: 1, "payment.nextReconciliationAt": 1 });
+bookingSchema.index({ "payment.providerOrderId": 1 });
+bookingSchema.index({ "payment.previousProviderOrderIds": 1 });
 bookingSchema.index({ userId: 1, scheduledAt: 1 });
 bookingSchema.index({ status: 1, paymentExpiresAt: 1 });
 bookingSchema.index({ cartId: 1 }, { unique: true, partialFilterExpression: { isDeleted: false } });

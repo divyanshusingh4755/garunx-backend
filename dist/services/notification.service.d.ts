@@ -8,7 +8,7 @@ export interface NotificationChannels {
 }
 export declare class NotificationService {
     private static isCategoryEnabled;
-    private static emitUnreadCount;
+    static emitUnreadCount(userId: string | Types.ObjectId): Promise<void>;
     static createNotification(params: {
         recipientId: string | Types.ObjectId;
         recipientRole: Role;
@@ -141,6 +141,7 @@ export declare class NotificationService {
         skipped?: never;
         skipReason?: never;
     }>;
+    private static isDeliveryAllowed;
     static deliverEmail(notificationId: string): Promise<{
         skipped: boolean;
         reason: string;
@@ -190,9 +191,19 @@ export declare class NotificationService {
     static retryEmail(notificationId: string): Promise<{
         queued: boolean;
         notificationId: Types.ObjectId;
+        recoveryPending?: never;
+    } | {
+        queued: boolean;
+        recoveryPending: boolean;
+        notificationId: Types.ObjectId;
     }>;
     static retryPush(notificationId: string): Promise<{
         queued: boolean;
+        notificationId: Types.ObjectId;
+        recoveryPending?: never;
+    } | {
+        queued: boolean;
+        recoveryPending: boolean;
         notificationId: Types.ObjectId;
     }>;
 }

@@ -1,10 +1,11 @@
-import mongoose, { Types } from "mongoose";
+import mongoose, { Types, type ClientSession } from "mongoose";
 export declare class ChatConversationService {
     private static isMessageAtOrBefore;
     static createForBooking(params: {
         bookingId: string;
         userId: string;
         coordinatorId: string;
+        session?: ClientSession;
     }): Promise<mongoose.Document<unknown, {}, import("../models/chatconversation.model.js").IChatConversation, {}, mongoose.DefaultSchemaOptions> & import("../models/chatconversation.model.js").IChatConversation & Required<{
         _id: Types.ObjectId;
     }> & {
@@ -64,6 +65,7 @@ export declare class ChatConversationService {
     }>;
     static closeForBooking(params: {
         bookingId: string;
+        session?: ClientSession;
     }): Promise<(mongoose.Document<unknown, {}, import("../models/chatconversation.model.js").IChatConversation, {}, mongoose.DefaultSchemaOptions> & import("../models/chatconversation.model.js").IChatConversation & Required<{
         _id: Types.ObjectId;
     }> & {

@@ -1,7 +1,12 @@
+import {
+  sendContactOtp,
+  resendContactOtp,
+  verifyContactOtp,
+} from "../controllers/contact-verification.controller.js";
 import { invalidateAuthorizationShadow } from "../middleware/authorization-invalidation.js";
 import { auditAdmin } from "../middleware/admin-audit.js";
 import rateLimit from "express-rate-limit";
-import type { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { Router } from "express";
 import { body, param, query } from "express-validator";
 import { Role } from "../types/rbac.js";
@@ -680,6 +685,95 @@ router.post("/reset-password", passwordResetRateLimiter, resetPasswordValidation
 
 // PROFILE COMPLETION
 router.patch("/complete-profile", optionalAuthenticate, profileValidation, completeProfile);
+
+// Verified secondary contact management (account owner only).
+const contactRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many contact verification requests; please try again later.",
+  },
+});
+const contactNoStore: RequestHandler = (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+};
+const contactAccess = [
+  contactNoStore,
+  authenticate,
+  authorizeRoles(Role.USER, Role.COORDINATOR),
+  contactRateLimiter,
+];
+router.post(
+  "/contact/send-otp",
+  ...contactAccess,
+  [
+    body("type").isIn(["EMAIL", "PHONE"]).withMessage("Invalid contact type"),
+    body("email")
+      .optional()
+      .isString()
+      .bail()
+      .trim()
+      .isEmail()
+      .withMessage("Invalid email address"),
+    body("phoneNumber")
+      .optional()
+      .isString()
+      .bail()
+      .matches(/^(?:\+91|91)?[6-9]\d{9}$/)
+      .withMessage("Invalid Indian phone number"),
+    body("currentPassword")
+      .optional()
+      .isString()
+      .bail()
+      .isLength({ min: 1, max: 256 })
+      .withMessage("Invalid current password"),
+    body("proofType")
+      .optional()
+      .isIn(["EMAIL", "PHONE"])
+      .withMessage("Invalid current contact type"),
+    body().custom(({ type, email, phoneNumber, currentPassword, proofType }) => {
+      if (
+        type === "EMAIL" ? !email || phoneNumber !== undefined : !phoneNumber || email !== undefined
+      )
+        throw new Error("Provide exactly one contact matching the type");
+      if (currentPassword !== undefined && proofType !== undefined)
+        throw new Error("Select either current password or existing contact proof");
+      return true;
+    }),
+    validate,
+  ],
+  sendContactOtp,
+);
+router.post(
+  "/contact/resend-otp",
+  ...contactAccess,
+  [body("requestId").isUUID(4).withMessage("Invalid verification request ID"), validate],
+  resendContactOtp,
+);
+router.post(
+  "/contact/verify-otp",
+  ...contactAccess,
+  [
+    body("requestId").isUUID(4).withMessage("Invalid verification request ID"),
+    body("otp")
+      .isString()
+      .bail()
+      .matches(/^\d{6}$/)
+      .withMessage("OTP must be 6 digits"),
+    body("currentContactOtp")
+      .optional()
+      .isString()
+      .bail()
+      .matches(/^\d{6}$/)
+      .withMessage("Current contact OTP must be 6 digits"),
+    validate,
+  ],
+  verifyContactOtp,
+);
 
 // CURRENT AUTHENTICATED USER
 router.get("/me", authenticate, getCurrentUser);

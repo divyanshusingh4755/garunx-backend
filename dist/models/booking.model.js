@@ -5,6 +5,7 @@ const pendingRescheduleSchema = new Schema({
     previousScheduledAt: {
         type: Date,
     },
+    previousCoordinatorId: { type: Schema.Types.ObjectId, ref: "User" },
     requestedScheduledAt: {
         type: Date,
         required: true,
@@ -640,6 +641,9 @@ const coordinatorSettlementSchema = new Schema({
     },
     creditedAt: Date,
     reversedAt: Date,
+    settledAt: Date,
+    reversalWalletTransactionIds: [Schema.Types.ObjectId],
+    refundApprovedAmount: Number,
 }, { _id: false });
 const bookingSchema = new Schema({
     userId: { type: Schema.Types.ObjectId, ref: "User", index: true },
@@ -786,6 +790,12 @@ const bookingSchema = new Schema({
             default: "PENDING",
         },
         providerOrderId: String,
+        previousProviderOrderIds: { type: [String], default: [] },
+        reconciliationState: { type: String, enum: ["WAITING", "CLOSED", "REVIEW_REQUIRED"] },
+        reconciliationCheckedAt: Date,
+        postPaymentCompletedAt: Date,
+        postPaymentNextAt: Date,
+        nextReconciliationAt: Date,
         providerPaymentId: String,
         paymentSessionId: String,
         paymentMethod: String,
@@ -916,6 +926,8 @@ const bookingSchema = new Schema({
                 enum: ["PENDING", "VERIFIED", "FAILED", "EXPIRED"],
                 default: "PENDING",
             },
+            requestId: String,
+            recipientHash: { type: String, select: false },
             otpHash: {
                 type: String,
                 select: false,
@@ -973,6 +985,8 @@ const bookingSchema = new Schema({
         default: [],
     },
     scheduledAt: Date,
+    lifecycleReview: { reason: String, flaggedAt: Date },
+    lifecycleReviewResumeAt: Date,
     completedAt: Date,
     notes: { type: String, maxlength: 1000 },
     cartSnapshot: Schema.Types.Mixed,
@@ -991,6 +1005,16 @@ const bookingSchema = new Schema({
     },
 }, {
     timestamps: true,
+    optimisticConcurrency: true,
+});
+// Query-based mutations participate in the same version protection as document saves.
+bookingSchema.pre(["updateOne", "updateMany", "findOneAndUpdate"], function () {
+    const update = this.getUpdate();
+    if (update && !Array.isArray(update)) {
+        const change = update;
+        change.$inc = { ...change.$inc, __v: 1 };
+        this.setUpdate(change);
+    }
 });
 bookingSchema.pre("save", async function () {
     if (!this.isNew)
@@ -1027,6 +1051,16 @@ bookingSchema.index({ userId: 1, createdAt: -1 });
 bookingSchema.index({ createdAt: -1 });
 bookingSchema.index({ scheduledAt: 1, status: 1 });
 bookingSchema.index({ "payment.status": 1 });
+bookingSchema.index({
+    "payment.status": 1,
+    "payment.postPaymentCompletedAt": 1,
+    "payment.postPaymentNextAt": 1,
+    "payment.paidAt": 1,
+});
+bookingSchema.index({ status: 1, "lifecycleReview.flaggedAt": 1, scheduledAt: 1 });
+bookingSchema.index({ status: 1, "payment.nextReconciliationAt": 1 });
+bookingSchema.index({ "payment.providerOrderId": 1 });
+bookingSchema.index({ "payment.previousProviderOrderIds": 1 });
 bookingSchema.index({ userId: 1, scheduledAt: 1 });
 bookingSchema.index({ status: 1, paymentExpiresAt: 1 });
 bookingSchema.index({ cartId: 1 }, { unique: true, partialFilterExpression: { isDeleted: false } });

@@ -6,6 +6,7 @@ export type WalletTransactionType =
   | "BOOKING_REFUND"
   | "FAMILY_RESEARCH_REFUND"
   | "COORDINATOR_EARNING"
+  | "COORDINATOR_EARNING_REVERSAL"
   | "WITHDRAWAL"
   | "WITHDRAWAL_REVERSAL"
   | "ADMIN_CREDIT"
@@ -60,6 +61,7 @@ const walletTransactionSchema = new Schema<IWalletTransaction, IWalletTransactio
         "BOOKING_REFUND",
         "FAMILY_RESEARCH_REFUND",
         "COORDINATOR_EARNING",
+        "COORDINATOR_EARNING_REVERSAL",
         "WITHDRAWAL",
         "WITHDRAWAL_REVERSAL",
         "ADMIN_CREDIT",

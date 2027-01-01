@@ -11,7 +11,7 @@ import { CartPricingEngine } from "./cart-pricing.engine.js";
 import { BookingBuilder } from "./booking.builder.js";
 import { Booking } from "../models/booking.model.js";
 import { PackageTierMap } from "../models/packagetiermap.model.js";
-import { CashfreeService } from "./cashfree.service.js";
+import { BookingService } from "./booking.service.js";
 import { buildCartOwnerQuery } from "../utils/getCartOwner.js";
 import { CouponService } from "./coupon.service.js";
 import { SubServiceComponent } from "../models/subservices.model.js";
@@ -1799,41 +1799,41 @@ class CartService {
                 if (!cart) {
                     throw new Error("Cart not found");
                 }
-                // Reuse checkout booking.
-                if (cart.status === "CHECKOUT_PENDING" &&
-                    cart.activeBookingId &&
-                    cart.checkoutExpiresAt &&
-                    cart.checkoutExpiresAt > new Date()) {
-                    const existingBooking = await Booking.findOne({
-                        _id: cart.activeBookingId,
-                        userId,
-                        cartId: cart._id,
-                        isDeleted: false,
-                    }).session(session);
-                    if (existingBooking && existingBooking.payment.status !== "PAID") {
-                        return existingBooking;
-                    }
+                const previousBooking = await Booking.findOne({
+                    cartId: cart._id,
+                    userId,
+                    isDeleted: false,
+                }).session(session);
+                // A checkout with an unresolved provider order must never be released
+                // or replaced by a second checkout, even after the local deadline.
+                if (cart.status === "CHECKOUT_PENDING") {
+                    if (previousBooking &&
+                        cart.activeBookingId?.equals(previousBooking._id) &&
+                        previousBooking.status === "PENDING_PAYMENT" &&
+                        previousBooking.paymentExpiresAt &&
+                        previousBooking.paymentExpiresAt > new Date() &&
+                        previousBooking.payment.reconciliationState !== "REVIEW_REQUIRED")
+                        return previousBooking;
+                    throw new HttpError(409, "Checkout is awaiting payment reconciliation; retry shortly");
                 }
-                if (cart.status === "CHECKOUT_PENDING" &&
-                    (!cart.checkoutExpiresAt || cart.checkoutExpiresAt <= new Date())) {
-                    cart.status = "ACTIVE";
-                    cart.set({
-                        checkoutExpiresAt: undefined,
-                        activeBookingId: undefined,
-                        checkedOutAt: undefined,
-                        convertedToBookingAt: undefined,
-                    });
-                    await cart.save({ session });
-                }
-                if (!cart.scheduledAt) {
-                    throw new Error("Scheduled date not set");
+                if (previousBooking &&
+                    !(previousBooking.status === "EXPIRED" &&
+                        previousBooking.payment.status === "FAILED" &&
+                        previousBooking.payment.reconciliationState === "CLOSED" &&
+                        !(previousBooking.payment.amountPaid ?? 0)))
+                    throw new HttpError(409, "This cart is linked to another booking or requires payment review");
+                if (!cart.scheduledAt || cart.scheduledAt <= new Date()) {
+                    throw new HttpError(409, "Select a future scheduled date and time before checkout");
                 }
                 const validation = await this.validateCart({ userId }, cartId, true, session);
                 if (!validation.isValid) {
                     throw new Error(validation.errors.join(", "));
                 }
                 const expiry = new Date(Date.now() + 30 * 60 * 1000);
-                const lockedCart = await Cart.findOneAndUpdate({ _id: cartId, userId, status: { $in: ["ACTIVE", "SCHEDULED"] } }, { $set: { status: "CHECKOUT_PENDING", checkoutExpiresAt: expiry } }, { new: true, session });
+                const lockedCart = await Cart.findOneAndUpdate({ _id: cartId, userId, status: { $in: ["ACTIVE", "SCHEDULED"] } }, {
+                    $set: { status: "CHECKOUT_PENDING", checkoutExpiresAt: expiry },
+                    $unset: { checkoutRecoveryNextAt: 1 },
+                }, { new: true, session });
                 if (!lockedCart) {
                     throw new Error("Checkout already initiated");
                 }
@@ -1856,59 +1856,55 @@ class CartService {
                     ...(lockedCart.notes ? { notes: lockedCart.notes } : {}),
                     cartSnapshot: lockedCart.toObject(),
                 };
-                const [createdBooking] = await Booking.create([bookingPayload], { session });
-                if (!createdBooking) {
-                    throw new Error("Failed to create booking");
+                // The existing unique cartId index remains intact. Reuse only a
+                // verified unpaid expired booking, keeping its reference and previous
+                // gateway IDs for late webhook detection. Refresh the validated snapshot.
+                let createdBooking;
+                if (previousBooking) {
+                    const previousIds = [...(previousBooking.payment.previousProviderOrderIds ?? [])];
+                    if (previousBooking.payment.providerOrderId &&
+                        !previousIds.includes(previousBooking.payment.providerOrderId))
+                        previousIds.push(previousBooking.payment.providerOrderId);
+                    const attempts = previousBooking.payment.attempts ?? 0;
+                    previousBooking.set({
+                        ...bookingPayload,
+                        payment: {
+                            status: "PENDING",
+                            attempts,
+                            previousProviderOrderIds: previousIds,
+                        },
+                    });
+                    await previousBooking.save({ session });
+                    createdBooking = previousBooking;
+                }
+                else {
+                    const [newBooking] = await Booking.create([bookingPayload], { session });
+                    if (!newBooking)
+                        throw new Error("Failed to create booking");
+                    createdBooking = newBooking;
                 }
                 await Cart.updateOne({ _id: lockedCart._id }, { $set: { activeBookingId: createdBooking._id } }, { session });
                 return createdBooking;
             });
             const finalBooking = result;
-            if (finalBooking.payment.status === "PAID") {
-                return {
-                    bookingId: finalBooking._id,
-                    bookingReference: finalBooking.bookingReference,
-                    totalAmount: finalBooking.pricing.grandTotal,
-                    paymentCompleted: true,
-                };
-            }
-            // Existing Cashfree order can be reused.
-            if (finalBooking.payment.providerOrderId && finalBooking.payment.paymentSessionId) {
-                return {
-                    bookingId: finalBooking._id,
-                    bookingReference: finalBooking.bookingReference,
-                    totalAmount: finalBooking.pricing.grandTotal,
-                    providerOrderId: finalBooking.payment.providerOrderId,
-                    paymentSessionId: finalBooking.payment.paymentSessionId,
-                    reusedPaymentSession: true,
-                };
-            }
-            // Use a separate provider order ID. Do not rely only on bookingReference when retries are possible.
-            const providerOrderId = `${finalBooking.bookingReference}-${Date.now()}`;
-            const cashfreeOrder = await CashfreeService.createOrder({
-                orderId: providerOrderId,
-                amount: finalBooking.pricing.grandTotal,
-                customerName: finalBooking.customerDetails?.name || "Customer",
-                customerEmail: finalBooking.customerDetails?.email || "",
-                customerPhone: finalBooking.customerDetails?.phone || "",
-                userId,
-            });
-            await Booking.updateOne({ _id: finalBooking._id, "payment.status": { $ne: "PAID" } }, {
-                $set: {
-                    "payment.providerOrderId": cashfreeOrder.order_id,
-                    "payment.paymentSessionId": cashfreeOrder.payment_session_id,
-                    "payment.lastAttemptAt": new Date(),
-                    "payment.status": "PENDING",
-                },
-                $inc: { "payment.attempts": 1 },
-            });
-            return {
+            const payment = await BookingService.ensureCheckoutPaymentOrder(finalBooking._id.toString(), userId);
+            const base = {
                 bookingId: finalBooking._id,
                 bookingReference: finalBooking.bookingReference,
                 totalAmount: finalBooking.pricing.grandTotal,
-                providerOrderId: cashfreeOrder.order_id,
-                paymentSessionId: cashfreeOrder.payment_session_id,
-                reusedPaymentSession: false,
+            };
+            if ("paymentCompleted" in payment && payment.paymentCompleted)
+                return {
+                    ...base,
+                    paymentCompleted: true,
+                    providerOrderId: undefined,
+                    paymentSessionId: undefined,
+                };
+            return {
+                ...base,
+                providerOrderId: payment.orderId,
+                paymentSessionId: payment.paymentSessionId,
+                reusedPaymentSession: payment.reusedPaymentSession,
             };
         }
         finally {
@@ -1929,11 +1925,7 @@ class CartService {
         return true;
     }
     static async expireCheckoutPendingCarts() {
-        const now = new Date();
-        await Cart.updateMany({ status: "CHECKOUT_PENDING", checkoutExpiresAt: { $lte: now } }, {
-            $set: { status: "ACTIVE" },
-            $unset: { checkoutExpiresAt: 1, activeBookingId: 1 },
-        });
+        return this.expirePendingCheckouts();
     }
     static async mergeGuestCartToUser(guestId, userId) {
         const session = await mongoose.startSession();
@@ -2022,42 +2014,123 @@ class CartService {
         const result = await this.recalculateCart(owner, cartId, { persist: true });
         return result.cart;
     }
+    // Checkout cleanup must not race payment confirmation. Only orphan carts
+    // and provider-verified closed unpaid bookings may return to ACTIVE.
+    static async releaseExpiredCheckout(cartId) {
+        const session = await mongoose.startSession();
+        let outcome = "SKIPPED";
+        try {
+            await session.withTransaction(async () => {
+                outcome = "SKIPPED";
+                const cart = await Cart.findOne({
+                    _id: cartId,
+                    status: "CHECKOUT_PENDING",
+                    $or: [
+                        { checkoutExpiresAt: { $lte: new Date() } },
+                        { checkoutExpiresAt: { $exists: false } },
+                    ],
+                }).session(session);
+                if (!cart)
+                    return;
+                const booking = await Booking.findOne({ cartId: cart._id, isDeleted: false }).session(session);
+                if (cart.activeBookingId &&
+                    (!booking || String(cart.activeBookingId) !== String(booking._id))) {
+                    await Cart.updateOne({ _id: cart._id, status: "CHECKOUT_PENDING" }, { $set: { checkoutRecoveryNextAt: new Date(Date.now() + 5 * 60_000) } }, { session });
+                    outcome = "DEFERRED";
+                    return;
+                }
+                if (booking && ["PAID", "PARTIAL_REFUND", "REFUNDED"].includes(booking.payment.status)) {
+                    await Cart.updateOne({ _id: cart._id, status: "CHECKOUT_PENDING" }, {
+                        $set: {
+                            status: "CHECKED_OUT",
+                            activeBookingId: booking._id,
+                            checkedOutAt: booking.payment.paidAt ?? new Date(),
+                        },
+                        $unset: { checkoutExpiresAt: 1, checkoutRecoveryNextAt: 1 },
+                    }, { session });
+                    outcome = "REPAIRED";
+                    return;
+                }
+                if (booking &&
+                    (!["EXPIRED", "CANCELLED"].includes(booking.status) ||
+                        booking.payment.reconciliationState !== "CLOSED" ||
+                        (booking.payment.amountPaid ?? 0) > 0)) {
+                    await Cart.updateOne({ _id: cart._id, status: "CHECKOUT_PENDING" }, { $set: { checkoutRecoveryNextAt: new Date(Date.now() + 5 * 60_000) } }, { session });
+                    outcome = "DEFERRED";
+                    return;
+                }
+                await Cart.updateOne({ _id: cart._id, status: "CHECKOUT_PENDING" }, {
+                    $set: { status: "ACTIVE" },
+                    $unset: {
+                        activeBookingId: 1,
+                        checkoutExpiresAt: 1,
+                        checkedOutAt: 1,
+                        convertedToBookingAt: 1,
+                        checkoutRecoveryNextAt: 1,
+                    },
+                }, { session });
+                outcome = "RELEASED";
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+        return outcome;
+    }
     static async reopenCart(owner, cartId) {
-        if (!mongoose.Types.ObjectId.isValid(cartId)) {
+        if (!mongoose.Types.ObjectId.isValid(cartId))
             throw new Error("Invalid cartId");
-        }
         const cart = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
-        if (!cart) {
+        if (!cart)
             throw new Error("Cart not found");
-        }
-        if (cart.status !== "CHECKOUT_PENDING") {
+        if (cart.status !== "CHECKOUT_PENDING")
             throw new Error("Only checkout pending carts can be reopened.");
-        }
-        if (cart.checkoutExpiresAt && cart.checkoutExpiresAt > new Date()) {
+        if (cart.checkoutExpiresAt && cart.checkoutExpiresAt > new Date())
             throw new Error("Checkout is still active and cannot be reopened yet");
-        }
-        cart.status = "ACTIVE";
-        cart.set({
-            checkedOutAt: undefined,
-            checkoutExpiresAt: undefined,
-            convertedToBookingAt: undefined,
-            activeBookingId: undefined,
-        });
-        await cart.save();
-        return cart;
+        await this.releaseExpiredCheckout(cartId);
+        const refreshed = await Cart.findOne({ _id: cartId, ...buildCartOwnerQuery(owner) });
+        if (!refreshed || refreshed.status !== "ACTIVE")
+            throw new HttpError(409, "Checkout is awaiting payment reconciliation; retry shortly");
+        return refreshed;
     }
     static async expirePendingCheckouts() {
-        const now = new Date();
-        const result = await Cart.updateMany({ status: "CHECKOUT_PENDING", checkoutExpiresAt: { $lte: now } }, {
-            $set: { status: "ACTIVE" },
-            $unset: {
-                checkoutExpiresAt: 1,
-                activeBookingId: 1,
-                checkedOutAt: 1,
-                convertedToBookingAt: 1,
-            },
-        });
-        return { matched: result.matchedCount, modified: result.modifiedCount };
+        const carts = await Cart.find({
+            status: "CHECKOUT_PENDING",
+            $and: [
+                {
+                    $or: [
+                        { checkoutExpiresAt: { $lte: new Date() } },
+                        { checkoutExpiresAt: { $exists: false } },
+                    ],
+                },
+                {
+                    $or: [
+                        { checkoutRecoveryNextAt: { $lte: new Date() } },
+                        { checkoutRecoveryNextAt: { $exists: false } },
+                    ],
+                },
+            ],
+        })
+            .sort({ checkoutRecoveryNextAt: 1, checkoutExpiresAt: 1, _id: 1 })
+            .limit(100)
+            .select("_id")
+            .lean();
+        const result = { matched: carts.length, modified: 0, repaired: 0, deferred: 0, failed: 0 };
+        for (const cart of carts) {
+            try {
+                const outcome = await this.releaseExpiredCheckout(cart._id.toString());
+                if (outcome === "RELEASED")
+                    result.modified++;
+                if (outcome === "REPAIRED")
+                    result.repaired++;
+                if (outcome === "DEFERRED")
+                    result.deferred++;
+            }
+            catch {
+                result.failed++;
+            }
+        }
+        return result;
     }
     static async exportCartsToCsv(cartIds) {
         if (!Array.isArray(cartIds) || cartIds.length === 0) {

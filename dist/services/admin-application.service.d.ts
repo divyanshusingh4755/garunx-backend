@@ -7,7 +7,7 @@ export declare class AdminApplicationService {
         password: string;
     }): Promise<{
         applicationId: string;
-        status: "PENDING" | "REJECTED" | "APPROVED";
+        status: "PENDING" | "APPROVED" | "REJECTED";
     }>;
     static list(status?: string, options?: {
         page?: number;
@@ -26,7 +26,7 @@ export declare class AdminApplicationService {
     }>;
     static decide(applicationId: string, adminId: string, decision: "APPROVED" | "REJECTED"): Promise<{
         applicationId: string;
-        status: "REJECTED" | "APPROVED";
+        status: "APPROVED" | "REJECTED";
         adminId: string | null;
     }>;
 }

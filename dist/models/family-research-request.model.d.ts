@@ -7,6 +7,11 @@ export interface IFamilyResearchPayment {
     status: FamilyResearchPaymentStatus;
     provider: "CASHFREE";
     orderId?: string | null;
+    previousOrderIds?: string[];
+    orderVersion?: number;
+    reconciliationState?: "WAITING" | "CLOSED" | "REVIEW_REQUIRED";
+    nextReconciliationAt?: Date;
+    reconciliationCheckedAt?: Date;
     providerPaymentId?: string | null;
     paymentSessionId?: string | null;
     paymentMethod?: string | null;

@@ -5,7 +5,7 @@ import { FamilyMember } from "../models/family-member.model.js";
 import { User } from "../models/user.model.js";
 import { Role } from "../types/rbac.js";
 import { accessCodePolicy, familyTreeEmailContent } from "../utils/familyTreeEmail.js";
-import { notificationEmailQueue } from "../queues/notification-email.queue.js";
+import { persistExternalEmail } from "./external-notification-delivery.service.js";
 import { EmailService } from "../utils/sendEmail.js";
 
 const activeUser = { role: Role.USER, isActive: true, isOtpVerified: true };
@@ -48,9 +48,7 @@ export async function findInvitationRecipient(request: AccessRequest) {
   // Match only explicitly supplied contacts; when both exist require the same account.
   if (!request.invitedEmail && !request.invitedPhoneNumber) return null;
   const contact = {
-    ...(request.invitedEmail
-      ? { email: request.invitedEmail, isEmailVerified: { $ne: false } }
-      : {}),
+    ...(request.invitedEmail ? { email: request.invitedEmail, isEmailVerified: true } : {}),
     ...(request.invitedPhoneNumber
       ? { phoneNumber: request.invitedPhoneNumber, verifiedPhoneNumber: request.invitedPhoneNumber }
       : {}),
@@ -72,18 +70,17 @@ export async function accessRecipient(
     .lean();
 }
 
-export async function isFamilyTreeEmailEligible(
+async function isFamilyTreeNotificationEligible(
   code: string,
   referenceId: string | undefined,
   recipientId: string,
-  email: string,
   role: Role,
+  email?: string,
 ) {
   if (role !== Role.USER || !referenceId || !Types.ObjectId.isValid(referenceId)) return false;
   const recipient = await User.exists({
     _id: recipientId,
-    email,
-    isEmailVerified: { $ne: false },
+    ...(email !== undefined && { email, isEmailVerified: true }),
     ...activeUser,
   });
   if (!recipient) return false;
@@ -101,7 +98,28 @@ export async function isFamilyTreeEmailEligible(
   const request = await loadAccessRequest(referenceId);
   if (!request || !(await currentAccessState(request, policy.type, policy.status))) return false;
   const current = await accessRecipient(request, policy.target);
-  return current?._id.toString() === recipientId && current.email === email;
+  return (
+    current?._id.toString() === recipientId && (email === undefined || current.email === email)
+  );
+}
+
+export function isFamilyTreeEmailEligible(
+  code: string,
+  referenceId: string | undefined,
+  recipientId: string,
+  email: string,
+  role: Role,
+) {
+  return isFamilyTreeNotificationEligible(code, referenceId, recipientId, role, email);
+}
+
+export function isFamilyTreePushEligible(
+  code: string,
+  referenceId: string | undefined,
+  recipientId: string,
+  role: Role,
+) {
+  return isFamilyTreeNotificationEligible(code, referenceId, recipientId, role);
 }
 
 // Only unmatched external addresses; existing inactive/unverified accounts are never bypassed.
@@ -134,15 +152,11 @@ export async function queueExternalInvitation(request: AccessRequest) {
   const to = await externalAddress(request);
   if (!to) return;
   const requestId = request._id.toString();
-  await notificationEmailQueue.add(
-    "family-tree-invitation-email",
-    {
-      kind: "family-tree-invitation",
-      requestId,
-      recipientHash: digest(to),
-    },
-    { jobId: "family-invite-" + requestId },
-  );
+  await persistExternalEmail("family-invite-" + requestId, requestId, {
+    kind: "family-tree-invitation",
+    requestId,
+    recipientHash: digest(to),
+  });
 }
 export async function deliverExternalInvitation(data: {
   requestId: string;

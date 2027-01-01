@@ -28,14 +28,21 @@ export class AdminApplicationService {
             throw new Error("Application already pending");
         }
         const passwordHash = await bcrypt.hash(input.password, 10);
-        const application = await AdminApplication.create({
-            fullName: input.fullName.trim(),
-            email,
-            ...(phoneNumber && { phoneNumber }),
-            passwordHash,
-            status: "PENDING",
+        const application = await mongoose.connection.transaction(async (session) => {
+            const [record] = await AdminApplication.create([
+                {
+                    fullName: input.fullName.trim(),
+                    email,
+                    ...(phoneNumber && { phoneNumber }),
+                    passwordHash,
+                    status: "PENDING",
+                },
+            ], { session });
+            if (!record)
+                throw new Error("Application creation failed");
+            await AccountEmailService.applicationEmail(String(record._id), "submitted", session);
+            return record;
         });
-        await AccountEmailService.applicationEmail(application._id.toString(), "submitted");
         await AccountEmailService.notifyAdmins("admin.create", "AUTH_ADMIN_APPLICATION_PENDING", application._id.toString());
         return {
             applicationId: application._id.toString(),
@@ -170,8 +177,8 @@ export class AdminApplicationService {
             // No longer retain the application password hash.
             application.passwordHash = undefined;
             await application.save({ session });
+            await AccountEmailService.applicationEmail(application._id.toString(), decision === "APPROVED" ? "approved" : "rejected", session);
             await session.commitTransaction();
-            await AccountEmailService.applicationEmail(application._id.toString(), decision === "APPROVED" ? "approved" : "rejected");
             if (createdAdminId) {
                 try {
                     await RedisCacheService.deleteByPattern(CacheKeys.userListPattern());

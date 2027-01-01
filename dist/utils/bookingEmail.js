@@ -1,6 +1,7 @@
 // Email-only helpers. No financial state is changed here.
 export const BOOKING_EMAIL_CODES = new Set([
     "BOOKING_CONFIRMED",
+    "BOOKING_LIFECYCLE",
     "BOOKING_ASSIGNMENT_REQUESTED",
     "BOOKING_ASSIGNED",
     "BOOKING_RESCHEDULED",
@@ -12,12 +13,25 @@ export const BOOKING_EMAIL_CODES = new Set([
     "PAYMENT_FAILED",
     "PAYMENT_REFUNDED",
     "BOOKING_24_HOUR_REMINDER",
+    "BOOKING_2_HOUR_REMINDER",
+    "COORDINATOR_BOOKING_2_HOUR_REMINDER",
+    "BOOKING_REVIEW_REQUIRED",
     "PAYMENT_EXPIRY_REMINDER",
     "COORDINATOR_BOOKING_24_HOUR_REMINDER",
     "COORDINATOR_BOOKING_ASSIGNED",
 ]);
+export const BOOKING_REMINDER_URGENT_MS = 2 * 60 * 60_000;
+export const BOOKING_REMINDER_MAX_MS = 24 * 60 * 60_000;
+export const PAYMENT_EXPIRY_REMINDER_MS = 30 * 60_000;
+/** Non-overlapping windows, shared by cron generation and delivery. */
+export function bookingReminderHours(scheduledAt, now = Date.now()) {
+    const remaining = scheduledAt.getTime() - now;
+    if (!(remaining > 0 && remaining <= BOOKING_REMINDER_MAX_MS))
+        return undefined;
+    return remaining <= BOOKING_REMINDER_URGENT_MS ? 2 : 24;
+}
 const activeStatuses = ["CONFIRMED", "ASSIGNED", "ASSIGNMENT_PENDING"];
-export function isCurrentBeneficiaryEvent(event, status, scheduledAt, expectedTime, now = Date.now()) {
+export function isCurrentBeneficiaryEvent(event, status, scheduledAt, expectedTime, now = Date.now(), reminderHours) {
     switch (event) {
         case "cancelled":
             return status === "CANCELLED";
@@ -25,11 +39,16 @@ export function isCurrentBeneficiaryEvent(event, status, scheduledAt, expectedTi
             return status === "COMPLETED";
         case "confirmed":
         case "rescheduled":
-        case "reminder":
             return (activeStatuses.includes(status) &&
                 (expectedTime === undefined
                     ? !scheduledAt
                     : scheduledAt?.getTime() === expectedTime && expectedTime > now));
+        case "reminder":
+            return (activeStatuses.includes(status) &&
+                !!scheduledAt &&
+                expectedTime === scheduledAt.getTime() &&
+                reminderHours !== undefined &&
+                bookingReminderHours(scheduledAt, now) === reminderHours);
     }
 }
 export function formatBookingDate(date) {
@@ -43,8 +62,18 @@ export function isCurrentReminder(code, status, paymentStatus, date, expectedTim
     if (!date || date.getTime() !== expectedTime || expectedTime <= now)
         return false;
     if (code === "PAYMENT_EXPIRY_REMINDER")
-        return status === "PENDING_PAYMENT" && paymentStatus === "PENDING";
-    return ["CONFIRMED", "ASSIGNED"].includes(status);
+        return (status === "PENDING_PAYMENT" &&
+            paymentStatus === "PENDING" &&
+            expectedTime - now <= PAYMENT_EXPIRY_REMINDER_MS);
+    const hours = code.endsWith("_24_HOUR_REMINDER")
+        ? 24
+        : code.endsWith("_2_HOUR_REMINDER")
+            ? 2
+            : undefined;
+    return (hours !== undefined &&
+        bookingReminderHours(date, now) === hours &&
+        paymentStatus === "PAID" &&
+        activeStatuses.includes(status));
 }
 export function receiptParagraphs(reference, payment) {
     if (!["PAID", "PARTIAL_REFUND", "REFUNDED"].includes(payment.status) ||

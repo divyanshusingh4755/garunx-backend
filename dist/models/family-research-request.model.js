@@ -19,6 +19,11 @@ const paymentSchema = new Schema({
         trim: true,
         default: null,
     },
+    previousOrderIds: { type: [String], default: [] },
+    orderVersion: { type: Number, default: 1 },
+    reconciliationState: { type: String, enum: ["WAITING", "CLOSED", "REVIEW_REQUIRED"] },
+    nextReconciliationAt: Date,
+    reconciliationCheckedAt: Date,
     providerPaymentId: {
         type: String,
         trim: true,
@@ -274,5 +279,7 @@ familyResearchRequestSchema.index({
         },
     },
 });
+familyResearchRequestSchema.index({ "payment.nextReconciliationAt": 1, "payment.orderId": 1 });
+familyResearchRequestSchema.index({ "payment.previousOrderIds": 1 });
 export const FamilyResearchRequest = model("FamilyResearchRequest", familyResearchRequestSchema);
 //# sourceMappingURL=family-research-request.model.js.map

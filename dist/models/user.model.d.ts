@@ -22,6 +22,7 @@ export interface ICoordinatorProfile {
     approvalRejectionReason?: string | null;
     availabilityStatus: AvailabilityStatus;
     maxDailyBookings: number;
+    bookingScheduleVersion?: number;
     autoAssignmentEnabled: boolean;
     lastAvailabilityChangedAt?: Date;
     unavailableDates: Date[];

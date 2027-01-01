@@ -1,7 +1,13 @@
 import { model, Schema, type Document, type Model } from "mongoose";
 import { DOMAIN_EVENTS, type DomainEventType } from "../events/domain-events.js";
 
-export const OUTBOX_EVENT_STATUSES = ["PENDING", "PROCESSING", "PROCESSED", "FAILED"] as const;
+export const OUTBOX_EVENT_STATUSES = [
+  "PENDING",
+  "PROCESSING",
+  "PROCESSED",
+  "FAILED",
+  "DEAD_LETTER",
+] as const;
 export type OutboxEventStatus = (typeof OUTBOX_EVENT_STATUSES)[number];
 
 export interface IOutboxEvent extends Document {

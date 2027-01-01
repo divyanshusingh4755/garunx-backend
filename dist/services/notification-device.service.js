@@ -1,3 +1,4 @@
+import { User } from "../models/user.model.js";
 import { Types } from "mongoose";
 import { firebaseMessaging } from "../config/firebase.js";
 import { NotificationDevice } from "../models/notification-device.model.js";
@@ -36,41 +37,57 @@ export class NotificationDeviceService {
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
+        if (!(await User.exists({ _id: userId, isActive: true })))
+            return { attempted: 0, successCount: 0, failureCount: 0, deactivatedCount: 0 };
         const devices = await NotificationDevice.find({ userId, isActive: true }).select("_id token");
         if (!devices.length) {
             return { attempted: 0, successCount: 0, failureCount: 0, deactivatedCount: 0 };
         }
-        const tokens = devices.map((device) => device.token);
-        const response = await firebaseMessaging.sendEachForMulticast({
-            tokens,
-            notification: { title, body: message },
-            ...(data && { data }),
-        });
-        const invalidDeviceIds = [];
-        response.responses.forEach((item, index) => {
-            if (item.success) {
-                return;
-            }
-            const code = item.error?.code;
-            if (code === "messaging/registration-token-not-registered" ||
-                code === "messaging/invalid-registration-token") {
-                const device = devices[index];
-                if (device) {
-                    invalidDeviceIds.push(device._id);
+        let successCount = 0, failureCount = 0, deactivatedCount = 0;
+        // FCM limits multicast to 500 registration tokens; recheck ownership before each chunk.
+        for (let i = 0; i < devices.length; i += 500) {
+            const chunk = devices.slice(i, i + 500);
+            const current = await NotificationDevice.find({
+                _id: { $in: chunk.map((d) => d._id) },
+                userId,
+                isActive: true,
+            }).select("_id token");
+            if (!current.length)
+                continue;
+            try {
+                const response = await firebaseMessaging.sendEachForMulticast({
+                    tokens: current.map((d) => d.token),
+                    notification: { title, body: message },
+                    ...(data && { data }),
+                });
+                successCount += response.successCount;
+                failureCount += response.failureCount;
+                for (const [index, item] of response.responses.entries()) {
+                    if (item.success ||
+                        ![
+                            "messaging/registration-token-not-registered",
+                            "messaging/invalid-registration-token",
+                        ].includes(item.error?.code ?? ""))
+                        continue;
+                    const device = current[index];
+                    if (!device)
+                        continue;
+                    // A token may have been reassigned since send; never deactivate another user's registration.
+                    try {
+                        const result = await NotificationDevice.updateOne({ _id: device._id, userId, token: device.token, isActive: true }, { $set: { isActive: false, lastUsedAt: new Date() } });
+                        deactivatedCount += result.modifiedCount;
+                    }
+                    catch {
+                        console.error("[FCM] Invalid token cleanup failed");
+                    }
                 }
             }
-        });
-        let deactivatedCount = 0;
-        if (invalidDeviceIds.length > 0) {
-            const result = await NotificationDevice.updateMany({ _id: { $in: invalidDeviceIds } }, { $set: { isActive: false, lastUsedAt: new Date() } });
-            deactivatedCount = result.modifiedCount;
+            catch {
+                // If a later batch fails, retain partial success; do not replay the already successful batch.
+                failureCount += current.length;
+            }
         }
-        return {
-            attempted: tokens.length,
-            successCount: response.successCount,
-            failureCount: response.failureCount,
-            deactivatedCount,
-        };
+        return { attempted: successCount + failureCount, successCount, failureCount, deactivatedCount };
     }
 }
 //# sourceMappingURL=notification-device.service.js.map

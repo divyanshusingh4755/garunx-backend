@@ -86,6 +86,7 @@ export interface ICart extends Document {
     updatedAt: Date;
     checkedOutAt?: Date;
     checkoutExpiresAt?: Date;
+    checkoutRecoveryNextAt?: Date;
     convertedToBookingAt?: Date;
 }
 export declare const Cart: Model<ICart>;

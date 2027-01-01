@@ -19,7 +19,6 @@ declare class AuthService {
         success: boolean;
         message: string;
     }>;
-    private static registrationOtpTestMode;
     private static invalidateUserCache;
     private static sendAuthNotificationSafely;
     private static generateUserSession;
@@ -46,9 +45,55 @@ declare class AuthService {
         isNewUser: boolean;
     } | {
         isNewUser: boolean;
-        user: IUser & Required<{
+        user: {
+            isEmailVerified: boolean;
+            isPhoneVerified: boolean;
+            isContactFullyVerified: boolean;
+            phoneNumber?: string;
+            email?: string;
+            googleSubject?: string;
+            password?: string;
+            role: Role;
+            rbacRoles: Types.ObjectId[];
+            otpAttempts?: number;
+            resetOtpAttempts?: number;
+            otp?: string | null;
+            otpExpiresAt?: Date | null;
+            isOtpVerified: boolean;
+            isActive: boolean;
+            fullName?: string;
+            dob?: Date;
+            gender?: Gender;
+            profileImage?: string | null;
+            isComplete: boolean;
+            isResetVerified: boolean;
+            referralCode?: string;
+            referredBy?: Types.ObjectId | null;
+            resetPasswordToken?: string | null;
+            resetPasswordExpires?: Date | null;
+            savedLocations: string[];
+            documentVerification: import("../models/user.model.js").IDocumentVerification;
+            bankDocumentVerification: import("../models/user.model.js").IBankDocumentVerification;
+            caste?: Caste;
+            gotra?: Gotra;
+            isDocumentVerified: boolean;
+            isBankDocumentVerified: boolean;
+            userReference: string;
+            ratingSummary?: import("../models/user.model.js").IRatingSummary;
+            coordinatorProfile?: import("../models/user.model.js").ICoordinatorProfile;
+            verifiedPhoneNumber?: string | null;
+            createdAt: Date;
+            updatedAt: Date;
             _id: Types.ObjectId;
-        }> & {
+            $locals: Record<string, unknown>;
+            $op: "save" | "validate" | "remove" | null;
+            $where: Record<string, unknown>;
+            baseModelName?: string;
+            collection: mongoose.Collection;
+            db: mongoose.Connection;
+            errors?: mongoose.Error.ValidationError;
+            isNew: boolean;
+            schema: mongoose.Schema;
             __v: number;
         };
         accessToken: string;
@@ -80,6 +125,10 @@ declare class AuthService {
     static forgotPassword(email: string, role: Role): Promise<{
         success: boolean;
         message: string;
+    } | {
+        message: string;
+        testOtp: string;
+        success: boolean;
     }>;
     static resetPassword(userId: string, newPassword: string, resetToken: string): Promise<{
         success: boolean;
@@ -120,6 +169,15 @@ declare class AuthService {
         id: string;
     }>;
     static completeProfile(userId: string, fullName: string, dob?: Date, gender?: Gender, referralCode?: string, password?: string, profileImage?: string, userAgent?: string, ip?: string, email?: string, phoneNumber?: string, caste?: Caste, gotra?: Gotra, registrationToken?: string, authenticatedUserId?: string): Promise<{
+        pendingContact?: {
+            type: "EMAIL";
+            email: string;
+            phoneNumber?: never;
+        } | {
+            type: "PHONE";
+            phoneNumber: string;
+            email?: never;
+        };
         user: IUser;
         accessToken: string;
         refreshToken: string;
@@ -157,9 +215,55 @@ declare class AuthService {
     }> & {
         __v: number;
     }) | null>;
-    static getCurrentUser(userId: string): Promise<IUser & Required<{
+    static getCurrentUser(userId: string): Promise<{
+        isEmailVerified: boolean;
+        isPhoneVerified: boolean;
+        isContactFullyVerified: boolean;
+        phoneNumber?: string;
+        email?: string;
+        googleSubject?: string;
+        password?: string;
+        role: Role;
+        rbacRoles: Types.ObjectId[];
+        otpAttempts?: number;
+        resetOtpAttempts?: number;
+        otp?: string | null;
+        otpExpiresAt?: Date | null;
+        isOtpVerified: boolean;
+        isActive: boolean;
+        fullName?: string;
+        dob?: Date;
+        gender?: Gender;
+        profileImage?: string | null;
+        isComplete: boolean;
+        isResetVerified: boolean;
+        referralCode?: string;
+        referredBy?: Types.ObjectId | null;
+        resetPasswordToken?: string | null;
+        resetPasswordExpires?: Date | null;
+        savedLocations: string[];
+        documentVerification: import("../models/user.model.js").IDocumentVerification;
+        bankDocumentVerification: import("../models/user.model.js").IBankDocumentVerification;
+        caste?: Caste;
+        gotra?: Gotra;
+        isDocumentVerified: boolean;
+        isBankDocumentVerified: boolean;
+        userReference: string;
+        ratingSummary?: import("../models/user.model.js").IRatingSummary;
+        coordinatorProfile?: import("../models/user.model.js").ICoordinatorProfile;
+        verifiedPhoneNumber?: string | null;
+        createdAt: Date;
+        updatedAt: Date;
         _id: Types.ObjectId;
-    }> & {
+        $locals: Record<string, unknown>;
+        $op: "save" | "validate" | "remove" | null;
+        $where: Record<string, unknown>;
+        baseModelName?: string;
+        collection: mongoose.Collection;
+        db: mongoose.Connection;
+        errors?: mongoose.Error.ValidationError;
+        isNew: boolean;
+        schema: mongoose.Schema;
         __v: number;
     }>;
     static updateCoordinatorApproval(coordinatorId: string, status: ApprovalStatus, rejectionReason?: string): Promise<(IUser & Required<{

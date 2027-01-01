@@ -1,3 +1,4 @@
+import { getBookingFinancials } from "./dashboard-booking-finance.service.js";
 import { Booking } from "../models/booking.model.js";
 const BOOKING_STATUSES = [
     "PENDING_PAYMENT",
@@ -136,7 +137,15 @@ export class DashboardBookingService {
         const completed = getBookingCount("COMPLETED");
         const cancelled = getBookingCount("CANCELLED");
         const expired = getBookingCount("EXPIRED");
+        // The date range is a booking-created cohort, NOT a cashflow ledger.
+        const financials = await getBookingFinancials({
+            from: firstBucket.fromDate,
+            to: lastBucket.toDate,
+        })
+            .then((data) => ({ status: "success", data }))
+            .catch(() => ({ status: "error", message: "Booking financials unavailable" }));
         return {
+            financials,
             period: {
                 fromDate: firstBucket.fromDate.toISOString(),
                 toDate: lastBucket.toDate.toISOString(),

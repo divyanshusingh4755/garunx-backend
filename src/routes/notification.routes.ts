@@ -1,3 +1,12 @@
+import { OutboxEvent } from "../models/outbox-event.model.js";
+import { Notification } from "../models/notification.model.js";
+import { notificationEmailQueue } from "../queues/notification-email.queue.js";
+import { notificationPushQueue } from "../queues/notification-push.queue.js";
+import { notificationChatPushQueue } from "../queues/notification-chat-push.queue.js";
+import {
+  auditNotificationTemplates,
+  seedMissingNotificationTemplates,
+} from "../services/notification-template-catalogue.service.js";
 import { auditAdmin } from "../middleware/admin-audit.js";
 import {
   getEmailLogs,
@@ -8,7 +17,7 @@ import {
 } from "../controllers/email-monitoring.controller.js";
 import { EMAIL_LOG_STATUSES, EMAIL_LOG_KINDS } from "../utils/emailAuditPolicy.js";
 import { queueCouponPromotion } from "../controllers/promotion-campaign.controller.js";
-import { Router } from "express";
+import { Router, type Request, type Response, type NextFunction } from "express";
 import { body, param, query } from "express-validator";
 import {
   getMyNotifications,
@@ -600,6 +609,129 @@ router.post(
   auditAdmin("admin.notification.verify_email_smtp", "notification"),
 
   verifyEmailSMTP,
+);
+
+// Phase 6C diagnostics expose counts and safe identifiers, never message bodies, tokens or outbox payloads.
+router.get(
+  "/admin/delivery-health",
+  ...emailMonitorAccess,
+  requirePermission("notifications.email_health_read"),
+  async (_req, res, next) => {
+    try {
+      const states = ["waiting", "active", "delayed", "failed", "completed"] as const;
+      const [email, push, chat, persisted, outbox] = await Promise.all([
+        notificationEmailQueue.getJobCounts(...states),
+        notificationPushQueue.getJobCounts(...states),
+        notificationChatPushQueue.getJobCounts(...states),
+        Notification.aggregate([
+          {
+            $group: {
+              _id: { email: "$emailDelivery.status", push: "$pushDelivery.status" },
+              count: { $sum: 1 },
+            },
+          },
+        ]),
+        OutboxEvent.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
+      ]);
+      res
+        .set("Cache-Control", "no-store")
+        .json({ success: true, data: { email, push, chat, persisted, outbox } });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+router.get(
+  "/admin/outbox/dead-letter",
+  ...emailMonitorAccess,
+  requirePermission("notifications.email_logs_read"),
+  ...emailMonitorPagination,
+  validate,
+  async (req, res, next) => {
+    try {
+      const page = Number(req.query.page ?? 1),
+        limit = Number(req.query.limit ?? 20);
+      const filter = { status: "DEAD_LETTER" as const };
+      const [items, total] = await Promise.all([
+        OutboxEvent.find(filter)
+          .select(
+            "_id eventType aggregateType aggregateId status attempts error lastAttemptAt createdAt updatedAt",
+          )
+          .sort({ updatedAt: -1, _id: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .lean(),
+        OutboxEvent.countDocuments(filter),
+      ]);
+      res
+        .set("Cache-Control", "no-store")
+        .json({ success: true, data: { items, total, page, limit } });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+router.post(
+  "/admin/outbox/:id/retry",
+  ...emailMonitorAccess,
+  // An event can fan out across several channels; require both retry permissions.
+  requirePermission("notifications.email_retry"),
+  requirePermission("notifications.push_retry"),
+  auditAdmin("admin.notification.retry_dead_letter", "notification", "id"),
+  notificationIdValidation,
+  body("confirm")
+    .custom((value) => value === true)
+    .withMessage("Explicit confirmation required (confirm=true)"),
+  validate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = req.params.id;
+      if (typeof id !== "string")
+        return void res.status(400).json({ success: false, message: "Invalid event ID" });
+      const result = await OutboxEvent.findOneAndUpdate(
+        { _id: id, status: "DEAD_LETTER" },
+        {
+          $set: { status: "PENDING", attempts: 0 },
+          $unset: { error: "", nextRetryAt: "", lockedAt: "", lockedBy: "" },
+        },
+        { new: true },
+      )
+        .select("_id eventType status attempts")
+        .lean();
+      if (!result)
+        return void res.status(409).json({ success: false, message: "Event is not dead-lettered" });
+      res.json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+router.get(
+  "/admin/template-audit",
+  ...emailMonitorAccess,
+  requirePermission("notifications.manage_templates"),
+  async (_req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "no-store")
+        .json({ success: true, data: await auditNotificationTemplates() });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+router.post(
+  "/admin/template-audit/seed-missing",
+  ...emailMonitorAccess,
+  requirePermission("notifications.manage_templates"),
+  auditAdmin("admin.notification.seed_missing_templates", "notification"),
+  async (_req, res, next) => {
+    try {
+      res.json({ success: true, data: await seedMissingNotificationTemplates() });
+    } catch (error) {
+      next(error);
+    }
+  },
 );
 
 // Admin Routes - Specific Notification Actions

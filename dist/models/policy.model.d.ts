@@ -9,6 +9,10 @@ export interface IContent extends Document {
     content: string;
     isActive: boolean;
     publishedAt?: Date;
+    reviewedAt?: Date;
+    reviewedBy?: string;
+    publishedBy?: string;
+    archivedAt?: Date;
     createdAt: Date;
     updatedAt: Date;
 }

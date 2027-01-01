@@ -32,11 +32,14 @@ const contentSchema = new Schema({
         default: false,
         index: true,
     },
-    publishedAt: {
-        type: Date,
-    },
+    publishedAt: { type: Date },
+    reviewedAt: { type: Date },
+    reviewedBy: { type: String },
+    publishedBy: { type: String },
+    archivedAt: { type: Date },
 }, {
     timestamps: true,
+    optimisticConcurrency: true,
 });
 contentSchema.pre("validate", function () {
     if (this.isActive && !this.publishedAt) {

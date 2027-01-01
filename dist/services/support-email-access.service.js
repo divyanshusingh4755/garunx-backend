@@ -38,7 +38,14 @@ export async function authorizedSupportEmail(code, referenceId, recipientId, rol
             return null;
     }
     else if (![Role.USER, Role.COORDINATOR].includes(role) ||
-        !(await User.exists({ _id: recipientId, role, email, isActive: true, isOtpVerified: true })))
+        !(await User.exists({
+            _id: recipientId,
+            role,
+            email,
+            isActive: true,
+            isOtpVerified: true,
+            isEmailVerified: true,
+        })))
         return null;
     if (code.startsWith("QUERY_")) {
         const query = await loadSupportQuery(referenceId);

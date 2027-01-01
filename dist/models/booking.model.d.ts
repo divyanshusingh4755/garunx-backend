@@ -41,6 +41,9 @@ export interface ICoordinatorSettlement {
     creditedAt?: Date;
     reversedAmount?: number;
     reversedAt?: Date;
+    settledAt?: Date;
+    reversalWalletTransactionIds?: Types.ObjectId[];
+    refundApprovedAmount?: number;
 }
 export interface IBookingTierSnapshot {
     tierId: Types.ObjectId;
@@ -100,6 +103,7 @@ export interface IBookingTaxSummary extends ITaxSummary {
 export interface IPendingReschedule {
     previousScheduledAt?: Date;
     requestedScheduledAt: Date;
+    previousCoordinatorId?: Types.ObjectId;
     reason: string;
     requestedBy: Types.ObjectId;
     requestedAt: Date;
@@ -245,6 +249,8 @@ export interface IBooking extends Document {
         otpVerification?: {
             status: "PENDING" | "VERIFIED" | "FAILED" | "EXPIRED";
             otpHash?: string;
+            requestId?: string;
+            recipientHash?: string;
             expiresAt?: Date;
             generatedAt?: Date;
             verifiedAt?: Date;
@@ -269,6 +275,12 @@ export interface IBooking extends Document {
         refundedAt?: Date;
         currency?: string;
         providerOrderId?: string;
+        previousProviderOrderIds?: string[];
+        reconciliationState?: "WAITING" | "CLOSED" | "REVIEW_REQUIRED";
+        reconciliationCheckedAt?: Date;
+        postPaymentCompletedAt?: Date;
+        postPaymentNextAt?: Date;
+        nextReconciliationAt?: Date;
         providerPaymentId?: string;
         paymentSessionId?: string;
         attempts?: number;
@@ -298,6 +310,7 @@ export interface IBooking extends Document {
         requests: IAssignmentRequest[];
         pendingReschedule?: {
             previousScheduledAt?: Date;
+            previousCoordinatorId?: Types.ObjectId;
             requestedScheduledAt: Date;
             reason: string;
             requestedBy: Types.ObjectId;
@@ -307,6 +320,11 @@ export interface IBooking extends Document {
         reassignment?: IReassignment;
     };
     scheduledAt?: Date;
+    lifecycleReview?: {
+        reason: string;
+        flaggedAt: Date;
+    };
+    lifecycleReviewResumeAt?: Date;
     rescheduleHistory?: IBookingReschedule[];
     completedAt?: Date;
     notes?: string;

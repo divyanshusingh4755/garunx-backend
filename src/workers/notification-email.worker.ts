@@ -1,7 +1,6 @@
-import { BookingEmailService } from "../services/booking-email.service.js";
-import { AdminApplication } from "../models/admin-application.model.js";
+import { deliverExternalEmail } from "../services/external-notification-delivery.service.js";
 import { Notification } from "../models/notification.model.js";
-import { EmailService } from "../utils/sendEmail.js";
+import { deliveryJobId } from "../services/notification-queue.service.js";
 import { Worker } from "bullmq";
 import { redisWorkerConnection } from "../config/redis.js";
 import { NOTIFICATION_QUEUE_NAMES } from "../queues/notification-queue.constants.js";
@@ -32,8 +31,16 @@ export const notificationEmailWorker = new Worker<NotificationEmailJobData>(
     let confirmedAcceptance = false;
     try {
       const record = notificationId
-        ? await Notification.findById(notificationId).select("templateCode referenceId").lean()
+        ? await Notification.findById(notificationId)
+            .select("templateCode referenceId emailDelivery.retryGeneration")
+            .lean()
         : null;
+      if (
+        record?.emailDelivery.retryGeneration &&
+        notificationId &&
+        job.id !== deliveryJobId("email", notificationId, record.emailDelivery.retryGeneration)
+      )
+        return { skipped: true, reason: "STALE_JOB_GENERATION" };
       const result = await runQueuedEmail(
         {
           kind,
@@ -53,41 +60,12 @@ export const notificationEmailWorker = new Worker<NotificationEmailJobData>(
           templateCode: record?.templateCode ?? undefined,
         },
         async () => {
-          if (data.kind === "family-tree-invitation")
-            return (
-              await import("../services/family-tree-notification-access.service.js")
-            ).deliverExternalInvitation(data);
-          if (data.kind === "booking-beneficiary")
-            return BookingEmailService.deliverBeneficiary(data);
-          if (data.kind === "admin-application") {
-            const application = await AdminApplication.findById(data.applicationId)
-              .select("email status")
-              .lean();
-            if (!application?.email) return { skipped: true };
-            const expected =
-              data.event === "submitted"
-                ? "PENDING"
-                : data.event === "approved"
-                  ? "APPROVED"
-                  : "REJECTED";
-            if (application.status !== expected) return { skipped: true };
-            const title =
-              data.event === "submitted"
-                ? "Admin application received"
-                : data.event === "approved"
-                  ? "Admin application approved"
-                  : "Admin application rejected";
-            const message =
-              data.event === "submitted"
-                ? "Your application is awaiting review."
-                : data.event === "approved"
-                  ? "Your account has been created. Access requires assigned administrative roles."
-                  : "Your application was not approved. Contact support if you have questions.";
-            return EmailService.sendExternalEmail(application.email, title, {
-              title,
-              paragraphs: [message],
-            });
-          }
+          if (
+            data.kind === "family-tree-invitation" ||
+            data.kind === "booking-beneficiary" ||
+            data.kind === "admin-application"
+          )
+            return deliverExternalEmail(data, job.id);
           return NotificationService.deliverEmail(data.notificationId);
         },
         async (time) => {

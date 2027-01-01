@@ -1,4 +1,7 @@
-import { isValidPreferenceModeForCategory } from "../constants/notification-policy.js";
+import {
+  isValidPreferenceModeForCategory,
+  isValidNotificationTypeCategory,
+} from "../constants/notification-policy.js";
 import {
   NotificationTemplate,
   type NotificationCategory,
@@ -73,6 +76,12 @@ export class NotificationTemplateService {
       throw new Error("Notification template not found or inactive");
     }
 
+    if (
+      !isValidNotificationTypeCategory(template.type, template.category) ||
+      !isValidPreferenceModeForCategory(template.category, template.preferenceMode)
+    )
+      throw new Error("Invalid notification template preference policy");
+
     const textsToValidate: Array<string | undefined> = [template.title, template.message];
 
     if (includeEmail) {
@@ -121,6 +130,8 @@ export class NotificationTemplateService {
     const preferenceMode =
       params.preferenceMode ?? (params.category === "SYSTEM" ? "REQUIRED" : "OPTIONAL");
 
+    if (!isValidNotificationTypeCategory(params.type, params.category))
+      throw new Error("Marketing notification type must match its category");
     if (!isValidPreferenceModeForCategory(params.category, preferenceMode)) {
       throw new Error(
         `Invalid preference mode ${preferenceMode} for notification category ${params.category}`,
@@ -222,6 +233,8 @@ export class NotificationTemplateService {
     const effectiveCategory = category ?? currentTemplate.category;
     const effectivePreferenceMode = preferenceMode ?? currentTemplate.preferenceMode;
 
+    if (!isValidNotificationTypeCategory(updates.type ?? currentTemplate.type, effectiveCategory))
+      throw new Error("Marketing notification type must match its category");
     if (!isValidPreferenceModeForCategory(effectiveCategory, effectivePreferenceMode)) {
       throw new Error(
         `Invalid preference mode ${effectivePreferenceMode} for notification category ${effectiveCategory}`,

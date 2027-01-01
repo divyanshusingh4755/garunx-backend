@@ -7,6 +7,7 @@ import { connectDB } from "./config/db.js";
 import { initializeSocket, type ChatSocketServer } from "./socket/index.js";
 import { startBookingCronJobs } from "./cron/booking.cron.js";
 import { startCartCronJobs } from "./cron/cart.cron.js";
+import { stopManagedSchedules } from "./background/scheduler.js";
 import { startNotificationReminderJob } from "./cron/notification-reminder.cron.js";
 
 const rawPort = process.env.PORT?.trim() ?? "3000";
@@ -19,7 +20,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 let server: Server | undefined;
 let io: ChatSocketServer | undefined;
 let isShuttingDown = false;
-let stopEmailWorker: (() => Promise<void>) | undefined;
+let stopBackgroundWorkers: (() => Promise<void>) | undefined;
 
 const shutdown = async (reason: string, exitCode: number): Promise<void> => {
   if (isShuttingDown) {
@@ -29,17 +30,17 @@ const shutdown = async (reason: string, exitCode: number): Promise<void> => {
   console.error(`Shutting down: ${reason}`);
 
   const closeDatabase = async (): Promise<void> => {
-    if (stopEmailWorker) {
+    {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
-          stopEmailWorker(),
+          Promise.allSettled([stopManagedSchedules(), stopBackgroundWorkers?.()]),
           new Promise<never>((_, reject) => {
             timeout = setTimeout(() => reject(new Error("Timeout")), 25000);
           }),
         ]);
       } catch {
-        console.error("[EMAIL] Worker shutdown exceeded deadline or failed");
+        console.error("[BACKGROUND] Shutdown exceeded deadline or failed");
       } finally {
         if (timeout) clearTimeout(timeout);
       }
@@ -98,7 +99,7 @@ const startServer = async (): Promise<void> => {
    * Workers may depend on MongoDB and Socket.IO.
    * Start them only after both are initialized.
    */
-  stopEmailWorker = (await import("./workers/index.js")).stopEmailWorker;
+  stopBackgroundWorkers = (await import("./workers/index.js")).stopBackgroundWorkers;
 
   startCartCronJobs();
   startBookingCronJobs();

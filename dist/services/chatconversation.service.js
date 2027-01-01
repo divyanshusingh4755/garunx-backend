@@ -15,7 +15,7 @@ export class ChatConversationService {
         return message._id.toString() <= target._id.toString();
     }
     static async createForBooking(params) {
-        const { bookingId, userId, coordinatorId } = params;
+        const { bookingId, userId, coordinatorId, session } = params;
         if (!Types.ObjectId.isValid(bookingId)) {
             throw new Error("Invalid booking ID");
         }
@@ -29,7 +29,9 @@ export class ChatConversationService {
         const userObjectId = new Types.ObjectId(userId);
         const coordinatorObjectId = new Types.ObjectId(coordinatorId);
         // createForBooking is intentionally idempotent, but it also synchronizes participants. This prevents a stale coordinator from retaining access if this method is ever called after an assignment change. Existing read/delivery pointers are preserved when the participant is still the same person.
-        const existingConversation = await ChatConversation.findOne({ bookingId: bookingObjectId });
+        const existingConversation = await ChatConversation.findOne({
+            bookingId: bookingObjectId,
+        }).session(session ?? null);
         const existingUserParticipant = existingConversation?.participants.find((participant) => participant.userId.toString() === userId);
         const existingCoordinatorParticipant = existingConversation?.participants.find((participant) => participant.userId.toString() === coordinatorId);
         const participants = [
@@ -69,14 +71,15 @@ export class ChatConversationService {
         const conversation = await ChatConversation.findOneAndUpdate({ bookingId: bookingObjectId }, {
             $set: { participants, status: ChatConversationStatus.ACTIVE },
             $setOnInsert: { bookingId: bookingObjectId },
-        }, { new: true, upsert: true, setDefaultsOnInsert: true });
+        }, { new: true, upsert: true, setDefaultsOnInsert: true, ...(session ? { session } : {}) });
         const participantIdsToInvalidate = new Set([
             userId,
             coordinatorId,
             ...(existingConversation?.participants.map((participant) => participant.userId.toString()) ??
                 []),
         ]);
-        await Promise.all(Array.from(participantIdsToInvalidate).map((participantId) => RedisCacheService.delete(CacheKeys.chatParticipantIds(participantId))));
+        if (!session)
+            await Promise.all(Array.from(participantIdsToInvalidate).map((participantId) => RedisCacheService.delete(CacheKeys.chatParticipantIds(participantId))));
         return conversation;
     }
     static async getByBookingId(params) {
@@ -250,8 +253,8 @@ export class ChatConversationService {
         if (!Types.ObjectId.isValid(bookingId)) {
             throw new Error("Invalid booking ID");
         }
-        const conversation = await ChatConversation.findOneAndUpdate({ bookingId: new Types.ObjectId(bookingId) }, { $set: { status: ChatConversationStatus.CLOSED } }, { new: true });
-        if (conversation) {
+        const conversation = await ChatConversation.findOneAndUpdate({ bookingId: new Types.ObjectId(bookingId) }, { $set: { status: ChatConversationStatus.CLOSED } }, { new: true, ...(params.session ? { session: params.session } : {}) });
+        if (conversation && !params.session) {
             await Promise.all(conversation.participants.map((participant) => RedisCacheService.delete(CacheKeys.chatParticipantIds(participant.userId.toString()))));
         }
         return conversation;
@@ -261,28 +264,17 @@ export class ChatConversationService {
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
-        return RedisCacheService.getOrSet({
-            key: CacheKeys.chatParticipantIds(userId),
-            ttlSeconds: CACHE_TTL_SECONDS.CHAT_PARTICIPANT_IDS,
-            loader: async () => {
-                const conversations = await ChatConversation.find({
-                    "participants.userId": new Types.ObjectId(userId),
-                    status: ChatConversationStatus.ACTIVE,
-                })
-                    .select({ participants: 1 })
-                    .lean();
-                const participantIds = new Set();
-                for (const conversation of conversations) {
-                    for (const participant of conversation.participants) {
-                        const participantId = participant.userId.toString();
-                        if (participantId !== userId) {
-                            participantIds.add(participantId);
-                        }
-                    }
-                }
-                return Array.from(participantIds);
-            },
-        });
+        const conversations = await ChatConversation.find({
+            "participants.userId": new Types.ObjectId(userId),
+            status: ChatConversationStatus.ACTIVE,
+        })
+            .select({ participants: 1 })
+            .lean();
+        return [
+            ...new Set(conversations
+                .flatMap((c) => c.participants.map((p) => String(p.userId)))
+                .filter((id) => id !== userId)),
+        ];
     }
     static async markAsDelivered(params) {
         const { conversationId, userId, messageId } = params;

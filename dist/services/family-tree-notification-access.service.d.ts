@@ -24,6 +24,7 @@ export declare function accessRecipient(request: AccessRequest, target: "owner" 
     __v: number;
 }) | null>;
 export declare function isFamilyTreeEmailEligible(code: string, referenceId: string | undefined, recipientId: string, email: string, role: Role): Promise<boolean>;
+export declare function isFamilyTreePushEligible(code: string, referenceId: string | undefined, recipientId: string, role: Role): Promise<boolean>;
 export declare function queueExternalInvitation(request: AccessRequest): Promise<void>;
 export declare function deliverExternalInvitation(data: {
     requestId: string;

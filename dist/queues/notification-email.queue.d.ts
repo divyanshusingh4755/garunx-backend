@@ -1,4 +1,4 @@
-import type { BeneficiaryEvent } from "../utils/bookingEmail.js";
+import type { BeneficiaryEvent, BookingReminderHours } from "../utils/bookingEmail.js";
 import { Queue } from "bullmq";
 export type NotificationEmailJobData = {
     kind?: "notification";
@@ -13,6 +13,7 @@ export type NotificationEmailJobData = {
     event: BeneficiaryEvent;
     recipientHash: string;
     expectedTime?: number;
+    reminderHours?: BookingReminderHours;
 } | {
     kind: "family-tree-invitation";
     requestId: string;

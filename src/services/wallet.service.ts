@@ -555,6 +555,117 @@ export class WalletService {
     return transaction;
   }
 
+  static async reverseCoordinatorEarning(params: AdminDebitParams & { bookingId: Types.ObjectId }) {
+    const amount = this.validateAmount(params.amount);
+    const ownerId = this.normalizedObjectId(params.ownerId, "owner ID");
+    const createdBy = this.normalizedObjectId(params.createdBy, "created by");
+    if (params.ownerRole !== Role.COORDINATOR) throw new Error("Invalid reversal owner");
+
+    if (!params.idempotencyKey?.trim()) {
+      throw new Error("Wallet idempotency key is required");
+    }
+
+    if (!params.description?.trim()) {
+      throw new Error("Admin debit reason is required");
+    }
+
+    const existringTransaction = await WalletTransaction.findOne({
+      idempotencyKey: params.idempotencyKey.trim(),
+    }).session(params.session);
+    if (existringTransaction) {
+      if (
+        existringTransaction.type !== "COORDINATOR_EARNING_REVERSAL" ||
+        existringTransaction.direction !== "DEBIT" ||
+        String(existringTransaction.ownerId) !== String(ownerId) ||
+        String(existringTransaction.bookingId) !== String(params.bookingId) ||
+        existringTransaction.amount !== amount
+      )
+        throw new Error("Reversal idempotency conflict");
+      return existringTransaction;
+    }
+
+    const wallet = await Wallet.findOneAndUpdate(
+      {
+        ownerId,
+        ownerRole: params.ownerRole,
+        isActive: true,
+        availableBalance: { $gte: amount },
+      },
+      {
+        $inc: {
+          availableBalance: -amount,
+          lifetimeDebits: amount,
+        },
+      },
+      {
+        new: false,
+        runValidators: true,
+        session: params.session,
+      },
+    );
+
+    if (!wallet) {
+      return null;
+    }
+
+    const balanceBefore = this.round(wallet.availableBalance);
+    const balanceAfter = this.round(balanceBefore - amount);
+    const [transaction] = await WalletTransaction.create(
+      [
+        {
+          walletId: wallet._id,
+          ownerId,
+          ownerRole: params.ownerRole,
+          type: "COORDINATOR_EARNING_REVERSAL",
+          bookingId: params.bookingId,
+          direction: "DEBIT",
+          amount,
+          balanceBefore,
+          balanceAfter,
+          idempotencyKey: params.idempotencyKey.trim(),
+          ...(params.reference ? { reference: params.reference.trim() } : {}),
+          description: params.description.trim(),
+          createdBy,
+        },
+      ],
+      { session: params.session },
+    );
+
+    if (!transaction) {
+      throw new Error("Failed to create admin debit transaction");
+    }
+
+    await OutboxService.createEvent({
+      eventId: `WALLET.DEBITED:${transaction._id.toString()}`,
+      eventType: DOMAIN_EVENTS.WALLET_DEBITED,
+      aggregateType: "WALLET",
+      aggregateId: wallet._id.toString(),
+      payload: {
+        walletId: wallet._id.toString(),
+        transactionId: transaction._id.toString(),
+        ownerId: ownerId.toString(),
+        ownerRole: params.ownerRole,
+        amount,
+        transactionType: "COORDINATOR_EARNING_REVERSAL",
+        balanceAfter,
+      },
+      session: params.session,
+    });
+
+    await AuditLogService.record(
+      {
+        actorRole: "ADMIN",
+        actorId: createdBy.toString(),
+        action: "finance.wallet.earning_reversal",
+        resourceType: "wallet_transaction",
+        resourceId: transaction._id.toString(),
+        outcome: "SUCCESS",
+      },
+      params.session,
+    );
+    return transaction;
+  }
+
   // Convenience wrapper for booking refund
   static async creditBookingRefund(params: {
     userId: string | Types.ObjectId;
@@ -727,6 +838,7 @@ export class WalletService {
       "BOOKING_REFUND",
       "FAMILY_RESEARCH_REFUND",
       "COORDINATOR_EARNING",
+      "COORDINATOR_EARNING_REVERSAL",
       "WITHDRAWAL",
       "WITHDRAWAL_REVERSAL",
       "ADMIN_CREDIT",

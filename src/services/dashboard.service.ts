@@ -1,3 +1,7 @@
+import {
+  getBookingFinancials,
+  type BookingFinancials,
+} from "./dashboard-booking-finance.service.js";
 import { User } from "../models/user.model.js";
 import { Review } from "../models/review.model.js";
 import { FamilyMember } from "../models/family-member.model.js";
@@ -31,6 +35,8 @@ type DashboardSummary = {
     pending: number;
     fullyPaidBookingValue: number;
   }>;
+
+  bookingFinancials?: DashboardSection<BookingFinancials>;
 
   research?: DashboardSection<{
     active: number;
@@ -135,6 +141,17 @@ export class DashboardService {
               fullyPaidBookingValue: stats.totalRevenue,
             };
           });
+        })(),
+      );
+    }
+
+    // Isolate finance aggregation failures from the existing booking card.
+    if (capabilities.has("booking.read")) {
+      tasks.push(
+        (async () => {
+          summary.bookingFinancials = await this.loadSection("bookingFinancials", () =>
+            getBookingFinancials(),
+          );
         })(),
       );
     }

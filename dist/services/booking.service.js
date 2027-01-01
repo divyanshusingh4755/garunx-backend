@@ -1,8 +1,17 @@
+import { captureId, terminalWithoutCapture } from "./payment-incident-evidence.js";
+import { BookingResolution } from "../models/booking-resolution.model.js";
+import { WalletTransaction } from "../models/wallet-transaction.model.js";
+import { verifyIncidentEvidence } from "./payment-incident-evidence.js";
+import { bookingPolicy, cappedDeadline, overlapRange, activeHandover, remainingRefundPaise, canArrive, } from "./booking-lifecycle.policy.js";
+import { isOtpTestMode } from "../utils/otpTestMode.js";
+import { bookingOtpCode, otpRecipientHash } from "./booking-otp.service.js";
 import { AuditLogService } from "./audit-log.service.js";
 import { indianLeaveDateRange, indianBookingDayRange, bookingRangeForLeaveLabel, } from "../utils/coordinatorBookingDate.js";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { CashfreeService } from "./cashfree.service.js";
+import { BookingPaymentIncident } from "../models/booking-payment-incident.model.js";
+import { canConfirmPayment, isUnpaid, sameAmount, reconcileDecision, PAYMENT_RECHECK_MS, PAYMENT_RECONCILIATION_MS, ORDER_CREATION_GRACE_MS, } from "./payment-reconciliation.policy.js";
 import { Booking, } from "../models/booking.model.js";
 import mongoose, { Types } from "mongoose";
 import { Cart } from "../models/cart.model.js";
@@ -22,9 +31,6 @@ import { CoordinatorSelectionConfigService } from "./coordinator-selection-confi
 import { WalletService } from "./wallet.service.js";
 import { FamilyResearchPaymentService } from "./family-research-payment.service.js";
 import { escapeCsv } from "../utils/csv.js";
-const COORDINATOR_RESPONSE_TIME_MS = 2 * 60 * 60 * 1000; // for testing only
-// const COORDINATOR_RESPONSE_TIME_MS = 10 * 60 * 1000;
-const ASSIGNMENT_WINDOW_MS = 2 * 60 * 60 * 1000;
 const USER_REASSIGNMENT_CUTOFF_MS = 2 * 60 * 60 * 1000; // 2 hours
 // User can manually send at most three coordinator requests in each replacement-selection flow.
 const MAX_REASSIGNMENT_USER_REQUESTS = 3;
@@ -177,8 +183,11 @@ export class BookingService {
         if (currentCoordinatorId.toString() === coordinatorId.toString()) {
             throw new Error("Replacement coordinator must be different from the current coordinator");
         }
-        if (!booking.scheduledAt) {
-            throw new Error("Booking schedule is required");
+        if (!booking.scheduledAt ||
+            booking.scheduledAt <= new Date() ||
+            booking.execution?.startedAt ||
+            booking.payment.status !== "PAID") {
+            throw new Error("Booking is no longer eligible for replacement");
         }
         const currentRound = booking.assignment.currentRound ?? 1;
         booking.assignment.requests ??= [];
@@ -214,13 +223,14 @@ export class BookingService {
         // Revalidate the coordinator at send-time.
         const coordinatorQuery = User.findOne({
             _id: coordinatorObjectId,
-            role: "COORDINATOR",
+            role: Role.COORDINATOR,
             isActive: true,
             isDocumentVerified: true,
             "coordinatorProfile.approvalStatus": "APPROVED",
             "coordinatorProfile.availabilityStatus": "AVAILABLE",
             "coordinatorProfile.unavailableDates": this.buildCoordinatorUnavailableDateFilter(booking.scheduledAt),
-            "coordinatorProfile.serviceableLocations.locationId": { $in: locationIds },
+            "coordinatorProfile.serviceableLocations.locationId": { $all: locationIds },
+            ...(assignmentType === "AUTO" ? { "coordinatorProfile.autoAssignmentEnabled": true } : {}),
         });
         if (externalSession) {
             coordinatorQuery.session(externalSession);
@@ -229,24 +239,10 @@ export class BookingService {
         if (!coordinator) {
             throw new Error("Replacement coordinator is not available for this booking");
         }
-        const { startOfDay, endOfDay } = indianBookingDayRange(booking.scheduledAt);
-        const bookedCountQuery = Booking.countDocuments({
-            _id: { $ne: booking._id },
-            isDeleted: false,
-            "assignment.assignedCoordinatorId": coordinatorObjectId,
-            scheduledAt: { $gte: startOfDay, $lte: endOfDay },
-            status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
-        });
-        if (externalSession) {
-            bookedCountQuery.session(externalSession);
-        }
-        const bookedCount = await bookedCountQuery;
-        const maxDailyBookings = coordinator.coordinatorProfile?.maxDailyBookings ?? 5;
-        if (bookedCount >= maxDailyBookings) {
-            throw new Error("Replacement coordinator has reached the maximum booking limit for the selected date");
-        }
+        if (!(await this.hasCoordinatorCapacity(booking, coordinator, booking.scheduledAt, externalSession)))
+            throw new Error("Replacement coordinator has reached capacity or has a conflicting slot");
         const now = new Date();
-        const responseDeadlineAt = new Date(now.getTime() + COORDINATOR_RESPONSE_TIME_MS);
+        const responseDeadlineAt = cappedDeadline(now, booking.scheduledAt, bookingPolicy.responseMs);
         booking.assignment.requests.push({
             coordinatorId: coordinatorObjectId,
             status: "PENDING",
@@ -284,15 +280,9 @@ export class BookingService {
             await persist(externalSession);
             return booking;
         }
-        const session = await mongoose.startSession();
-        try {
-            await session.withTransaction(async () => {
-                await persist(session);
-            });
-        }
-        finally {
-            await session.endSession();
-        }
+        await mongoose.connection.transaction(async (session) => {
+            await persist(session);
+        });
         return booking;
     }
     static handleFailedReassignmentAttempt(booking, failureReason) {
@@ -337,8 +327,42 @@ export class BookingService {
         booking.set("assignment.coordinatorAcceptedAt", undefined);
         booking.set("assignment.responseDeadlineAt", undefined);
     }
+    static async recordPaymentIncident(params) {
+        const key = crypto
+            .createHash("sha256")
+            .update(params.orderId + ":" + params.paymentId)
+            .digest("hex");
+        const now = new Date();
+        await BookingPaymentIncident.updateOne({ _id: key }, {
+            $setOnInsert: {
+                bookingId: params.bookingId,
+                providerOrderId: params.orderId,
+                providerPaymentId: params.paymentId,
+                amount: params.amount,
+                currency: params.currency ?? "INR",
+                reason: params.reason,
+                status: "OPEN",
+                firstSeenAt: now,
+            },
+            $set: { lastSeenAt: now },
+        }, { upsert: true, session: params.session });
+        const recorded = await BookingPaymentIncident.findById(key).session(params.session);
+        if (recorded?.status === "RESOLVED")
+            return;
+        // Only block reconciliation of the current order; a superseded order must
+        // not block a correctly paid newer order. The incident remains visible.
+        if (params.reason !== "SUPERSEDED_ORDER" && params.reason !== "DUPLICATE_CAPTURE") {
+            await Booking.updateOne({ _id: params.bookingId, "payment.providerOrderId": params.orderId }, {
+                $set: {
+                    "payment.reconciliationState": "REVIEW_REQUIRED",
+                    "payment.reconciliationCheckedAt": now,
+                },
+                $unset: { "payment.nextReconciliationAt": 1 },
+            }, { session: params.session });
+        }
+    }
     static async confirmSuccessfulPayment(params) {
-        const { bookingId, orderId, providerPaymentId, amountPaid, paymentMethod, paidAt = new Date(), } = params;
+        const { bookingId, orderId, providerPaymentId, amountPaid, paymentMethod, currency, paidAt = new Date(), } = params;
         if (!Types.ObjectId.isValid(bookingId)) {
             throw new Error("Invalid booking ID");
         }
@@ -350,28 +374,91 @@ export class BookingService {
         let confirmedUserId = null;
         try {
             await session.withTransaction(async () => {
-                // Reload inside transaction. Do not trust a Booking loaded before this transaction.
-                const booking = await Booking.findOne({
-                    _id: bookingId,
-                    isDeleted: false,
-                    "payment.providerOrderId": orderId,
-                }).session(session);
-                if (!booking) {
+                paymentConfirmed = false;
+                confirmedUserId = null;
+                const booking = await Booking.findOne({ _id: bookingId, isDeleted: false }).session(session);
+                if (!booking)
                     throw new Error("Booking not found for payment order");
+                const priorIncidentId = crypto
+                    .createHash("sha256")
+                    .update(orderId + ":" + providerPaymentId)
+                    .digest("hex");
+                const previouslyResolved = await BookingPaymentIncident.findById(priorIncidentId).session(session);
+                if (previouslyResolved?.status === "RESOLVED")
+                    return;
+                if (params.resolution) {
+                    const record = await BookingPaymentIncident.findOne({
+                        _id: params.resolution.id,
+                        bookingId: booking._id,
+                        status: "OPEN",
+                        providerOrderId: orderId,
+                        providerPaymentId,
+                    }).session(session);
+                    if (!record)
+                        throw new HttpError(409, "Incident no longer open");
+                    if (!booking.scheduledAt || +booking.scheduledAt <= Date.now())
+                        throw new HttpError(409, "Booking schedule has elapsed");
+                    const other = await BookingPaymentIncident.exists({
+                        bookingId: booking._id,
+                        providerOrderId: orderId,
+                        status: "OPEN",
+                        _id: { $ne: record._id },
+                    }).session(session);
+                    if (other)
+                        throw new HttpError(409, "Other open captures require review");
                 }
-                // Idempotency. Webhook and payment-status polling may arrive at almost the same time.
-                if (booking.payment.status === "PAID") {
+                const incident = async (reason) => params.resolution
+                    ? Promise.reject(new HttpError(409, "Payment cannot safely be applied: " + reason))
+                    : this.recordPaymentIncident({
+                        bookingId: booking._id,
+                        orderId,
+                        paymentId: providerPaymentId,
+                        amount: amountPaid,
+                        ...(currency ? { currency } : {}),
+                        reason,
+                        session,
+                    });
+                if (booking.payment.providerOrderId !== orderId) {
+                    if (!booking.payment.previousProviderOrderIds?.includes(orderId))
+                        throw new Error("Booking not found for payment order");
+                    await incident("SUPERSEDED_ORDER");
                     return;
                 }
-                // Never trust provider/order status without checking the actual paid amount.
-                if (Math.abs(amountPaid - booking.pricing.grandTotal) > 0.01) {
-                    throw new Error("Payment amount does not match booking total");
+                // Never modify a paid/refunded booking, including replayed success webhooks.
+                if (["PAID", "REFUNDED", "PARTIAL_REFUND"].includes(booking.payment.status)) {
+                    if (booking.payment.providerPaymentId !== providerPaymentId)
+                        await incident("DUPLICATE_CAPTURE");
+                    return;
                 }
-                const assignmentExpiresAt = new Date(paidAt.getTime() + ASSIGNMENT_WINDOW_MS);
+                if (booking.payment.reconciliationState === "REVIEW_REQUIRED" && !params.resolution) {
+                    await incident("CART_STATE_CONFLICT");
+                    return;
+                }
+                if (!canConfirmPayment(booking.status, booking.payment.status)) {
+                    await incident("LATE_PAYMENT");
+                    return;
+                }
+                if (!sameAmount(booking.pricing.grandTotal, amountPaid) ||
+                    (currency && currency !== "INR")) {
+                    await incident("AMOUNT_MISMATCH");
+                    return;
+                }
+                // Avoid applying money to a cart that was released or reused by another checkout.
+                const checkout = await Cart.findOne({
+                    _id: booking.cartId,
+                    status: "CHECKOUT_PENDING",
+                    activeBookingId: booking._id,
+                }).session(session);
+                if (!checkout) {
+                    await incident("CART_STATE_CONFLICT");
+                    return;
+                }
+                const assignmentExpiresAt = new Date(Math.min(+new Date() + bookingPolicy.selectionMs, +(booking.scheduledAt ?? new Date())));
                 const paidUpdate = await Booking.updateOne({
                     _id: booking._id,
                     "payment.providerOrderId": orderId,
-                    "payment.status": { $ne: "PAID" },
+                    status: "PENDING_PAYMENT",
+                    "payment.status": { $in: ["PENDING", "PROCESSING", "FAILED"] },
                 }, {
                     $set: {
                         "payment.status": "PAID",
@@ -384,14 +471,19 @@ export class BookingService {
                         "assignment.status": "PENDING_SELECTION",
                         "assignment.assignmentExpiresAt": assignmentExpiresAt,
                     },
-                    $unset: { paymentExpiresAt: 1, "payment.failureReason": 1 },
+                    $unset: {
+                        paymentExpiresAt: 1,
+                        "payment.failureReason": 1,
+                        "payment.reconciliationState": 1,
+                        "payment.nextReconciliationAt": 1,
+                    },
                 }, { session });
                 // Another request won the race.
                 if (paidUpdate.modifiedCount === 0) {
                     return;
                 }
                 // Cart payment state must change together with Booking state.
-                await Cart.updateOne({ _id: booking.cartId }, {
+                await Cart.updateOne({ _id: booking.cartId, activeBookingId: booking._id, status: "CHECKOUT_PENDING" }, {
                     $set: { status: "CHECKED_OUT", checkedOutAt: paidAt },
                     $unset: { checkoutExpiresAt: 1 },
                 }, { session });
@@ -424,6 +516,29 @@ export class BookingService {
                     resourceId: booking._id.toString(),
                     outcome: "SUCCESS",
                 }, session);
+                if (params.resolution) {
+                    const completed = await BookingPaymentIncident.updateOne({ _id: params.resolution.id, status: "OPEN" }, {
+                        $set: {
+                            status: "RESOLVED",
+                            resolution: {
+                                action: "APPLY_PAYMENT",
+                                reason: params.resolution.reason,
+                                actorId: new Types.ObjectId(params.resolution.actorId),
+                                resolvedAt: new Date(),
+                            },
+                        },
+                    }, { session });
+                    if (!completed.modifiedCount)
+                        throw new HttpError(409, "Incident changed during resolution");
+                    await AuditLogService.record({
+                        actorRole: "ADMIN",
+                        actorId: params.resolution.actorId,
+                        action: "finance.payment_incident.apply",
+                        resourceType: "payment_incident",
+                        resourceId: params.resolution.id,
+                        outcome: "SUCCESS",
+                    }, session);
+                }
                 paymentConfirmed = true;
             });
         }
@@ -433,16 +548,34 @@ export class BookingService {
         // These should happen only if THIS request actually performed the PAID transition.
         if (paymentConfirmed) {
             await this.invalidateBookingCache(bookingId);
-            // Existing method is already designed to ignore MYSELF bookings.
-            await this.createBeneficiaryAccess(bookingId);
-            if (confirmedUserId) {
-                await ReferralRewardService.processReferralReward(confirmedUserId, bookingId);
-            }
+            // Post-payment recovery cron owns beneficiary and referral follow-up independently of notifications.
         }
         return paymentConfirmed;
     }
-    static generateOtp() {
-        return crypto.randomInt(100000, 1000000).toString();
+    static async applyPaymentIncident(id, actorId, reason) {
+        const record = await BookingPaymentIncident.findById(id);
+        if (!record?.bookingId)
+            throw new HttpError(404, "Booking payment incident not found");
+        if (record.status === "RESOLVED") {
+            if (record.resolution?.action !== "APPLY_PAYMENT")
+                throw new HttpError(409, "Incident already resolved differently");
+            return record;
+        }
+        const { payment } = await verifyIncidentEvidence(record, "APPLY_PAYMENT");
+        const confirmed = await this.confirmSuccessfulPayment({
+            bookingId: String(record.bookingId),
+            orderId: record.providerOrderId,
+            providerPaymentId: record.providerPaymentId,
+            amountPaid: Number(payment.payment_amount),
+            currency: record.currency,
+            ...(payment.payment_group ? { paymentMethod: payment.payment_group } : {}),
+            resolution: { id, actorId, reason },
+        });
+        const updated = await BookingPaymentIncident.findById(id);
+        if (!confirmed &&
+            !(updated?.status === "RESOLVED" && updated.resolution?.action === "APPLY_PAYMENT"))
+            throw new HttpError(409, "Payment cannot safely be applied");
+        return updated;
     }
     static generateBeneficiaryAccessToken() {
         const token = crypto.randomBytes(32).toString("hex");
@@ -482,27 +615,6 @@ export class BookingService {
             }
         }
         return serviceExecutions;
-    }
-    static async validateBookingOtp(booking, otp) {
-        const otpVerification = booking.execution?.otpVerification;
-        if (!otpVerification?.otpHash) {
-            throw new Error("Booking OTP has not been generated");
-        }
-        if (!otpVerification.expiresAt) {
-            throw new Error("Booking OTP expiry is missing");
-        }
-        if (otpVerification.status === "VERIFIED") {
-            throw new Error("Booking OTP has already been verified");
-        }
-        if (otpVerification.attempts >= MAX_OTP_VERIFICATION_ATTEMPTS) {
-            throw new Error("Maximum OTP verification attempts exceeded");
-        }
-        if (otpVerification.expiresAt <= new Date()) {
-            otpVerification.status = "EXPIRED";
-            await booking.save();
-            throw new Error("Booking OTP has expired");
-        }
-        return bcrypt.compare(otp, otpVerification.otpHash);
     }
     static getBookingLocationIds(booking) {
         const locationIds = new Set();
@@ -548,6 +660,87 @@ export class BookingService {
         const { startOfDay, endOfDay } = this.getUnavailableDateRange(scheduledAt);
         return { $not: { $elemMatch: { $gte: startOfDay, $lt: endOfDay } } };
     }
+    static coordinatorEligibility(booking, target, auto = false) {
+        const locationIds = this.getBookingLocationIds(booking);
+        if (!locationIds.length)
+            throw new Error("No service location found in booking");
+        return {
+            role: Role.COORDINATOR,
+            isActive: true,
+            isDocumentVerified: true,
+            "coordinatorProfile.approvalStatus": "APPROVED",
+            "coordinatorProfile.availabilityStatus": "AVAILABLE",
+            "coordinatorProfile.unavailableDates": this.buildCoordinatorUnavailableDateFilter(target),
+            "coordinatorProfile.serviceableLocations.locationId": { $all: locationIds },
+            ...(auto ? { "coordinatorProfile.autoAssignmentEnabled": true } : {}),
+        };
+    }
+    static async hasCoordinatorCapacity(booking, coordinator, target, session) {
+        const { startOfDay, endOfDay } = indianBookingDayRange(target);
+        const base = {
+            _id: { $ne: booking._id },
+            isDeleted: false,
+            "assignment.assignedCoordinatorId": coordinator._id,
+            status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
+        };
+        const day = Booking.countDocuments({
+            ...base,
+            scheduledAt: { $gte: startOfDay, $lte: endOfDay },
+        });
+        const overlap = Booking.exists({ ...base, scheduledAt: overlapRange(target) });
+        if (session) {
+            day.session(session);
+            overlap.session(session);
+        }
+        const count = await day;
+        return count < (coordinator.coordinatorProfile?.maxDailyBookings ?? 5) && !(await overlap);
+    }
+    static async lockCoordinatorCapacity(booking, coordinatorId, target, session, auto = false) {
+        // Real write to the coordinator record forces concurrent accepts/reschedules
+        // for different bookings to conflict and retry against a fresh snapshot.
+        const coordinator = await User.findOneAndUpdate({ _id: coordinatorId, ...this.coordinatorEligibility(booking, target, auto) }, { $inc: { "coordinatorProfile.bookingScheduleVersion": 1 } }, { new: true, session });
+        if (!coordinator || !(await this.hasCoordinatorCapacity(booking, coordinator, target, session)))
+            return null;
+        return coordinator;
+    }
+    static closePending(booking, reason, now = new Date()) {
+        for (const request of booking.assignment?.requests ?? []) {
+            if (request.status === "PENDING") {
+                request.status = "CANCELLED";
+                request.closureReason = reason;
+                request.respondedAt = now;
+            }
+        }
+    }
+    static clearHandover(booking, reason, now = new Date()) {
+        this.closePending(booking, "SYSTEM_CANCELLED", now);
+        if (activeHandover(booking.assignment?.reassignment)) {
+            booking.assignment.reassignment.status = "FAILED";
+            booking.assignment.reassignment.failureReason = reason;
+            booking.assignment.reassignment.failedAt = now;
+        }
+        booking.set("assignment.pendingReschedule", undefined);
+        booking.set("assignment.assignmentExpiresAt", undefined);
+        booking.set("assignment.responseDeadlineAt", undefined);
+    }
+    static async bookingNotice(booking, kind, message, session, coordinatorId) {
+        await OutboxService.createEvent({
+            // One event per business transition/round; request-level notices use a request-specific suffix.
+            eventId: `BOOKING.LIFECYCLE:${booking._id}:${booking.assignment?.currentRound ?? 1}:${kind}`,
+            eventType: DOMAIN_EVENTS.BOOKING_LIFECYCLE,
+            aggregateType: "BOOKING",
+            aggregateId: String(booking._id),
+            payload: {
+                bookingId: String(booking._id),
+                userId: booking.userId?.toString(),
+                coordinatorId,
+                bookingReference: booking.bookingReference,
+                kind,
+                message,
+            },
+            session,
+        });
+    }
     static async findNextAvailableCoordinator(booking, excludedCoordinatorIds = [], scheduledAt) {
         const locationIds = this.getBookingLocationIds(booking);
         const targetScheduledAt = scheduledAt ?? booking.scheduledAt;
@@ -555,7 +748,7 @@ export class BookingService {
             return null;
         }
         const query = {
-            role: "COORDINATOR",
+            role: Role.COORDINATOR,
             isActive: true,
             isDocumentVerified: true,
             "coordinatorProfile.approvalStatus": "APPROVED",
@@ -564,41 +757,36 @@ export class BookingService {
             "coordinatorProfile.unavailableDates": this.buildCoordinatorUnavailableDateFilter(targetScheduledAt),
         };
         if (locationIds.length > 0) {
-            query["coordinatorProfile.serviceableLocations.locationId"] = { $in: locationIds };
+            query["coordinatorProfile.serviceableLocations.locationId"] = { $all: locationIds };
         }
         if (excludedCoordinatorIds.length > 0) {
             query._id = { $nin: excludedCoordinatorIds };
         }
-        const candidates = await User.find(query)
-            .sort({
-            "coordinatorProfile.averageRating": -1,
-            "coordinatorProfile.totalAssignedBookings": 1,
-        })
-            .limit(20)
-            .lean();
-        if (!candidates.length) {
+        if (!locationIds.length || targetScheduledAt <= new Date())
             return null;
-        }
-        const scheduledDate = new Date(targetScheduledAt);
-        const { startOfDay, endOfDay } = indianBookingDayRange(scheduledDate);
-        for (const coordinator of candidates) {
-            const assignedBookings = await Booking.countDocuments({
-                isDeleted: false,
-                "assignment.assignedCoordinatorId": coordinator._id,
-                scheduledAt: { $gte: startOfDay, $lte: endOfDay },
-                status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
-            });
-            const maximumBookings = coordinator.coordinatorProfile?.maxDailyBookings ?? 5;
-            if (assignedBookings < maximumBookings) {
-                return coordinator;
-            }
+        // Examine all ordered candidates in bounded pages rather than repeatedly
+        // ignoring eligible coordinators outside a fixed top-20 pool.
+        for (let offset = 0;; offset += 50) {
+            const candidates = await User.find(query)
+                .sort({
+                "coordinatorProfile.totalAssignedBookings": 1,
+                "coordinatorProfile.averageRating": -1,
+                _id: 1,
+            })
+                .skip(offset)
+                .limit(50)
+                .lean();
+            for (const coordinator of candidates)
+                if (await this.hasCoordinatorCapacity(booking, coordinator, targetScheduledAt))
+                    return coordinator;
+            if (candidates.length < 50)
+                break;
         }
         return null;
     }
     static async assignCoordinatorRequest(params) {
         const { booking, coordinatorId, selectedBy, assignmentType, scheduledAt } = params;
         const now = new Date();
-        const responseDeadlineAt = new Date(now.getTime() + COORDINATOR_RESPONSE_TIME_MS);
         booking.assignment ??= { status: "NOT_STARTED", currentRound: 1, requests: [] };
         booking.assignment.requests ??= [];
         booking.assignment.currentRound ??= 1;
@@ -606,6 +794,11 @@ export class BookingService {
         if (!targetScheduledAt) {
             throw new Error("Booking schedule is required");
         }
+        const responseDeadlineAt = cappedDeadline(now, booking.assignment.assignedCoordinatorId &&
+            booking.scheduledAt &&
+            booking.scheduledAt < targetScheduledAt
+            ? booking.scheduledAt
+            : targetScheduledAt, bookingPolicy.responseMs);
         const coordinatorObjectId = new Types.ObjectId(coordinatorId.toString());
         // Reschedule coordinator-change flow: user may manually send requests to at most 3 coordinators in the same reschedule assignment round.
         const pendingReschedule = booking.assignment.pendingReschedule;
@@ -650,46 +843,44 @@ export class BookingService {
         // once any coordinator request is sent.
         booking.set("assignment.assignmentExpiresAt", undefined);
         // Release any previously accepted coordinator. This is required for: - normal reassignment - reschedule with coordinator change - any new assignment round The next coordinator must be able to atomically claim this booking.
-        this.clearAcceptedCoordinator(booking);
-        booking.status = "ASSIGNMENT_PENDING";
-        const session = await mongoose.startSession();
-        try {
-            await session.withTransaction(async () => {
-                const eligible = await User.exists({
-                    _id: coordinatorObjectId,
-                    role: "COORDINATOR",
-                    isActive: true,
-                    isDocumentVerified: true,
-                    "coordinatorProfile.approvalStatus": "APPROVED",
-                    "coordinatorProfile.availabilityStatus": "AVAILABLE",
-                    "coordinatorProfile.unavailableDates": this.buildCoordinatorUnavailableDateFilter(targetScheduledAt),
-                    ...(assignmentType === "AUTO"
-                        ? { "coordinatorProfile.autoAssignmentEnabled": true }
-                        : {}),
-                }).session(session);
-                if (!eligible)
-                    throw new Error("Coordinator is not available for the selected booking date");
-                await booking.save({ session });
-                await OutboxService.createEvent({
-                    eventId: `BOOKING.ASSIGNMENT_REQUESTED:${booking._id.toString()}:${booking.assignment.currentRound}:${coordinatorObjectId.toString()}`,
-                    eventType: DOMAIN_EVENTS.BOOKING_ASSIGNMENT_REQUESTED,
-                    aggregateType: "BOOKING",
-                    aggregateId: booking._id.toString(),
-                    payload: {
-                        bookingId: booking._id.toString(),
-                        bookingReference: booking.bookingReference,
-                        coordinatorId: coordinatorObjectId.toString(),
-                        scheduledAt: targetScheduledAt,
-                        responseDeadlineAt,
-                        coordinatorPayableAmount: booking.pricing.coordinatorPayableAmount,
-                    },
-                    session,
-                });
+        if (pendingReschedule && booking.assignment.assignedCoordinatorId) {
+            booking.assignment.status = "ACCEPTED";
+            booking.status = "ASSIGNED";
+        }
+        else {
+            this.clearAcceptedCoordinator(booking);
+            booking.status = "ASSIGNMENT_PENDING";
+        }
+        booking.assignment.responseDeadlineAt = responseDeadlineAt;
+        await mongoose.connection.transaction(async (session) => {
+            const eligible = await User.findOne({
+                _id: coordinatorObjectId,
+                ...this.coordinatorEligibility(booking, targetScheduledAt, assignmentType === "AUTO"),
+            }).session(session);
+            if (!eligible ||
+                !(await this.hasCoordinatorCapacity(booking, eligible, targetScheduledAt, session)))
+                throw new Error("Coordinator is not available for the selected booking date");
+            await booking.save({ session });
+            if (pendingReschedule &&
+                booking.assignment.requests.filter((r) => r.assignmentRound === booking.assignment?.currentRound).length === 1) {
+                await this.bookingNotice(booking, "RESCHEDULE_REQUESTED", "A new date has been requested. Your original booking remains valid until a replacement accepts.", session, booking.assignment.assignedCoordinatorId?.toString());
+            }
+            await OutboxService.createEvent({
+                eventId: `BOOKING.ASSIGNMENT_REQUESTED:${booking._id.toString()}:${booking.assignment.currentRound}:${coordinatorObjectId.toString()}`,
+                eventType: DOMAIN_EVENTS.BOOKING_ASSIGNMENT_REQUESTED,
+                aggregateType: "BOOKING",
+                aggregateId: booking._id.toString(),
+                payload: {
+                    bookingId: booking._id.toString(),
+                    bookingReference: booking.bookingReference,
+                    coordinatorId: coordinatorObjectId.toString(),
+                    scheduledAt: targetScheduledAt,
+                    responseDeadlineAt,
+                    coordinatorPayableAmount: booking.pricing.coordinatorPayableAmount,
+                },
+                session,
             });
-        }
-        finally {
-            await session.endSession();
-        }
+        });
         return booking;
     }
     static calculateExecutionProgress(serviceExecutions) {
@@ -747,207 +938,309 @@ export class BookingService {
         if (FamilyResearchPaymentService.isResearchOrder(orderId)) {
             if (paymentStatus === "SUCCESS") {
                 const result = await FamilyResearchPaymentService.syncPayment(orderId);
-                if (!result.confirmed) {
+                if (!result.confirmed && result.cashfreeOrderStatus !== "REVIEW_REQUIRED") {
                     throw new Error("Research payment confirmation is pending");
                 }
             }
             // Failed or abandoned payment attempts do not necessarily mean the entire order has failed.
             return;
         }
-        // EXISTING BOOKING PAYMENT
-        const booking = await Booking.findOne({ "payment.providerOrderId": orderId });
-        if (!booking) {
-            throw new Error(`Booking not found for ${orderId}`);
+        // Booking order IDs are recorded before creating the Cashfree order.
+        const booking = await Booking.findOne({
+            isDeleted: false,
+            $or: [
+                { "payment.providerOrderId": orderId },
+                { "payment.previousProviderOrderIds": orderId },
+            ],
+        });
+        if (!booking)
+            throw new Error("Booking not found for Cashfree order");
+        if (paymentStatus === "SUCCESS") {
+            // A provider may report SUCCESS for an authorization before capture.
+            // Let reconciliation confirm captured funds rather than advancing the booking.
+            if (payload?.data?.payment?.is_captured === false) {
+                await Booking.updateOne({
+                    _id: booking._id,
+                    status: "PENDING_PAYMENT",
+                    "payment.providerOrderId": orderId,
+                    "payment.status": { $in: ["PENDING", "PROCESSING", "FAILED"] },
+                    "payment.reconciliationState": { $nin: ["CLOSED", "REVIEW_REQUIRED"] },
+                }, { $set: { "payment.nextReconciliationAt": new Date() } });
+                return;
+            }
+            if (!paymentId)
+                throw new Error("Missing Cashfree payment ID");
+            const amount = Number(paymentAmount);
+            const rawPaidAt = payload?.data?.payment?.payment_completion_time ?? payload?.data?.payment?.payment_time;
+            const paidAt = rawPaidAt && !Number.isNaN(new Date(rawPaidAt).getTime())
+                ? new Date(rawPaidAt)
+                : new Date();
+            await this.confirmSuccessfulPayment({
+                bookingId: booking._id.toString(),
+                orderId,
+                providerPaymentId: String(paymentId),
+                amountPaid: amount,
+                paidAt,
+                ...(typeof paymentGroup === "string" && paymentGroup
+                    ? { paymentMethod: paymentGroup }
+                    : {}),
+                ...(typeof payload?.data?.payment?.payment_currency === "string"
+                    ? { currency: payload.data.payment.payment_currency }
+                    : {}),
+            });
+            return;
         }
+        // A failed attempt does not close an active Cashfree order. Ignore stale
+        // failure/abandonment callbacks after success, refund, cancellation or retry.
+        if (paymentStatus !== "FAILED")
+            return;
         const session = await mongoose.startSession();
+        let changed = false;
         try {
             await session.withTransaction(async () => {
-                if (paymentStatus === "SUCCESS") {
-                    const numericPaymentAmount = Number(paymentAmount);
-                    if (!Number.isFinite(numericPaymentAmount)) {
-                        throw new Error("Invalid payment amount received from Cashfree");
-                    }
-                    if (!paymentId) {
-                        throw new Error("Missing Cashfree payment ID");
-                    }
-                    await this.confirmSuccessfulPayment({
-                        bookingId: booking._id.toString(),
-                        orderId,
-                        providerPaymentId: String(paymentId),
-                        amountPaid: numericPaymentAmount,
-                        ...(typeof paymentGroup === "string" && paymentGroup
-                            ? { paymentMethod: paymentGroup }
-                            : {}),
+                const failedUpdate = await Booking.updateOne({
+                    _id: booking._id,
+                    isDeleted: false,
+                    status: "PENDING_PAYMENT",
+                    "payment.providerOrderId": orderId,
+                    "payment.status": { $in: ["PENDING", "PROCESSING"] },
+                    "payment.reconciliationState": { $ne: "REVIEW_REQUIRED" },
+                }, {
+                    $set: {
+                        "payment.status": "FAILED",
+                        "payment.failureReason": "Payment attempt failed",
+                        "payment.nextReconciliationAt": new Date(),
+                    },
+                }, { session });
+                changed = failedUpdate.modifiedCount > 0;
+                if (changed && booking.userId) {
+                    await OutboxService.createEvent({
+                        eventId: `PAYMENT.FAILED:${booking._id.toString()}:${paymentId ?? orderId}`,
+                        eventType: DOMAIN_EVENTS.PAYMENT_FAILED,
+                        aggregateType: "BOOKING",
+                        aggregateId: booking._id.toString(),
+                        payload: {
+                            bookingId: booking._id.toString(),
+                            bookingReference: booking.bookingReference,
+                            userId: booking.userId.toString(),
+                            reason: "Payment attempt failed",
+                        },
+                        session,
                     });
-                    return;
                 }
-                if (paymentStatus === "FAILED") {
-                    const failedUpdate = await Booking.updateOne({ _id: booking._id, "payment.status": { $ne: "FAILED" } }, { $set: { "payment.status": "FAILED", "payment.failureReason": "Payment failed" } }, { session });
-                    if (failedUpdate.modifiedCount > 0 && booking.userId) {
-                        await OutboxService.createEvent({
-                            eventId: `PAYMENT.FAILED:${booking._id.toString()}:${paymentId ?? orderId}`,
-                            eventType: DOMAIN_EVENTS.PAYMENT_FAILED,
-                            aggregateType: "BOOKING",
-                            aggregateId: booking._id.toString(),
-                            payload: {
-                                bookingId: booking._id.toString(),
-                                bookingReference: booking.bookingReference,
-                                userId: booking.userId.toString(),
-                                reason: "Payment failed",
-                            },
-                            session,
-                        });
-                    }
-                    return;
-                }
-                await this.invalidateBookingCache(booking._id.toString());
-                await Booking.updateOne({ _id: booking._id }, { $set: { "payment.status": "PENDING" } }, { session });
             });
-            if (paymentStatus === "SUCCESS" && booking.userId) {
-                await ReferralRewardService.processReferralReward(booking.userId.toString(), booking._id.toString());
-            }
-        }
-        catch (error) {
-            throw error;
         }
         finally {
             await session.endSession();
         }
+        if (changed)
+            await this.invalidateBookingCache(booking._id.toString());
     }
-    static async retryPayment(bookingId, userId) {
-        if (!Types.ObjectId.isValid(bookingId) || !Types.ObjectId.isValid(userId)) {
-            throw new Error("Invalid booking or user ID");
-        }
-        const booking = await Booking.findOne({ _id: bookingId, userId, isDeleted: false });
-        if (!booking) {
+    // Reserve a stable provider order ID before any external call. A lost response
+    // or concurrent retry uses the SAME Cashfree order, never a new chargeable order.
+    static async ensureCheckoutPaymentOrder(bookingId, userId) {
+        let booking = await Booking.findOne({ _id: bookingId, userId, isDeleted: false });
+        if (!booking)
             throw new Error("Booking not found");
+        if (booking.payment.status === "PAID")
+            return { paymentCompleted: true };
+        if (!canConfirmPayment(booking.status, booking.payment.status) ||
+            booking.payment.reconciliationState === "REVIEW_REQUIRED" ||
+            !booking.paymentExpiresAt ||
+            booking.paymentExpiresAt <= new Date())
+            throw new HttpError(409, "Checkout is expired or awaiting payment verification");
+        const cart = await Cart.exists({
+            _id: booking.cartId,
+            userId,
+            status: "CHECKOUT_PENDING",
+            activeBookingId: booking._id,
+        });
+        if (!cart)
+            throw new HttpError(409, "Checkout is no longer active");
+        if (!booking.payment.providerOrderId) {
+            const orderId = `GX-${booking._id}-${crypto.randomBytes(6).toString("hex")}`;
+            await Booking.updateOne({
+                _id: booking._id,
+                status: "PENDING_PAYMENT",
+                paymentExpiresAt: { $gt: new Date() },
+                "payment.status": { $in: ["PENDING", "PROCESSING", "FAILED"] },
+                "payment.reconciliationState": { $ne: "REVIEW_REQUIRED" },
+                $or: [
+                    { "payment.providerOrderId": { $exists: false } },
+                    { "payment.providerOrderId": null },
+                    { "payment.providerOrderId": "" },
+                ],
+            }, {
+                $set: {
+                    "payment.providerOrderId": orderId,
+                    "payment.lastAttemptAt": new Date(),
+                    "payment.nextReconciliationAt": new Date(),
+                },
+                $inc: { "payment.attempts": 1 },
+            });
+            booking = await Booking.findOne({ _id: bookingId, userId, isDeleted: false });
+            if (!booking)
+                throw new Error("Booking not found");
         }
-        if (booking.payment.status === "PAID") {
-            throw new Error("Booking already paid");
-        }
-        if (booking.status === "CANCELLED") {
-            throw new Error("Booking cancelled");
-        }
-        if (booking.status === "COMPLETED") {
-            throw new Error("Booking already completed");
-        }
-        // STEP 1: check existing order
-        if (booking.payment.providerOrderId) {
-            const order = await CashfreeService.getOrder(booking.payment.providerOrderId);
-            // CASE 1: reuse
-            if (order.order_status === "ACTIVE") {
-                return {
-                    orderId: booking.payment.providerOrderId,
-                    paymentSessionId: booking.payment.paymentSessionId,
-                };
-            }
-            if (order.order_status === "PAID") {
-                throw new Error("Payment Already done");
-            }
-        }
-        const newOrderId = `${booking.bookingReference}-${Date.now()}`;
+        if (booking.payment.status === "PAID")
+            return { paymentCompleted: true };
+        if (!canConfirmPayment(booking.status, booking.payment.status) ||
+            booking.payment.reconciliationState === "REVIEW_REQUIRED" ||
+            !booking.paymentExpiresAt ||
+            booking.paymentExpiresAt <= new Date())
+            throw new HttpError(409, "Checkout is no longer active");
+        const orderId = booking.payment.providerOrderId;
+        if (!orderId)
+            throw new HttpError(409, "Checkout order reservation failed; retry");
+        if (booking.payment.paymentSessionId)
+            return {
+                orderId,
+                paymentSessionId: booking.payment.paymentSessionId,
+                reusedPaymentSession: true,
+            };
         const order = await CashfreeService.createOrder({
-            orderId: newOrderId,
+            orderId,
             amount: booking.pricing.grandTotal,
+            userId,
             customerName: booking.customerDetails?.name || "Customer",
             customerEmail: booking.customerDetails?.email || "",
             customerPhone: booking.customerDetails?.phone || "",
-            userId: userId,
         });
-        const now = new Date();
-        const paymentExpiresAt = new Date(now.getTime() + 30 * 60 * 1000);
-        await Booking.updateOne({ _id: booking._id }, {
-            $set: {
-                status: "PENDING_PAYMENT",
-                paymentExpiresAt,
-                "payment.status": "PENDING",
-                "payment.providerOrderId": order.order_id,
-                "payment.paymentSessionId": order.payment_session_id,
-                "payment.lastAttemptAt": now,
-                "assignment.status": "NOT_STARTED",
-            },
-            $unset: { "payment.failureReason": 1 },
-            $inc: { "payment.attempts": 1 },
-        });
+        if (order?.order_id !== orderId ||
+            typeof order.payment_session_id !== "string" ||
+            !order.payment_session_id)
+            throw new Error("Cashfree returned an invalid checkout order");
+        // Persist the response only while this order is still current. Use the
+        // gateway's expiry time when available, synchronizing both documents.
+        const gatewayExpiry = new Date(order.order_expiry_time ?? "");
+        const expiry = !Number.isNaN(+gatewayExpiry) ? gatewayExpiry : booking.paymentExpiresAt;
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                const updated = await Booking.updateOne({
+                    _id: booking._id,
+                    status: "PENDING_PAYMENT",
+                    "payment.providerOrderId": orderId,
+                    "payment.status": { $in: ["PENDING", "PROCESSING", "FAILED"] },
+                    "payment.reconciliationState": { $ne: "REVIEW_REQUIRED" },
+                }, {
+                    $set: {
+                        "payment.paymentSessionId": order.payment_session_id,
+                        paymentExpiresAt: expiry,
+                    },
+                }, { session });
+                if (updated.matchedCount) {
+                    const linkedCart = await Cart.updateOne({ _id: booking.cartId, status: "CHECKOUT_PENDING", activeBookingId: booking._id }, { $set: { checkoutExpiresAt: expiry } }, { session });
+                    if (!linkedCart.matchedCount)
+                        throw new HttpError(409, "Checkout cart changed during payment setup");
+                }
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+        if (typeof order.order_status === "string" && order.order_status !== "ACTIVE") {
+            await this.reconcileBookingPayment(bookingId);
+        }
+        const latest = await Booking.findById(bookingId)
+            .select("status payment paymentExpiresAt")
+            .lean();
+        if (latest?.payment.status === "PAID")
+            return { paymentCompleted: true };
+        if (!latest ||
+            latest.status !== "PENDING_PAYMENT" ||
+            latest.payment.providerOrderId !== orderId ||
+            latest.payment.reconciliationState === "REVIEW_REQUIRED" ||
+            !latest.paymentExpiresAt ||
+            latest.paymentExpiresAt <= new Date())
+            throw new HttpError(409, "Checkout is no longer active");
         await this.invalidateBookingCache(bookingId);
         return {
-            orderId: order.order_id,
+            orderId,
             paymentSessionId: order.payment_session_id,
+            reusedPaymentSession: false,
         };
+    }
+    static async retryPayment(bookingId, userId) {
+        if (!Types.ObjectId.isValid(bookingId) || !Types.ObjectId.isValid(userId))
+            throw new HttpError(400, "Invalid booking or user ID");
+        let booking = await Booking.findOne({ _id: bookingId, userId, isDeleted: false });
+        if (!booking)
+            throw new HttpError(404, "Booking not found");
+        if (!["PENDING_PAYMENT", "EXPIRED"].includes(booking.status) ||
+            !isUnpaid(booking.payment.status))
+            throw new HttpError(409, "Booking cannot be retried");
+        if (booking.payment.providerOrderId ||
+            booking.status === "EXPIRED" ||
+            (booking.paymentExpiresAt && booking.paymentExpiresAt <= new Date())) {
+            const reconciliation = await this.reconcileBookingPayment(bookingId);
+            if (reconciliation.outcome === "ERROR" && booking.payment.paymentSessionId)
+                throw new HttpError(503, "Payment verification temporarily unavailable; retry shortly");
+            if (reconciliation.outcome === "WAITING" &&
+                "providerStatus" in reconciliation &&
+                reconciliation.providerStatus !== "ACTIVE")
+                throw new HttpError(409, "Cashfree payment is still being verified");
+            booking = await Booking.findOne({ _id: bookingId, userId, isDeleted: false });
+            if (!booking)
+                throw new HttpError(404, "Booking not found");
+        }
+        if (booking.payment.status === "PAID")
+            throw new HttpError(409, "Booking already paid");
+        if (booking.status === "EXPIRED" && booking.payment.reconciliationState === "CLOSED") {
+            // Use the same validated checkout path (and existing unpaid booking
+            // reference). Do not create a new gateway order from a stale snapshot.
+            const { default: CartService } = await import("./cart.service.js");
+            const checkout = await CartService.checkoutCart(userId, booking.cartId.toString());
+            return {
+                ...checkout,
+                orderId: checkout.providerOrderId,
+                paymentSessionId: checkout.paymentSessionId,
+            };
+        }
+        return this.ensureCheckoutPaymentOrder(bookingId, userId);
     }
     static async getPaymentStatus(cartId, userId) {
         if (!Types.ObjectId.isValid(cartId) || !Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid cart or user ID");
         }
         const cart = await Cart.findOne({ _id: cartId, userId });
-        if (!cart?.activeBookingId) {
+        if (!cart)
             return { hasPendingPayment: false, paymentStatus: null, bookingStatus: null };
-        }
-        const booking = await Booking.findOne({ _id: cart.activeBookingId, userId, isDeleted: false });
-        if (!booking) {
+        let booking = cart.activeBookingId
+            ? await Booking.findOne({ _id: cart.activeBookingId, userId, isDeleted: false })
+            : await Booking.findOne({ cartId: cart._id, userId, status: "EXPIRED", isDeleted: false });
+        if (!booking)
             return { hasPendingPayment: false, paymentStatus: null, bookingStatus: null };
-        }
         let cashfreeStatus = null;
-        if (booking.payment.providerOrderId) {
+        if (booking.payment.providerOrderId &&
+            booking.status === "PENDING_PAYMENT" &&
+            isUnpaid(booking.payment.status)) {
             try {
                 const order = await CashfreeService.getOrder(booking.payment.providerOrderId);
-                cashfreeStatus = order.order_status;
+                cashfreeStatus = typeof order?.order_status === "string" ? order.order_status : "UNKNOWN";
+                if (cashfreeStatus !== "ACTIVE" ||
+                    (booking.paymentExpiresAt && booking.paymentExpiresAt <= new Date())) {
+                    await this.reconcileBookingPayment(booking._id.toString());
+                    booking = (await Booking.findById(booking._id)) ?? booking;
+                }
             }
-            catch (err) {
-                console.error(err);
+            catch {
                 cashfreeStatus = "UNKNOWN";
             }
         }
-        let syncedPaidAt;
-        // Sync DB if needed
-        if (cashfreeStatus === "PAID" &&
-            booking.payment.status !== "PAID" &&
-            booking.payment.providerOrderId) {
-            const successfulPayment = await CashfreeService.getSuccessfulPaymentForOrder(booking.payment.providerOrderId);
-            // Do NOT mark the Booking PAID just because order_status says PAID if the actual successful payment transaction cannot be obtained.
-            if (successfulPayment) {
-                const paidAtRaw = successfulPayment.payment_completion_time ?? successfulPayment.payment_time;
-                const paidAt = paidAtRaw && !Number.isNaN(new Date(paidAtRaw).getTime())
-                    ? new Date(paidAtRaw)
-                    : new Date();
-                await this.confirmSuccessfulPayment({
-                    bookingId: booking._id.toString(),
-                    orderId: booking.payment.providerOrderId,
-                    providerPaymentId: String(successfulPayment.cf_payment_id),
-                    amountPaid: Number(successfulPayment.payment_amount),
-                    ...(successfulPayment.payment_group
-                        ? { paymentMethod: successfulPayment.payment_group }
-                        : {}),
-                    paidAt,
-                });
-                // Refresh because confirmSuccessfulPayment wrote the actual database state.
-                const refreshed = await Booking.findById(booking._id).select("status payment").lean();
-                if (refreshed) {
-                    booking.status = refreshed.status;
-                    booking.payment.status = refreshed.payment.status;
-                    if (refreshed.payment.paidAt !== undefined) {
-                        booking.payment.paidAt = refreshed.payment.paidAt;
-                    }
-                    else {
-                        delete booking.payment.paidAt;
-                    }
-                    if (refreshed.payment.providerPaymentId !== undefined) {
-                        booking.payment.providerPaymentId = refreshed.payment.providerPaymentId;
-                    }
-                    else {
-                        delete booking.payment.providerPaymentId;
-                    }
-                    if (refreshed.payment.amountPaid !== undefined) {
-                        booking.payment.amountPaid = refreshed.payment.amountPaid;
-                    }
-                    else {
-                        delete booking.payment.amountPaid;
-                    }
-                }
-            }
-        }
-        const hasPending = cashfreeStatus === "ACTIVE" || cashfreeStatus === "PENDING";
-        const canRetry = cashfreeStatus === "EXPIRED" || cashfreeStatus === "FAILED" || cashfreeStatus === "UNKNOWN";
+        else if (booking.payment.status === "PAID")
+            cashfreeStatus = "PAID";
+        else if (booking.payment.reconciliationState === "CLOSED")
+            cashfreeStatus = "EXPIRED";
+        const reviewRequired = booking.payment.reconciliationState === "REVIEW_REQUIRED";
+        const hasPending = booking.status === "PENDING_PAYMENT" && isUnpaid(booking.payment.status);
+        const canRetry = !reviewRequired &&
+            isUnpaid(booking.payment.status) &&
+            ((booking.status === "EXPIRED" && booking.payment.reconciliationState === "CLOSED") ||
+                (hasPending &&
+                    (cashfreeStatus === "ACTIVE" || !booking.payment.providerOrderId) &&
+                    !!booking.paymentExpiresAt &&
+                    booking.paymentExpiresAt > new Date()));
         return {
             hasPendingPayment: hasPending,
             bookingId: booking._id,
@@ -957,7 +1250,10 @@ export class BookingService {
             cashfreeOrderStatus: cashfreeStatus,
             totalAmount: booking.pricing.grandTotal,
             canRetry,
-            paymentSessionId: booking.payment.paymentSessionId,
+            reconciliationState: booking.payment.reconciliationState ?? null,
+            paymentSessionId: hasPending && !reviewRequired && cashfreeStatus === "ACTIVE"
+                ? booking.payment.paymentSessionId
+                : undefined,
         };
     }
     static async findBookings(params) {
@@ -1425,7 +1721,9 @@ export class BookingService {
         if (booking.payment.status !== "PAID") {
             throw new Error("Only paid bookings can be rescheduled");
         }
-        if (booking.execution?.startedAt || booking.status === "IN_PROGRESS") {
+        if (booking.execution?.startedAt ||
+            booking.status === "IN_PROGRESS" ||
+            (booking.scheduledAt && booking.scheduledAt <= new Date())) {
             throw new Error("Booking cannot be rescheduled after execution has started");
         }
         const activeReassignment = booking.assignment?.reassignment;
@@ -1433,6 +1731,8 @@ export class BookingService {
             ["PENDING_REPLACEMENT", "REPLACEMENT_REQUESTED"].includes(activeReassignment.status)) {
             throw new Error("Booking cannot be rescheduled while reassignment is in progress");
         }
+        if (booking.assignment?.pendingReschedule)
+            throw new Error("A reschedule request is already pending; cancel it first");
         const newSchedule = new Date(scheduledAt);
         if (Number.isNaN(newSchedule.getTime())) {
             throw new Error("Invalid scheduled date");
@@ -1462,6 +1762,7 @@ export class BookingService {
                 "coordinatorProfile.totalRatings": 1,
                 "coordinatorProfile.totalCompletedBookings": 1,
                 "coordinatorProfile.maxDailyBookings": 1,
+                "coordinatorProfile.serviceableLocations": 1,
             })
                 .lean();
             if (!coordinator) {
@@ -1478,21 +1779,12 @@ export class BookingService {
                 coordinator.isDocumentVerified === true &&
                 coordinator.coordinatorProfile?.approvalStatus === "APPROVED" &&
                 coordinator.coordinatorProfile?.availabilityStatus === "AVAILABLE" &&
-                !coordinatorUnavailableOnDate;
+                !coordinatorUnavailableOnDate &&
+                this.getBookingLocationIds(booking).every((id) => coordinator.coordinatorProfile?.serviceableLocations?.some((loc) => String(loc.locationId) === String(id)));
             // Check daily booking capacity on the requested NEW schedule date.
             let hasScheduleCapacity = false;
             if (coordinatorOperationallyAvailable) {
-                const { startOfDay, endOfDay } = indianBookingDayRange(newSchedule);
-                const assignedBookings = await Booking.countDocuments({
-                    // Do not count the same booking.
-                    _id: { $ne: booking._id },
-                    isDeleted: false,
-                    "assignment.assignedCoordinatorId": coordinatorId,
-                    scheduledAt: { $gte: startOfDay, $lte: endOfDay },
-                    status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
-                });
-                const maxDailyBookings = coordinator.coordinatorProfile?.maxDailyBookings ?? 5;
-                hasScheduleCapacity = assignedBookings < maxDailyBookings;
+                hasScheduleCapacity = await this.hasCoordinatorCapacity(booking, coordinator, newSchedule);
             }
             const coordinatorAvailable = coordinatorOperationallyAvailable && hasScheduleCapacity;
             // Current coordinator cannot currently serve the requested date. IMPORTANT: We do NOT: - change scheduledAt - remove current coordinator - change old ACCEPTED request - create pendingReschedule yet Nothing changes until the customer actually chooses a replacement.
@@ -1527,7 +1819,39 @@ export class BookingService {
         }
         // COMMIT RESCHEDULE Reaches here when: 1. Existing coordinator is available,    so we retain them automatically. OR 2. Booking does not currently have    an accepted coordinator.
         const previousScheduledAt = booking.scheduledAt;
+        this.closePending(booking, "RESCHEDULE_COORDINATOR_CHANGE", now);
+        if (booking.assignment) {
+            booking.assignment.currentRound = (booking.assignment.currentRound ?? 1) + 1;
+            if (coordinatorId && booking.status === "ASSIGNED") {
+                const accepted = [...booking.assignment.requests]
+                    .reverse()
+                    .find((r) => r.status === "ACCEPTED" && String(r.coordinatorId) === String(coordinatorId));
+                if (accepted) {
+                    // Keep old request as history; new date has its own accepted record.
+                    accepted.status = "SUPERSEDED";
+                    accepted.closureReason = "RESCHEDULE_COORDINATOR_CHANGE";
+                    booking.assignment.requests.push({
+                        coordinatorId,
+                        status: "ACCEPTED",
+                        assignmentRound: booking.assignment.currentRound,
+                        assignmentType: "MANUAL",
+                        requestedAt: now,
+                        respondedAt: now,
+                        responseDeadlineAt: now,
+                        scheduledAt: newSchedule,
+                        requestedBy: new Types.ObjectId(userId),
+                    });
+                }
+            }
+            else {
+                booking.assignment.status = "PENDING_SELECTION";
+                booking.assignment.assignmentExpiresAt = cappedDeadline(now, newSchedule, bookingPolicy.selectionMs);
+                booking.status = "CONFIRMED";
+            }
+            booking.set("assignment.responseDeadlineAt", undefined);
+        }
         booking.scheduledAt = newSchedule;
+        booking.set("lifecycleReview", undefined);
         booking.rescheduleHistory ??= [];
         const rescheduleEntry = {
             newScheduledAt: newSchedule,
@@ -1540,33 +1864,31 @@ export class BookingService {
             rescheduleEntry.previousScheduledAt = previousScheduledAt;
         }
         booking.rescheduleHistory.push(rescheduleEntry);
-        const session = await mongoose.startSession();
-        try {
-            await session.withTransaction(async () => {
-                await booking.save({ session });
-                if (booking.userId) {
-                    await OutboxService.createEvent({
-                        eventId: `BOOKING.RESCHEDULED:${booking._id.toString()}:${newSchedule.getTime()}`,
-                        eventType: DOMAIN_EVENTS.BOOKING_RESCHEDULED,
-                        aggregateType: "BOOKING",
-                        aggregateId: booking._id.toString(),
-                        payload: {
-                            bookingId: booking._id.toString(),
-                            bookingReference: booking.bookingReference,
-                            userId: booking.userId.toString(),
-                            coordinatorId: booking.assignment?.assignedCoordinatorId?.toString() ?? null,
-                            previousScheduledAt: previousScheduledAt ?? null,
-                            scheduledAt: newSchedule,
-                            reason: reason.trim(),
-                        },
-                        session,
-                    });
-                }
-            });
-        }
-        finally {
-            await session.endSession();
-        }
+        await mongoose.connection.transaction(async (session) => {
+            if (coordinatorId &&
+                booking.status === "ASSIGNED" &&
+                !(await this.lockCoordinatorCapacity(booking, coordinatorId, newSchedule, session)))
+                throw new HttpError(409, "Coordinator capacity changed; select another coordinator");
+            await booking.save({ session });
+            if (booking.userId) {
+                await OutboxService.createEvent({
+                    eventId: `BOOKING.RESCHEDULED:${booking._id.toString()}:${booking.assignment?.currentRound ?? 1}:${newSchedule.getTime()}`,
+                    eventType: DOMAIN_EVENTS.BOOKING_RESCHEDULED,
+                    aggregateType: "BOOKING",
+                    aggregateId: booking._id.toString(),
+                    payload: {
+                        bookingId: booking._id.toString(),
+                        bookingReference: booking.bookingReference,
+                        userId: booking.userId.toString(),
+                        coordinatorId: booking.assignment?.assignedCoordinatorId?.toString() ?? null,
+                        previousScheduledAt: previousScheduledAt ?? null,
+                        scheduledAt: newSchedule,
+                        reason: reason.trim(),
+                    },
+                    session,
+                });
+            }
+        });
         await this.invalidateBookingCache(bookingId);
         return {
             rescheduled: true,
@@ -1590,6 +1912,36 @@ export class BookingService {
         if (!Types.ObjectId.isValid(userId)) {
             throw new Error("Invalid user ID");
         }
+        // Payment-owned transitions must never bypass Cashfree verification.
+        if (status === "PENDING_PAYMENT")
+            throw new HttpError(409, "Use the verified payment retry flow to reopen checkout");
+        if (status === "EXPIRED") {
+            const before = await Booking.findOne({ _id: bookingId, isDeleted: false });
+            if (!before)
+                throw new HttpError(404, "Booking not found");
+            if (before.status !== "PENDING_PAYMENT" ||
+                !before.paymentExpiresAt ||
+                before.paymentExpiresAt > new Date())
+                throw new HttpError(409, "Only a due pending checkout can expire");
+            const previousStatus = before.status;
+            await this.reconcileBookingPayment(bookingId);
+            const after = await Booking.findOne({ _id: bookingId, isDeleted: false });
+            if (!after)
+                throw new HttpError(404, "Booking not found");
+            if (after.status !== "EXPIRED" || after.payment.reconciliationState !== "CLOSED")
+                throw new HttpError(409, "Payment has not been verified as unpaid and closed");
+            return {
+                bookingId: after._id,
+                bookingReference: after.bookingReference,
+                previousStatus,
+                currentStatus: after.status,
+                paymentStatus: after.payment.status,
+                ...(after.assignment?.status ? { assignmentStatus: after.assignment.status } : {}),
+                ...(after.execution?.stage ? { executionStage: after.execution.stage } : {}),
+            };
+        }
+        if (["ASSIGNED", "IN_PROGRESS", "COMPLETED"].includes(status))
+            throw new HttpError(409, "Use the coordinator acceptance, arrival, OTP and proof-based execution endpoints");
         const session = await mongoose.startSession();
         let result;
         try {
@@ -1597,6 +1949,32 @@ export class BookingService {
                 const booking = await Booking.findOne({ _id: bookingId, isDeleted: false }).session(session);
                 if (!booking) {
                     throw new Error("Booking not found");
+                }
+                if (status === "CANCELLED") {
+                    if ((role === Role.USER && String(booking.userId) !== userId) ||
+                        (role === Role.COORDINATOR &&
+                            String(booking.assignment?.assignedCoordinatorId) !== userId) ||
+                        ![Role.USER, Role.COORDINATOR, Role.ADMIN].includes(role))
+                        throw new HttpError(403, "You are not authorized to cancel this booking");
+                    if (booking.execution?.startedAt)
+                        throw new HttpError(409, "Started bookings require support review");
+                    if (booking.status === "CANCELLED") {
+                        result = {
+                            bookingId: booking._id,
+                            bookingReference: booking.bookingReference,
+                            previousStatus: booking.status,
+                            currentStatus: booking.status,
+                            paymentStatus: booking.payment.status,
+                        };
+                        return;
+                    }
+                }
+                else {
+                    // Generic status updates may not invalidate a live assigned coordinator or a handover.
+                    if (booking.assignment?.assignedCoordinatorId ||
+                        booking.assignment?.pendingReschedule ||
+                        activeHandover(booking.assignment?.reassignment))
+                        throw new HttpError(409, "Use reassignment or reschedule workflow");
                 }
                 const previousStatus = booking.status;
                 const allowedTransitions = STATUS_TRANSITIONS[booking.status];
@@ -1617,125 +1995,24 @@ export class BookingService {
                     return booking.assignment;
                 };
                 switch (status) {
-                    case "PENDING_PAYMENT": {
-                        booking.status = "PENDING_PAYMENT";
-                        booking.payment.status = "PENDING";
-                        const assignment = ensureAssignment();
-                        assignment.status = "NOT_STARTED";
-                        break;
-                    }
                     case "CONFIRMED": {
                         booking.status = "CONFIRMED";
                         const assignment = ensureAssignment();
+                        this.closePending(booking, "SYSTEM_CANCELLED", now);
+                        assignment.currentRound = (assignment.currentRound ?? 1) + 1;
                         assignment.status = "PENDING_SELECTION";
+                        if (booking.scheduledAt && booking.scheduledAt > now)
+                            assignment.assignmentExpiresAt = cappedDeadline(now, booking.scheduledAt, bookingPolicy.selectionMs);
                         break;
                     }
                     case "ASSIGNMENT_PENDING": {
+                        if (booking.assignment?.assignedCoordinatorId)
+                            throw new HttpError(409, "Use the reassignment workflow");
                         booking.status = "ASSIGNMENT_PENDING";
                         const assignment = ensureAssignment();
                         assignment.status = assignment.assignedCoordinatorId
                             ? "PENDING_RESPONSE"
                             : "PENDING_SELECTION";
-                        break;
-                    }
-                    case "ASSIGNED": {
-                        const assignment = ensureAssignment();
-                        if (!assignment.assignedCoordinatorId) {
-                            throw new Error("Coordinator must be assigned before booking can be marked as ASSIGNED");
-                        }
-                        booking.status = "ASSIGNED";
-                        assignment.status = "ACCEPTED";
-                        assignment.assignedAt ??= now;
-                        assignment.coordinatorAcceptedAt ??= now;
-                        break;
-                    }
-                    case "IN_PROGRESS": {
-                        const assignment = ensureAssignment();
-                        if (assignment.status !== "ACCEPTED" || !assignment.assignedCoordinatorId) {
-                            throw new Error("Booking must have an accepted coordinator before starting");
-                        }
-                        booking.status = "IN_PROGRESS";
-                        if (!booking.execution) {
-                            booking.execution = {
-                                stage: "SERVICE_EXECUTION",
-                                startedAt: now,
-                                serviceExecutions: [],
-                                milestones: [],
-                                progressPercentage: 0,
-                            };
-                        }
-                        else {
-                            booking.execution.stage = "SERVICE_EXECUTION";
-                            booking.execution.startedAt ??= now;
-                        }
-                        break;
-                    }
-                    case "COMPLETED": {
-                        const assignedCoordinatorId = booking.assignment?.assignedCoordinatorId;
-                        if (!assignedCoordinatorId) {
-                            throw new Error("Assigned coordinator is required before completing booking");
-                        }
-                        if (booking.assignment?.status !== "ACCEPTED") {
-                            throw new Error("Booking must have an accepted coordinator before completion");
-                        }
-                        const serviceExecutions = booking.execution?.serviceExecutions ?? [];
-                        const allServicesCompleted = serviceExecutions.length > 0 &&
-                            serviceExecutions.every((service) => service.status === "COMPLETED" ||
-                                service.status === "SKIPPED" ||
-                                service.status === "CANCELLED");
-                        if (!allServicesCompleted) {
-                            throw new Error("All booking services must be resolved before completion");
-                        }
-                        // First complete all booking-side state.
-                        booking.status = "COMPLETED";
-                        booking.completedAt = now;
-                        if (!booking.execution) {
-                            booking.execution = {
-                                stage: "FINISHED",
-                                startedAt: now,
-                                finishedAt: now,
-                                serviceExecutions,
-                                milestones: [],
-                                progressPercentage: 100,
-                            };
-                        }
-                        else {
-                            booking.execution.stage = "FINISHED";
-                            booking.execution.startedAt ??= now;
-                            booking.execution.finishedAt = now;
-                            booking.execution.progressPercentage = 100;
-                        }
-                        // Credit the FINAL assigned coordinator. IMPORTANT: The amount comes from the frozen booking coordinatorPayableAmount. We do NOT recalculate commission here.
-                        const coordinatorPayableAmount = booking.pricing.coordinatorPayableAmount;
-                        if (!Number.isFinite(coordinatorPayableAmount) || coordinatorPayableAmount < 0) {
-                            throw new Error("Invalid coordinator payable amount");
-                        }
-                        if (coordinatorPayableAmount > 0) {
-                            const walletTransaction = await WalletService.creditCoordinatorEarning({
-                                coordinatorId: assignedCoordinatorId,
-                                bookingId: booking._id,
-                                amount: coordinatorPayableAmount,
-                                session,
-                            });
-                            booking.coordinatorSettlement = {
-                                status: "CREDITED",
-                                coordinatorId: assignedCoordinatorId,
-                                payableAmount: coordinatorPayableAmount,
-                                walletTransactionId: walletTransaction._id,
-                                creditedAt: now,
-                            };
-                        }
-                        else {
-                            // Zero-payable edge case. No zero-value wallet transaction is created.
-                            booking.coordinatorSettlement = {
-                                status: "CREDITED",
-                                coordinatorId: assignedCoordinatorId,
-                                payableAmount: 0,
-                                creditedAt: now,
-                            };
-                        }
-                        // Update coordinator statistics in the SAME transaction.
-                        await User.updateOne({ _id: assignedCoordinatorId }, { $inc: { "coordinatorProfile.totalCompletedBookings": 1 } }, { session });
                         break;
                     }
                     case "CANCELLED": {
@@ -1744,6 +2021,20 @@ export class BookingService {
                             throw new Error("Cancellation reason required");
                         }
                         booking.status = "CANCELLED";
+                        this.clearHandover(booking, "Booking cancelled", now);
+                        if (booking.assignment)
+                            booking.assignment.status = "REJECTED";
+                        for (const request of booking.assignment?.requests ?? []) {
+                            if (request.status === "ACCEPTED") {
+                                request.status = "CANCELLED";
+                                request.closureReason = "USER_CANCELLED";
+                            }
+                        }
+                        // Preserve payer/assigned coordinator for refund + cancellation history.
+                        // Payment reconciliation owns any still-open Cashfree order and cart lock.
+                        if (isUnpaid(booking.payment.status))
+                            booking.payment.nextReconciliationAt = now;
+                        await ChatConversationService.closeForBooking({ bookingId, session });
                         booking.cancellation = {
                             reason: normalizedReason,
                             cancelledAt: now,
@@ -1754,12 +2045,6 @@ export class BookingService {
                         };
                         break;
                     }
-                    case "EXPIRED": {
-                        booking.status = "EXPIRED";
-                        booking.payment.status = "FAILED";
-                        booking.payment.failureReason = "Payment expired";
-                        break;
-                    }
                 }
                 // Save booking only once. For COMPLETED this means: Booking completion + wallet credit + coordinator settlement + coordinator statistics are all inside the SAME transaction.
                 await booking.save({ session });
@@ -1767,7 +2052,7 @@ export class BookingService {
                 if (booking.userId) {
                     if (status === "CONFIRMED") {
                         await OutboxService.createEvent({
-                            eventId: `BOOKING.CONFIRMED:${booking._id.toString()}`,
+                            eventId: `BOOKING.CONFIRMED:${booking._id.toString()}:${booking.assignment?.currentRound ?? 1}`,
                             eventType: DOMAIN_EVENTS.BOOKING_CONFIRMED,
                             aggregateType: "BOOKING",
                             aggregateId: booking._id.toString(),
@@ -1796,39 +2081,6 @@ export class BookingService {
                             session,
                         });
                     }
-                    if (status === "IN_PROGRESS") {
-                        await OutboxService.createEvent({
-                            eventId: `BOOKING.STARTED:${booking._id.toString()}`,
-                            eventType: DOMAIN_EVENTS.BOOKING_STARTED,
-                            aggregateType: "BOOKING",
-                            aggregateId: booking._id.toString(),
-                            payload: {
-                                bookingId: booking._id.toString(),
-                                bookingReference: booking.bookingReference,
-                                userId: booking.userId.toString(),
-                                coordinatorId: booking.assignment?.assignedCoordinatorId?.toString() ?? null,
-                                startedAt: booking.execution?.startedAt ?? now,
-                            },
-                            session,
-                        });
-                    }
-                    if (status === "COMPLETED") {
-                        await OutboxService.createEvent({
-                            eventId: `BOOKING.COMPLETED:${booking._id.toString()}`,
-                            eventType: DOMAIN_EVENTS.BOOKING_COMPLETED,
-                            aggregateType: "BOOKING",
-                            aggregateId: booking._id.toString(),
-                            payload: {
-                                bookingId: booking._id.toString(),
-                                bookingReference: booking.bookingReference,
-                                userId: booking.userId.toString(),
-                                coordinatorId: booking.assignment?.assignedCoordinatorId?.toString() ?? null,
-                                coordinatorPayableAmount: booking.pricing.coordinatorPayableAmount,
-                                completedAt: booking.completedAt ?? now,
-                            },
-                            session,
-                        });
-                    }
                 }
                 result = {
                     bookingId: booking._id,
@@ -1846,6 +2098,366 @@ export class BookingService {
         }
         await this.invalidateBookingCache(bookingId);
         return result;
+    }
+    static async resolveBookingReview(input) {
+        const { bookingId, actorId, action, reason, idempotencyKey } = input;
+        if (!Types.ObjectId.isValid(bookingId) ||
+            !Types.ObjectId.isValid(actorId) ||
+            !/^[A-Za-z0-9_-]{16,100}$/.test(idempotencyKey) ||
+            typeof reason !== "string" ||
+            !reason.trim() ||
+            reason.length > 500)
+            throw new HttpError(400, "Invalid booking resolution input");
+        const finance = ["APPROVE_SETTLEMENT", "REVERSE_SETTLEMENT", "APPROVE_REFUND"].includes(action);
+        const id = crypto
+            .createHash("sha256")
+            .update(bookingId.toLowerCase() + ":" + idempotencyKey)
+            .digest("hex");
+        const fingerprint = crypto
+            .createHash("sha256")
+            .update(JSON.stringify([
+            actorId,
+            action,
+            reason,
+            input.expectedFlaggedAt,
+            input.scheduledAt,
+            input.amount,
+        ]))
+            .digest("hex");
+        const session = await mongoose.startSession();
+        let released = [];
+        try {
+            const result = await session.withTransaction(async () => {
+                released = [];
+                const prior = await BookingResolution.findById(id).session(session);
+                if (prior && prior.fingerprint !== fingerprint)
+                    throw new HttpError(409, "Resolution idempotency conflict");
+                if (prior?.status === "RESOLVED")
+                    return prior;
+                const booking = await Booking.findOne({ _id: bookingId, isDeleted: false }).session(session);
+                if (!booking)
+                    throw new HttpError(404, "Booking not found");
+                if (!["PAID", "PARTIAL_REFUND", "REFUNDED"].includes(booking.payment.status))
+                    throw new HttpError(409, "Booking payment not verified");
+                const now = new Date();
+                const terminal = ["COMPLETED", "CANCELLED"].includes(booking.status);
+                const settlement = booking.coordinatorSettlement;
+                const pendingReversal = await BookingResolution.exists({
+                    bookingId: booking._id,
+                    status: "PENDING_FUNDS",
+                    _id: { $ne: id },
+                }).session(session);
+                if (pendingReversal)
+                    throw new HttpError(409, "Resolve the pending earning reversal first");
+                if (action === "OPEN_DISPUTE") {
+                    if (!terminal || booking.lifecycleReview?.flaggedAt)
+                        throw new HttpError(409, "Only unflagged terminal bookings can open a dispute");
+                    booking.lifecycleReview = { reason: "DISPUTE", flaggedAt: now };
+                }
+                else {
+                    if (!booking.lifecycleReview?.flaggedAt ||
+                        +booking.lifecycleReview.flaggedAt !== Date.parse(input.expectedFlaggedAt ?? ""))
+                        throw new HttpError(409, "Review changed; refresh the booking");
+                }
+                let walletTransactionId;
+                let status = "RESOLVED";
+                if (action === "RESCHEDULE") {
+                    if (booking.status !== "ASSIGNED" || booking.execution?.startedAt || !booking.assignment)
+                        throw new HttpError(409, "Only an unstarted assigned booking can be rescheduled");
+                    const date = new Date(input.scheduledAt ?? "");
+                    if (!Number.isFinite(+date) || +date <= +now)
+                        throw new HttpError(400, "Future schedule required");
+                    const oldCoordinator = booking.assignment.assignedCoordinatorId?.toString();
+                    const oldSchedule = booking.scheduledAt;
+                    this.clearHandover(booking, reason, now);
+                    for (const request of booking.assignment.requests ?? [])
+                        if (request.status === "ACCEPTED") {
+                            request.status = "SUPERSEDED";
+                            request.closureReason = "RESCHEDULE_COORDINATOR_CHANGE";
+                        }
+                    this.clearAcceptedCoordinator(booking);
+                    booking.assignment.currentRound = (booking.assignment.currentRound ?? 1) + 1;
+                    booking.assignment.status = "PENDING_SELECTION";
+                    booking.assignment.assignmentExpiresAt = cappedDeadline(now, date, bookingPolicy.selectionMs);
+                    booking.status = "CONFIRMED";
+                    booking.scheduledAt = date;
+                    booking.rescheduleHistory ??= [];
+                    booking.rescheduleHistory.push({
+                        ...(oldSchedule ? { previousScheduledAt: oldSchedule } : {}),
+                        newScheduledAt: date,
+                        reason,
+                        rescheduledBy: new Types.ObjectId(actorId),
+                        rescheduledByRole: "ADMIN",
+                        rescheduledAt: now,
+                    });
+                    booking.set("lifecycleReview", undefined);
+                    await ChatConversationService.closeForBooking({ bookingId, session });
+                    if (oldCoordinator) {
+                        released.push(oldCoordinator);
+                        await this.bookingNotice(booking, "RELEASED", "Your assignment was released by support.", session, oldCoordinator);
+                    }
+                    if (booking.userId)
+                        await OutboxService.createEvent({
+                            eventId: "BOOKING.RESCHEDULED:" +
+                                bookingId +
+                                ":" +
+                                booking.assignment.currentRound +
+                                ":" +
+                                date.getTime(),
+                            eventType: DOMAIN_EVENTS.BOOKING_RESCHEDULED,
+                            aggregateType: "BOOKING",
+                            aggregateId: bookingId,
+                            payload: {
+                                bookingId,
+                                bookingReference: booking.bookingReference,
+                                userId: String(booking.userId),
+                                scheduledAt: date,
+                                previousScheduledAt: oldSchedule ?? null,
+                                reason,
+                            },
+                            session,
+                        });
+                }
+                else if (action === "TERMINATE") {
+                    if (!["ASSIGNED", "IN_PROGRESS"].includes(booking.status))
+                        throw new HttpError(409, "Booking cannot be terminated");
+                    const coordinatorId = booking.assignment?.assignedCoordinatorId;
+                    this.clearHandover(booking, reason, now);
+                    if (booking.assignment)
+                        booking.assignment.status = "REJECTED";
+                    for (const request of booking.assignment?.requests ?? []) {
+                        if (request.status === "ACCEPTED") {
+                            request.status = "CANCELLED";
+                            request.closureReason = "SYSTEM_CANCELLED";
+                        }
+                    }
+                    for (const service of booking.execution?.serviceExecutions ?? [])
+                        if (["PENDING", "IN_PROGRESS"].includes(service.status))
+                            service.status = "CANCELLED";
+                    booking.status = "CANCELLED";
+                    booking.cancellation = {
+                        reason,
+                        cancelledBy: new Types.ObjectId(actorId),
+                        cancelledByRole: "ADMIN",
+                        cancelledAt: now,
+                    };
+                    if (booking.execution?.startedAt && coordinatorId) {
+                        booking.coordinatorSettlement = {
+                            status: "NOT_CREDITED",
+                            coordinatorId,
+                            payableAmount: booking.pricing.coordinatorPayableAmount,
+                        };
+                    }
+                    await ChatConversationService.closeForBooking({ bookingId, session });
+                    if (coordinatorId)
+                        released.push(String(coordinatorId));
+                    if (booking.userId)
+                        await OutboxService.createEvent({
+                            eventId: "BOOKING.CANCELLED:" + bookingId,
+                            eventType: DOMAIN_EVENTS.BOOKING_CANCELLED,
+                            aggregateType: "BOOKING",
+                            aggregateId: bookingId,
+                            payload: {
+                                bookingId,
+                                bookingReference: booking.bookingReference,
+                                userId: String(booking.userId),
+                                coordinatorId: coordinatorId?.toString(),
+                                reason,
+                                cancelledAt: now,
+                            },
+                            session,
+                        });
+                }
+                else if (action === "RESUME_EXECUTION") {
+                    if (booking.status !== "IN_PROGRESS" ||
+                        booking.lifecycleReview?.reason !== "STALLED_EXECUTION" ||
+                        !booking.assignment?.assignedCoordinatorId ||
+                        !(await User.exists({
+                            _id: booking.assignment.assignedCoordinatorId,
+                            role: Role.COORDINATOR,
+                            isActive: true,
+                            isOtpVerified: true,
+                        }).session(session)))
+                        throw new HttpError(409, "Execution cannot safely resume");
+                    booking.lifecycleReviewResumeAt = now;
+                    booking.set("lifecycleReview", undefined);
+                }
+                else if (action === "CLOSE_REVIEW") {
+                    if (!terminal ||
+                        (settlement?.status === "NOT_CREDITED" &&
+                            !settlement.settledAt &&
+                            (booking.status === "COMPLETED" || booking.execution?.startedAt)) ||
+                        prior?.status === "PENDING_FUNDS")
+                        throw new HttpError(409, "Settlement or lifecycle is unresolved");
+                    booking.set("lifecycleReview", undefined);
+                }
+                else if (finance) {
+                    if (!terminal || !settlement)
+                        throw new HttpError(409, "Terminal booking settlement required");
+                    const amount = input.amount;
+                    if (typeof amount !== "number" ||
+                        !Number.isFinite(amount) ||
+                        amount < 0 ||
+                        !Number.isSafeInteger(Math.round(amount * 100)) ||
+                        Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6)
+                        throw new HttpError(400, "Invalid amount");
+                    const paise = (value) => Math.round(value * 100);
+                    const paid = booking.payment.amountPaid;
+                    const refunded = booking.payment.refundAmount ?? 0;
+                    if (typeof paid !== "number" || !Number.isFinite(paid) || paid <= 0)
+                        throw new HttpError(409, "Invalid recorded payment");
+                    const max = booking.pricing.coordinatorPayableAmount;
+                    const reversed = settlement.reversedAmount ?? 0;
+                    if (!Number.isFinite(refunded) ||
+                        refunded < 0 ||
+                        paise(refunded) > paise(paid) ||
+                        !Number.isFinite(settlement.payableAmount) ||
+                        settlement.payableAmount < 0 ||
+                        !Number.isFinite(reversed) ||
+                        reversed < 0 ||
+                        paise(reversed) > paise(settlement.payableAmount))
+                        throw new HttpError(409, "Settlement or refund balance is invalid");
+                    const net = settlement.status === "CREDITED" ? settlement.payableAmount - reversed : 0;
+                    if (action === "APPROVE_SETTLEMENT") {
+                        if (settlement.status === "CREDITED" &&
+                            settlement.payableAmount === 0 &&
+                            !settlement.walletTransactionId &&
+                            amount === 0) {
+                            // Legacy successful zero-value completions had been marked CREDITED.
+                            // Repair only the verifiably empty case.
+                            settlement.status = "NOT_CREDITED";
+                            booking.set("coordinatorSettlement.creditedAt", undefined);
+                            booking.set("coordinatorSettlement.settledAt", undefined);
+                        }
+                        if (settlement.status !== "NOT_CREDITED" ||
+                            settlement.settledAt ||
+                            !settlement.coordinatorId ||
+                            !Number.isFinite(max) ||
+                            paise(amount) > paise(max) ||
+                            paise(amount + refunded) > paise(paid))
+                            throw new HttpError(409, "Invalid or already approved settlement");
+                        if (amount > 0 &&
+                            !booking.execution?.serviceExecutions?.some((s) => s.status === "COMPLETED"))
+                            throw new HttpError(409, "No completed services to settle");
+                        if (amount > 0) {
+                            const tx = await WalletService.creditCoordinatorEarning({
+                                coordinatorId: settlement.coordinatorId,
+                                bookingId: booking._id,
+                                amount,
+                                session,
+                            });
+                            settlement.walletTransactionId = tx._id;
+                            walletTransactionId = tx._id;
+                            settlement.status = "CREDITED";
+                            settlement.creditedAt = now;
+                        }
+                        settlement.payableAmount = amount;
+                        settlement.settledAt = now;
+                    }
+                    else if (action === "REVERSE_SETTLEMENT") {
+                        if (amount <= 0 ||
+                            settlement.status !== "CREDITED" ||
+                            !settlement.coordinatorId ||
+                            !settlement.walletTransactionId ||
+                            paise(amount) > paise(net))
+                            throw new HttpError(409, "Invalid reversal amount or settlement");
+                        const original = await WalletTransaction.findById(settlement.walletTransactionId).session(session);
+                        if (!original ||
+                            original.type !== "COORDINATOR_EARNING" ||
+                            original.direction !== "CREDIT" ||
+                            original.ownerRole !== Role.COORDINATOR ||
+                            String(original.ownerId) !== String(settlement.coordinatorId) ||
+                            String(original.bookingId) !== bookingId ||
+                            !sameAmount(settlement.payableAmount, original.amount))
+                            throw new HttpError(409, "Original earning ledger mismatch");
+                        const priorReversals = await WalletTransaction.find({
+                            bookingId: booking._id,
+                            type: "COORDINATOR_EARNING_REVERSAL",
+                        })
+                            .session(session)
+                            .lean();
+                        const linked = new Set((settlement.reversalWalletTransactionIds ?? []).map(String));
+                        if (priorReversals.length !== linked.size ||
+                            priorReversals.some((t) => !linked.has(String(t._id)) ||
+                                String(t.ownerId) !== String(settlement.coordinatorId) ||
+                                t.ownerRole !== Role.COORDINATOR ||
+                                t.direction !== "DEBIT") ||
+                            priorReversals.reduce((sum, t) => sum + paise(t.amount), 0) !== paise(reversed))
+                            throw new HttpError(409, "Existing reversal ledger mismatch");
+                        const tx = await WalletService.reverseCoordinatorEarning({
+                            ownerId: settlement.coordinatorId,
+                            ownerRole: Role.COORDINATOR,
+                            bookingId: booking._id,
+                            amount,
+                            description: reason,
+                            createdBy: actorId,
+                            idempotencyKey: "EARNING_REVERSAL:" + id,
+                            session,
+                        });
+                        if (!tx)
+                            status = "PENDING_FUNDS";
+                        else {
+                            settlement.reversedAmount = paise((settlement.reversedAmount ?? 0) + amount) / 100;
+                            settlement.reversalWalletTransactionIds ??= [];
+                            settlement.reversalWalletTransactionIds.push(tx._id);
+                            settlement.reversedAt = now;
+                            walletTransactionId = tx._id;
+                            if (paise(settlement.reversedAmount) === paise(settlement.payableAmount))
+                                settlement.status = "REVERSED";
+                        }
+                    }
+                    else {
+                        if (settlement.status === "NOT_CREDITED" &&
+                            !settlement.settledAt &&
+                            (booking.status === "COMPLETED" || booking.execution?.startedAt))
+                            throw new HttpError(409, "Settle completed services first");
+                        if (paise(amount) < paise(refunded) || paise(amount + net) > paise(paid))
+                            throw new HttpError(409, "Invalid cumulative refund approval");
+                        settlement.refundApprovedAmount = amount;
+                    }
+                }
+                else if (action !== "OPEN_DISPUTE")
+                    throw new HttpError(400, "Unsupported resolution action");
+                // Always write the review document as a transaction fence, including an
+                // insufficient-funds decision (which may not otherwise change a booking).
+                booking.markModified("lifecycleReview");
+                await booking.save({ session });
+                const decision = await BookingResolution.findOneAndUpdate({ _id: id }, {
+                    $setOnInsert: {
+                        bookingId: booking._id,
+                        actorId: new Types.ObjectId(actorId),
+                        action,
+                        reason,
+                        fingerprint,
+                        createdAt: now,
+                        ...(input.amount !== undefined ? { amount: input.amount } : {}),
+                        ...(input.scheduledAt ? { scheduledAt: new Date(input.scheduledAt) } : {}),
+                    },
+                    $set: {
+                        status,
+                        ...(status === "RESOLVED" ? { resolvedAt: now } : {}),
+                        ...(walletTransactionId ? { walletTransactionId } : {}),
+                    },
+                }, { upsert: true, new: true, session });
+                await AuditLogService.record({
+                    actorId,
+                    actorRole: "ADMIN",
+                    action: "booking.review." + action.toLowerCase(),
+                    resourceType: "booking_resolution",
+                    resourceId: id,
+                    outcome: status === "RESOLVED" ? "SUCCESS" : "FAILURE",
+                }, session);
+                if (booking.userId)
+                    released.push(String(booking.userId));
+                return decision;
+            });
+            await this.invalidateBookingCache(bookingId);
+            await Promise.allSettled(released.map((id) => RedisCacheService.delete(CacheKeys.chatParticipantIds(id))));
+            return result;
+        }
+        finally {
+            await session.endSession();
+        }
     }
     static async refundBooking(bookingId, amount, reason, refundedBy, idempotencyKey) {
         if (!Types.ObjectId.isValid(bookingId)) {
@@ -1901,6 +2513,61 @@ export class BookingService {
                 if (booking.payment.status !== "PAID" && booking.payment.status !== "PARTIAL_REFUND") {
                     throw new Error("Only paid bookings can be refunded");
                 }
+                if (!["CANCELLED", "EXPIRED", "COMPLETED"].includes(booking.status))
+                    throw new HttpError(409, "Cancel or resolve the booking before refunding");
+                const settlement = booking.coordinatorSettlement;
+                if (settlement?.status === "NOT_CREDITED" &&
+                    !settlement.settledAt &&
+                    (booking.status === "COMPLETED" || booking.execution?.startedAt))
+                    throw new HttpError(409, "Resolve coordinator settlement before refund");
+                if (settlement?.status === "CREDITED" &&
+                    (await BookingResolution.exists({
+                        bookingId: booking._id,
+                        status: "PENDING_FUNDS",
+                    }).session(session)))
+                    throw new HttpError(409, "Pending coordinator reversal must be resolved before refund");
+                const netEarning = settlement?.status === "CREDITED"
+                    ? settlement.payableAmount - (settlement.reversedAmount ?? 0)
+                    : 0;
+                if (settlement && ["CREDITED", "REVERSED"].includes(settlement.status)) {
+                    if (!settlement.walletTransactionId ||
+                        !settlement.coordinatorId ||
+                        !Number.isFinite(netEarning) ||
+                        netEarning < 0)
+                        throw new HttpError(409, "Invalid settlement ledger reference");
+                    const earning = await WalletTransaction.findById(settlement.walletTransactionId).session(session);
+                    if (!earning ||
+                        earning.type !== "COORDINATOR_EARNING" ||
+                        earning.direction !== "CREDIT" ||
+                        earning.ownerRole !== Role.COORDINATOR ||
+                        String(earning.ownerId) !== String(settlement.coordinatorId) ||
+                        String(earning.bookingId) !== String(booking._id) ||
+                        !sameAmount(settlement.payableAmount, earning.amount))
+                        throw new HttpError(409, "Earning ledger mismatch");
+                    const reversals = await WalletTransaction.find({
+                        bookingId: booking._id,
+                        type: "COORDINATOR_EARNING_REVERSAL",
+                    })
+                        .session(session)
+                        .lean();
+                    const linked = new Set((settlement.reversalWalletTransactionIds ?? []).map(String));
+                    if (reversals.length !== linked.size ||
+                        reversals.some((t) => !linked.has(String(t._id)) ||
+                            String(t.ownerId) !== String(settlement.coordinatorId) ||
+                            t.ownerRole !== Role.COORDINATOR ||
+                            t.direction !== "DEBIT") ||
+                        reversals.reduce((sum, t) => sum + Math.round(t.amount * 100), 0) !==
+                            Math.round((settlement.reversedAmount ?? 0) * 100) ||
+                        (settlement.status === "REVERSED" &&
+                            !sameAmount(settlement.payableAmount, settlement.reversedAmount ?? 0)))
+                        throw new HttpError(409, "Reversal ledger mismatch");
+                }
+                if (netEarning > 0 &&
+                    Math.round(((booking.payment.refundAmount ?? 0) + amount) * 100) >
+                        Math.round((settlement.refundApprovedAmount ?? 0) * 100))
+                    throw new HttpError(409, "Finance refund approval required");
+                if (Math.round((netEarning + (booking.payment.refundAmount ?? 0) + amount) * 100) > paidPaise)
+                    throw new HttpError(409, "Refund plus net settlement exceeds paid amount");
                 // Refund always goes to the booking purchaser / payer.
                 if (!booking.userId) {
                     throw new Error("Booking user not found");
@@ -1946,6 +2613,11 @@ export class BookingService {
                 });
                 const finalPaymentStatus = refundedPaise + amountPaise >= paidPaise ? "REFUNDED" : "PARTIAL_REFUND";
                 booking.payment.status = finalPaymentStatus;
+                if (booking.cancellation) {
+                    booking.cancellation.refundAmount = finalTotalRefunded;
+                    booking.cancellation.refundPercentage =
+                        Math.round((finalTotalRefunded / paid) * 10000) / 100;
+                }
                 await booking.save({ session });
                 // Refund is already completed once the wallet credit succeeds. There is no PENDING gateway refund state anymore.
                 await OutboxService.createEvent({
@@ -1984,68 +2656,293 @@ export class BookingService {
         await this.invalidateBookingCache(bookingId);
         return result;
     }
-    static async expirePendingPayments() {
-        const now = new Date();
+    // Close an unpaid order only when provider verification proves it is closed,
+    // or a local checkout never reserved an external order. The order ID guard
+    // prevents a stale reconciliation result from closing a newer checkout.
+    static async closeUnpaidBooking(bookingId, orderId) {
         const session = await mongoose.startSession();
+        let expired = false, released = false;
         try {
-            let result = { expiredBookings: 0, releasedCarts: 0 };
             await session.withTransaction(async () => {
-                const expiredBookings = await Booking.find({
-                    status: "PENDING_PAYMENT",
-                    "payment.status": { $in: ["PENDING", "PROCESSING"] },
-                    paymentExpiresAt: { $lte: now },
-                }, { _id: 1, cartId: 1, userId: 1, bookingReference: 1 }).session(session);
-                if (!expiredBookings.length) {
+                expired = false;
+                released = false;
+                const booking = await Booking.findOne({
+                    _id: bookingId,
+                    isDeleted: false,
+                    status: { $in: ["PENDING_PAYMENT", "EXPIRED", "CANCELLED"] },
+                    "payment.status": { $in: ["PENDING", "PROCESSING", "FAILED"] },
+                    "payment.reconciliationState": { $nin: ["CLOSED", "REVIEW_REQUIRED"] },
+                    ...(orderId
+                        ? { "payment.providerOrderId": orderId }
+                        : {
+                            $or: [
+                                { "payment.providerOrderId": { $exists: false } },
+                                { "payment.providerOrderId": null },
+                                { "payment.providerOrderId": "" },
+                            ],
+                        }),
+                }).session(session);
+                if (!booking || (booking.payment.amountPaid ?? 0) > 0)
                     return;
-                }
-                const bookingIds = expiredBookings.map((booking) => booking._id);
-                const cartIds = expiredBookings.map((booking) => booking.cartId).filter(Boolean);
-                await Cart.updateMany({
-                    _id: { $in: cartIds },
-                    status: { $in: ["CHECKED_OUT", "CHECKOUT_PENDING"] },
-                }, {
-                    $unset: { activeBookingId: 1 },
+                if (!orderId &&
+                    booking.status === "PENDING_PAYMENT" &&
+                    (!booking.paymentExpiresAt || booking.paymentExpiresAt > new Date()))
+                    return;
+                const now = new Date();
+                expired = booking.status === "PENDING_PAYMENT";
+                const eventSuffix = orderId ??
+                    `LOCAL-${booking.paymentExpiresAt?.getTime() ?? booking.updatedAt?.getTime() ?? 0}`;
+                if (expired)
+                    booking.status = "EXPIRED";
+                booking.payment.status = "FAILED";
+                booking.payment.failureReason = expired ? "Payment window expired" : "Payment order closed";
+                booking.payment.reconciliationState = "CLOSED";
+                booking.payment.reconciliationCheckedAt = now;
+                booking.set("payment.nextReconciliationAt", undefined);
+                booking.set("paymentExpiresAt", undefined);
+                await booking.save({ session });
+                const updated = await Cart.updateOne({ _id: booking.cartId, activeBookingId: booking._id, status: "CHECKOUT_PENDING" }, {
                     $set: { status: "ACTIVE" },
-                }, { session });
-                const bookingUpdateResult = await Booking.updateMany({ _id: { $in: bookingIds } }, {
-                    $set: {
-                        status: "EXPIRED",
-                        "payment.status": "FAILED",
-                        "payment.failureReason": "Payment expired",
+                    $unset: {
+                        activeBookingId: 1,
+                        checkoutExpiresAt: 1,
+                        checkedOutAt: 1,
+                        convertedToBookingAt: 1,
+                        checkoutRecoveryNextAt: 1,
                     },
-                    $unset: { paymentExpiresAt: 1 },
                 }, { session });
-                for (const expiredBooking of expiredBookings) {
-                    if (!expiredBooking.userId) {
-                        continue;
-                    }
+                released = updated.modifiedCount > 0;
+                if (expired && booking.userId) {
                     await OutboxService.createEvent({
-                        eventId: `PAYMENT.FAILED:${expiredBooking._id.toString()}:EXPIRED`,
+                        eventId: `PAYMENT.FAILED:${booking._id}:EXPIRED:${eventSuffix}`,
                         eventType: DOMAIN_EVENTS.PAYMENT_FAILED,
                         aggregateType: "BOOKING",
-                        aggregateId: expiredBooking._id.toString(),
+                        aggregateId: booking._id.toString(),
                         payload: {
-                            bookingId: expiredBooking._id.toString(),
-                            bookingReference: expiredBooking.bookingReference,
-                            userId: expiredBooking.userId.toString(),
+                            bookingId: booking._id.toString(),
+                            bookingReference: booking.bookingReference,
+                            userId: booking.userId.toString(),
                             reason: "Payment window expired",
                         },
                         session,
                     });
                 }
-                result = {
-                    expiredBookings: bookingUpdateResult.modifiedCount,
-                    releasedCarts: cartIds.length,
-                };
             });
-            return result;
-        }
-        catch (error) {
-            throw new Error(`Failed to expire pending payments: ${error.message}`);
         }
         finally {
             await session.endSession();
         }
+        if (expired || released)
+            await this.invalidateBookingCache(bookingId);
+        return { expired, released };
+    }
+    static async reconcileBookingPayment(bookingId) {
+        const booking = await Booking.findOne({ _id: bookingId, isDeleted: false });
+        if (!booking ||
+            !["PENDING_PAYMENT", "EXPIRED", "CANCELLED"].includes(booking.status) ||
+            !isUnpaid(booking.payment.status) ||
+            (booking.payment.amountPaid ?? 0) > 0 ||
+            ["CLOSED", "REVIEW_REQUIRED"].includes(booking.payment.reconciliationState ?? ""))
+            return { outcome: "SKIPPED", expired: false, released: false };
+        const now = new Date();
+        const orderId = booking.payment.providerOrderId;
+        const due = booking.status !== "PENDING_PAYMENT" ||
+            !!(booking.paymentExpiresAt && booking.paymentExpiresAt <= now);
+        const defer = async (delay) => Booking.updateOne({
+            _id: booking._id,
+            status: booking.status,
+            "payment.providerOrderId": orderId ?? "",
+            "payment.status": { $in: ["PENDING", "PROCESSING", "FAILED"] },
+            "payment.reconciliationState": { $nin: ["CLOSED", "REVIEW_REQUIRED"] },
+        }, {
+            $set: {
+                "payment.reconciliationState": "WAITING",
+                "payment.reconciliationCheckedAt": now,
+                "payment.nextReconciliationAt": new Date(!due && booking.paymentExpiresAt
+                    ? Math.min(+now + delay, +booking.paymentExpiresAt)
+                    : +now + delay),
+            },
+        });
+        const close = async () => ({
+            outcome: "CLOSED",
+            ...(await this.closeUnpaidBooking(bookingId, orderId)),
+        });
+        if (!orderId) {
+            // A reserved ID is persisted before createOrder, so no ID means no
+            // external order in the new workflow. Legacy ambiguous checkouts are
+            // covered by the rollout review in the deployment guide.
+            return due ? close() : { outcome: "WAITING", expired: false, released: false };
+        }
+        try {
+            let order;
+            try {
+                order = await CashfreeService.getOrder(orderId);
+            }
+            catch (error) {
+                // A reservation without a provider session can exist if createOrder
+                // never succeeded. Leave a grace window for in-flight/ambiguous creates.
+                const pastGrace = due &&
+                    !!booking.paymentExpiresAt &&
+                    +now >= +booking.paymentExpiresAt + ORDER_CREATION_GRACE_MS;
+                if (error.statusCode === 404 &&
+                    !booking.payment.paymentSessionId &&
+                    pastGrace) {
+                    return await close();
+                }
+                throw error;
+            }
+            if (!order || order.order_id !== orderId || typeof order.order_status !== "string")
+                throw new Error("Invalid Cashfree order response");
+            const status = order.order_status.toUpperCase();
+            // Only an authoritative successful transaction can confirm payment.
+            const attempts = await CashfreeService.listOrderPayments(orderId);
+            for (const attempt of attempts)
+                captureId(orderId, attempt);
+            const captured = attempts.filter((attempt) => attempt.payment_status === "SUCCESS" && attempt.is_captured !== false);
+            if (captured.length > 1) {
+                const session = await mongoose.startSession();
+                try {
+                    await session.withTransaction(async () => {
+                        const active = await Booking.findById(booking._id).session(session);
+                        if (!active)
+                            throw new Error("Booking no longer exists");
+                        for (const payment of captured) {
+                            if (active.payment.providerPaymentId === String(payment.cf_payment_id))
+                                continue;
+                            await this.recordPaymentIncident({
+                                bookingId: booking._id,
+                                orderId,
+                                paymentId: String(payment.cf_payment_id),
+                                amount: Number(payment.payment_amount),
+                                ...(payment.payment_currency ? { currency: payment.payment_currency } : {}),
+                                reason: active.payment.providerOrderId !== orderId
+                                    ? "SUPERSEDED_ORDER"
+                                    : isUnpaid(active.payment.status)
+                                        ? "CART_STATE_CONFLICT"
+                                        : "DUPLICATE_CAPTURE",
+                                session,
+                            });
+                        }
+                    });
+                }
+                finally {
+                    await session.endSession();
+                }
+                return { outcome: "REVIEW_OR_ALREADY_PROCESSED", expired: false, released: false };
+            }
+            const successful = captured[0];
+            if (successful) {
+                if (!successful.cf_payment_id || (successful.order_id && successful.order_id !== orderId))
+                    throw new Error("Invalid Cashfree payment response");
+                const rawTime = successful.payment_completion_time ?? successful.payment_time;
+                const paidAt = rawTime && !Number.isNaN(+new Date(rawTime)) ? new Date(rawTime) : now;
+                const confirmed = await this.confirmSuccessfulPayment({
+                    bookingId,
+                    orderId,
+                    providerPaymentId: String(successful.cf_payment_id),
+                    amountPaid: Number(successful.payment_amount),
+                    paidAt,
+                    ...(successful.payment_group ? { paymentMethod: successful.payment_group } : {}),
+                    ...(successful.payment_currency ? { currency: successful.payment_currency } : {}),
+                });
+                return {
+                    outcome: confirmed ? "CONFIRMED" : "REVIEW_OR_ALREADY_PROCESSED",
+                    expired: false,
+                    released: false,
+                };
+            }
+            // An uncaptured SUCCESS is ambiguous, even if order is terminal.
+            if (terminalWithoutCapture(status, attempts))
+                return await close();
+            await defer(due ? PAYMENT_RECHECK_MS : PAYMENT_RECONCILIATION_MS);
+            return {
+                outcome: "WAITING",
+                providerStatus: status,
+                expired: false,
+                released: false,
+            };
+        }
+        catch {
+            // A gateway or DB error is NOT proof of nonpayment. Keep cart locked.
+            await defer(PAYMENT_RECHECK_MS);
+            console.error("[PAYMENT RECONCILIATION] Verification failed for booking", bookingId);
+            return { outcome: "ERROR", expired: false, released: false };
+        }
+    }
+    static async processPaymentRecoveryBatch(expiryOnly) {
+        const now = new Date();
+        const dueFilter = {
+            $or: [
+                { "payment.nextReconciliationAt": { $lte: now } },
+                { "payment.nextReconciliationAt": { $exists: false } },
+                { "payment.nextReconciliationAt": null },
+            ],
+        };
+        const bookings = await Booking.find({
+            isDeleted: false,
+            "payment.status": { $in: ["PENDING", "PROCESSING", "FAILED"] },
+            "payment.reconciliationState": { $nin: ["CLOSED", "REVIEW_REQUIRED"] },
+            $and: [
+                dueFilter,
+                expiryOnly
+                    ? { status: "PENDING_PAYMENT", paymentExpiresAt: { $lte: now } }
+                    : {
+                        $or: [
+                            {
+                                status: "PENDING_PAYMENT",
+                                "payment.providerOrderId": { $type: "string", $ne: "" },
+                            },
+                            { status: { $in: ["EXPIRED", "CANCELLED"] } },
+                        ],
+                    },
+            ],
+        })
+            .sort({ "payment.nextReconciliationAt": 1, _id: 1 })
+            .limit(12)
+            .select("_id")
+            .lean();
+        const result = {
+            processed: 0,
+            expiredBookings: 0,
+            releasedCarts: 0,
+            confirmed: 0,
+            deferred: 0,
+            reviewOrAlreadyProcessed: 0,
+            failed: 0,
+        };
+        // Bound I/O and avoid starving other jobs; each booking's mutation is
+        // transactional and conditioned on the current provider order ID.
+        for (let i = 0; i < bookings.length; i += 3) {
+            await Promise.all(bookings.slice(i, i + 3).map(async (booking) => {
+                try {
+                    const outcome = await this.reconcileBookingPayment(booking._id.toString());
+                    result.processed++;
+                    if (outcome.expired)
+                        result.expiredBookings++;
+                    if (outcome.released)
+                        result.releasedCarts++;
+                    if (outcome.outcome === "CONFIRMED")
+                        result.confirmed++;
+                    if (outcome.outcome === "WAITING")
+                        result.deferred++;
+                    if (outcome.outcome === "REVIEW_OR_ALREADY_PROCESSED")
+                        result.reviewOrAlreadyProcessed++;
+                    if (outcome.outcome === "ERROR")
+                        result.failed++;
+                }
+                catch {
+                    result.failed++;
+                    console.error("[PAYMENT RECONCILIATION] Booking processing failed", booking._id.toString());
+                }
+            }));
+        }
+        return result;
+    }
+    static async expirePendingPayments() {
+        return this.processPaymentRecoveryBatch(true);
+    }
+    static async reconcilePendingPayments() {
+        return this.processPaymentRecoveryBatch(false);
     }
     static async cancelBooking(bookingId, userId, role, reason) {
         const booking = await Booking.findOne({ _id: bookingId, isDeleted: false });
@@ -2070,8 +2967,17 @@ export class BookingService {
         else {
             throw new Error("You are not authorized to cancel this booking");
         }
-        await this.invalidateBookingCache(bookingId);
-        return this.updateBookingStatus(bookingId, "CANCELLED", userId, role, reason);
+        const result = await this.updateBookingStatus(bookingId, "CANCELLED", userId, role, reason);
+        if (isUnpaid(result.paymentStatus)) {
+            // Cashfree ACTIVE or unreachable remains locked, and the recovery cron retries.
+            try {
+                await this.reconcileBookingPayment(bookingId);
+            }
+            catch {
+                /* persisted retry remains due */
+            }
+        }
+        return result;
     }
     static async getMyBookingById(bookingId, userId, role) {
         if (!Types.ObjectId.isValid(bookingId)) {
@@ -2093,7 +2999,31 @@ export class BookingService {
             query.$or = [
                 { "assignment.assignedCoordinatorId": userObjectId },
                 {
-                    "assignment.requests": { $elemMatch: { coordinatorId: userObjectId, status: "PENDING" } },
+                    status: { $in: ["ASSIGNMENT_PENDING", "ASSIGNED"] },
+                    "payment.status": "PAID",
+                    $expr: {
+                        $anyElementTrue: [
+                            {
+                                $map: {
+                                    input: { $ifNull: ["$assignment.requests", []] },
+                                    as: "r",
+                                    in: {
+                                        $and: [
+                                            { $eq: ["$$r.coordinatorId", userObjectId] },
+                                            { $eq: ["$$r.status", "PENDING"] },
+                                            {
+                                                $eq: [
+                                                    { $ifNull: ["$$r.assignmentRound", 1] },
+                                                    { $ifNull: ["$assignment.currentRound", 1] },
+                                                ],
+                                            },
+                                            { $gt: ["$$r.responseDeadlineAt", new Date()] },
+                                        ],
+                                    },
+                                },
+                            },
+                        ],
+                    },
                 },
             ];
         }
@@ -2380,7 +3310,7 @@ export class BookingService {
         }
         // 6. BUILD BASE COORDINATOR QUERY
         const query = {
-            role: "COORDINATOR",
+            role: Role.COORDINATOR,
             isActive: true,
             isDocumentVerified: true,
             "coordinatorProfile.approvalStatus": "APPROVED",
@@ -2417,6 +3347,7 @@ export class BookingService {
         }
         // Caste/gotra must belong to the SAME serviceable location entry as the matching booking location. $elemMatch is therefore important here.
         query["coordinatorProfile.serviceableLocations"] = { $elemMatch: serviceableLocationMatch };
+        query["coordinatorProfile.serviceableLocations.locationId"] = { $all: locationIds };
         // 10. EXCLUDE ALREADY REQUESTED COORDINATORS
         if (manualLimitReached || (isActiveReassignment && automaticFallbackStarted)) {
             // No more manual coordinator selections should be offered.
@@ -2501,12 +3432,20 @@ export class BookingService {
             for (const item of bookingCounts) {
                 bookingCountMap.set(item._id.toString(), item.count);
             }
+            const conflicting = await Booking.distinct("assignment.assignedCoordinatorId", {
+                _id: { $ne: booking._id },
+                isDeleted: false,
+                "assignment.assignedCoordinatorId": { $in: coordinatorIds },
+                status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
+                scheduledAt: overlapRange(targetScheduledAt),
+            });
+            const conflictSet = new Set(conflicting.map(String));
             // Remove coordinators who have reached their maximum daily booking capacity.
             availableCoordinators = coordinators.filter((coordinator) => {
                 const coordinatorId = coordinator._id.toString();
                 const assignedBookings = bookingCountMap.get(coordinatorId) ?? 0;
                 const maxDailyBookings = coordinator.coordinatorProfile?.maxDailyBookings ?? 5;
-                return assignedBookings < maxDailyBookings;
+                return assignedBookings < maxDailyBookings && !conflictSet.has(coordinatorId);
             });
         }
         // 17. BUILD SAFE RESPONSE DTO Internal fields such as maxDailyBookings are not exposed unless the frontend actually requires them.
@@ -2586,6 +3525,10 @@ export class BookingService {
             booking.assignment.assignmentExpiresAt <= new Date()) {
             throw new Error("Coordinator assignment window has expired");
         }
+        if (booking.execution?.startedAt || !booking.scheduledAt || booking.scheduledAt <= new Date())
+            throw new Error("Booking can no longer be assigned or rescheduled");
+        if (booking.assignment?.pendingReschedule && !scheduledAt)
+            throw new Error("Select a coordinator for the pending reschedule date");
         const activeReassignment = booking.assignment?.reassignment;
         const isActiveReassignment = booking.status === "ASSIGNED" &&
             activeReassignment?.mode === "AUTO" &&
@@ -2626,6 +3569,10 @@ export class BookingService {
             if (!rescheduleReason?.trim()) {
                 throw new Error("Reschedule reason is required");
             }
+            if (+requestedSchedule === +booking.scheduledAt)
+                throw new Error("Reschedule date must be different from current date");
+            if (String(booking.assignment?.assignedCoordinatorId) === coordinatorId)
+                throw new Error("Use direct reschedule to retain the current coordinator");
             targetScheduledAt = requestedSchedule;
         }
         if (!targetScheduledAt) {
@@ -2669,31 +3616,20 @@ export class BookingService {
         const locationIds = this.getBookingLocationIds(booking);
         const coordinator = await User.findOne({
             _id: coordinatorId,
-            role: "COORDINATOR",
+            role: Role.COORDINATOR,
             isActive: true,
             isDocumentVerified: true,
             "coordinatorProfile.approvalStatus": "APPROVED",
             "coordinatorProfile.availabilityStatus": "AVAILABLE",
             "coordinatorProfile.unavailableDates": this.buildCoordinatorUnavailableDateFilter(targetScheduledAt),
-            "coordinatorProfile.serviceableLocations.locationId": { $in: locationIds },
+            "coordinatorProfile.serviceableLocations.locationId": { $all: locationIds },
         });
         if (!coordinator) {
             throw new Error("Selected coordinator is not available for the selected booking date");
         }
         // CHECK CAPACITY ON TARGET DATE
-        const { startOfDay, endOfDay } = indianBookingDayRange(targetScheduledAt);
-        const bookedCount = await Booking.countDocuments({
-            // Never count this booking itself.
-            _id: { $ne: booking._id },
-            isDeleted: false,
-            "assignment.assignedCoordinatorId": coordinator._id,
-            scheduledAt: { $gte: startOfDay, $lte: endOfDay },
-            status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
-        });
-        const maxDailyBookings = coordinator.coordinatorProfile?.maxDailyBookings ?? 5;
-        if (bookedCount >= maxDailyBookings) {
-            throw new Error("Coordinator has reached the maximum booking limit for the selected date");
-        }
+        if (!(await this.hasCoordinatorCapacity(booking, coordinator, targetScheduledAt)))
+            throw new Error("Coordinator has reached capacity or has a conflicting slot");
         // USER REASSIGNMENT MANUAL REQUEST A remains assigned. B/C/D can all have PENDING requests (maximum 3). First acceptance wins.
         if (isActiveReassignment) {
             const updatedBooking = await this.assignReplacementCoordinatorRequest({
@@ -2732,22 +3668,14 @@ export class BookingService {
                 const previousRound = booking.assignment.currentRound ?? 1;
                 const previousCoordinatorId = booking.assignment.assignedCoordinatorId;
                 previousScheduledAt = booking.scheduledAt;
-                // Close the previous ACCEPTED assignment request as historical. DO NOT delete it. This fixes the bug where the old coordinator remained represented as ACCEPTED after replacement selection had already started.
-                if (previousCoordinatorId) {
-                    for (const request of booking.assignment.requests ?? []) {
-                        if (request.coordinatorId?.toString() === previousCoordinatorId.toString() &&
-                            request.status === "ACCEPTED" &&
-                            (request.assignmentRound ?? 1) === previousRound) {
-                            request.status = "SUPERSEDED";
-                            request.closureReason = "RESCHEDULE_COORDINATOR_CHANGE";
-                            // Do NOT overwrite respondedAt. respondedAt represents the time this coordinator originally accepted the booking.
-                        }
-                    }
-                }
+                // Retain old ACCEPTED coordinator/date until replacement acceptance.
+                // Only abandoned PENDING requests are closed.
+                this.closePending(booking, "RESCHEDULE_COORDINATOR_CHANGE");
                 // Start the assignment round for the requested new date.
                 booking.assignment.currentRound = previousRound + 1;
                 booking.assignment.pendingReschedule = {
                     ...(previousScheduledAt ? { previousScheduledAt } : {}),
+                    ...(previousCoordinatorId ? { previousCoordinatorId } : {}),
                     requestedScheduledAt: targetScheduledAt,
                     reason: rescheduleReason.trim(),
                     requestedBy: new Types.ObjectId(selectedBy),
@@ -2781,7 +3709,7 @@ export class BookingService {
             isRescheduleSelection,
             previousScheduledAt: previousScheduledAt ?? null,
             scheduledAt: targetScheduledAt,
-            responseDeadlineAt: updatedBooking.assignment?.responseDeadlineAt,
+            responseDeadlineAt: updatedBooking.assignment?.requests?.at(-1)?.responseDeadlineAt,
             assignmentExpiresAt: updatedBooking.assignment?.assignmentExpiresAt,
             ...(isRescheduleSelection
                 ? {
@@ -2810,12 +3738,11 @@ export class BookingService {
         let postCommitError = null;
         let shouldInvalidateCache = false;
         // Chat will be created only after the transaction successfully commits.
-        let shouldCreateConversation = false;
-        let conversationUserId = null;
-        let conversationCoordinatorId = null;
         let result = {};
         try {
             await session.withTransaction(async () => {
+                postCommitError = null;
+                shouldInvalidateCache = false;
                 const booking = await Booking.findOne({ _id: bookingId, isDeleted: false }).session(session);
                 if (!booking || !booking.assignment) {
                     throw new Error("Booking assignment not found");
@@ -2823,13 +3750,21 @@ export class BookingService {
                 const now = new Date();
                 const currentRound = booking.assignment.currentRound ?? 1;
                 const reassignment = booking.assignment.reassignment;
+                const pendingReschedule = booking.assignment.pendingReschedule;
+                const isRescheduleHandover = Boolean(booking.status === "ASSIGNED" &&
+                    pendingReschedule?.assignmentRound === currentRound &&
+                    booking.assignment.assignedCoordinatorId);
+                if (booking.payment.status !== "PAID")
+                    throw new Error("Booking payment is not paid");
                 const isReplacementRequest = Boolean(reassignment &&
                     reassignment.status === "REPLACEMENT_REQUESTED" &&
                     reassignment.assignmentRound === currentRound &&
                     (reassignment.mode === "AUTO" ||
                         reassignment.replacementCoordinatorId?.toString() === coordinatorId));
                 // NORMAL / RESCHEDULE booking must be ASSIGNMENT_PENDING. REASSIGNMENT booking intentionally stays ASSIGNED until replacement coordinator accepts.
-                if (!isReplacementRequest && booking.status !== "ASSIGNMENT_PENDING") {
+                if (!isReplacementRequest &&
+                    !isRescheduleHandover &&
+                    booking.status !== "ASSIGNMENT_PENDING") {
                     throw new Error(`Cannot respond to assignment for ${booking.status} booking`);
                 }
                 if (isReplacementRequest && booking.status !== "ASSIGNED") {
@@ -2845,16 +3780,8 @@ export class BookingService {
                     throw new Error("Pending assignment request not found");
                 }
                 // REASSIGNMENT CANNOT CONTINUE AFTER EXECUTION STARTED
-                if (isReplacementRequest && booking.execution?.startedAt) {
-                    if (!reassignment) {
-                        throw new Error("Active reassignment not found");
-                    }
-                    currentRequest.status = "CANCELLED";
-                    currentRequest.closureReason = "SYSTEM_CANCELLED";
-                    currentRequest.respondedAt = now;
-                    reassignment.status = "FAILED";
-                    reassignment.failedAt = now;
-                    reassignment.failureReason = "Booking execution already started";
+                if ((isReplacementRequest || isRescheduleHandover) && booking.execution?.startedAt) {
+                    this.clearHandover(booking, "Booking execution already started", now);
                     await booking.save({ session });
                     shouldInvalidateCache = true;
                     postCommitError = new Error("Booking execution has already started and reassignment is no longer available");
@@ -2869,10 +3796,15 @@ export class BookingService {
                     }
                     else {
                         const hasOtherPending = booking.assignment.requests.some((request) => request.status === "PENDING" && (request.assignmentRound ?? 1) === currentRound);
-                        booking.assignment.status = hasOtherPending ? "PENDING_RESPONSE" : "PENDING_SELECTION";
-                        booking.status = "ASSIGNMENT_PENDING";
+                        booking.assignment.status = isRescheduleHandover
+                            ? "ACCEPTED"
+                            : hasOtherPending
+                                ? "PENDING_RESPONSE"
+                                : "PENDING_SELECTION";
+                        booking.status = isRescheduleHandover ? "ASSIGNED" : "ASSIGNMENT_PENDING";
                     }
                     await booking.save({ session });
+                    await this.bookingNotice(booking, `REQUEST_EXPIRED:${coordinatorId}`, "A coordinator request expired. The booking remains available for recovery.", session);
                     shouldInvalidateCache = true;
                     postCommitError = new Error("Coordinator response deadline has expired");
                     return;
@@ -2892,10 +3824,15 @@ export class BookingService {
                     }
                     else {
                         const hasOtherPending = booking.assignment.requests.some((request) => request.status === "PENDING" && (request.assignmentRound ?? 1) === currentRound);
-                        booking.assignment.status = hasOtherPending ? "PENDING_RESPONSE" : "PENDING_SELECTION";
-                        booking.status = "ASSIGNMENT_PENDING";
+                        booking.assignment.status = isRescheduleHandover
+                            ? "ACCEPTED"
+                            : hasOtherPending
+                                ? "PENDING_RESPONSE"
+                                : "PENDING_SELECTION";
+                        booking.status = isRescheduleHandover ? "ASSIGNED" : "ASSIGNMENT_PENDING";
                     }
                     await booking.save({ session });
+                    await this.bookingNotice(booking, `REQUEST_REJECTED:${coordinatorId}`, "A coordinator declined the booking request. Further selection may be available.", session);
                     shouldInvalidateCache = true;
                     result = {
                         bookingId: booking._id,
@@ -2914,18 +3851,17 @@ export class BookingService {
                 if (!requestScheduledAt) {
                     throw new Error("Booking schedule is missing");
                 }
+                const expectedSchedule = pendingReschedule?.assignmentRound === currentRound
+                    ? pendingReschedule.requestedScheduledAt
+                    : booking.scheduledAt;
+                if (!expectedSchedule || +new Date(requestScheduledAt) !== +expectedSchedule)
+                    throw new Error("Assignment request schedule is stale");
+                if (isRescheduleHandover && booking.scheduledAt && booking.scheduledAt <= now)
+                    throw new Error("Original service time has passed");
                 if (new Date(requestScheduledAt) <= now) {
                     throw new Error("Cannot response because the booking scheduled time has already passed");
                 }
-                const acceptingCoordinator = await User.findOne({
-                    _id: coordinatorId,
-                    role: "COORDINATOR",
-                    isActive: true,
-                    isDocumentVerified: true,
-                    "coordinatorProfile.approvalStatus": "APPROVED",
-                    "coordinatorProfile.availabilityStatus": "AVAILABLE",
-                    "coordinatorProfile.unavailableDates": this.buildCoordinatorUnavailableDateFilter(requestScheduledAt),
-                }).session(session);
+                const acceptingCoordinator = await this.lockCoordinatorCapacity(booking, coordinatorId, new Date(requestScheduledAt), session, currentRequest.assignmentType === "AUTO");
                 if (!acceptingCoordinator) {
                     currentRequest.status = "CANCELLED";
                     currentRequest.closureReason = "SYSTEM_CANCELLED";
@@ -2937,42 +3873,17 @@ export class BookingService {
                         const hasOtherPending = booking.assignment.requests.some((request) => request._id?.toString() !== currentRequest._id?.toString() &&
                             request.status === "PENDING" &&
                             (request.assignmentRound ?? 1) === currentRound);
-                        booking.assignment.status = hasOtherPending ? "PENDING_RESPONSE" : "PENDING_SELECTION";
-                        booking.status = "ASSIGNMENT_PENDING";
+                        booking.assignment.status = isRescheduleHandover
+                            ? "ACCEPTED"
+                            : hasOtherPending
+                                ? "PENDING_RESPONSE"
+                                : "PENDING_SELECTION";
+                        booking.status = isRescheduleHandover ? "ASSIGNED" : "ASSIGNMENT_PENDING";
                     }
                     await booking.save({ session });
                     shouldInvalidateCache = true;
+                    await this.bookingNotice(booking, `REQUEST_UNAVAILABLE:${coordinatorId}`, "A coordinator is no longer available for this slot. Further selection may be available.", session);
                     postCommitError = new Error("You are unavailable for this booking date");
-                    return;
-                }
-                // ACCEPT-TIME DAILY CAPACITY CHECK
-                const capacityDate = new Date(requestScheduledAt);
-                const { startOfDay: capacityStartOfDay, endOfDay: capacityEndOfDay } = indianBookingDayRange(capacityDate);
-                const assignedBookingCount = await Booking.countDocuments({
-                    _id: { $ne: booking._id },
-                    isDeleted: false,
-                    "assignment.assignedCoordinatorId": new Types.ObjectId(coordinatorId),
-                    scheduledAt: { $gte: capacityStartOfDay, $lte: capacityEndOfDay },
-                    status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
-                }).session(session);
-                const maxDailyBookings = acceptingCoordinator.coordinatorProfile?.maxDailyBookings ?? 5;
-                if (assignedBookingCount >= maxDailyBookings) {
-                    currentRequest.status = "CANCELLED";
-                    currentRequest.closureReason = "SYSTEM_CANCELLED";
-                    currentRequest.respondedAt = now;
-                    if (isReplacementRequest) {
-                        this.handleFailedReassignmentAttempt(booking, "Replacement coordinator reached the maximum booking limit for the selected date");
-                    }
-                    else {
-                        const hasOtherPending = booking.assignment.requests.some((request) => request._id?.toString() !== currentRequest._id?.toString() &&
-                            request.status === "PENDING" &&
-                            (request.assignmentRound ?? 1) === currentRound);
-                        booking.assignment.status = hasOtherPending ? "PENDING_RESPONSE" : "PENDING_SELECTION";
-                        booking.status = "ASSIGNMENT_PENDING";
-                    }
-                    await booking.save({ session });
-                    shouldInvalidateCache = true;
-                    postCommitError = new Error("Maximum booking limit reached for this date");
                     return;
                 }
                 // REASSIGNMENT ACCEPTANCE Coordinator A remains assigned until coordinator B successfully accepts. Atomic A -> B transfer.
@@ -2984,39 +3895,8 @@ export class BookingService {
                     if (!previousCoordinatorId) {
                         throw new Error("Previous coordinator not found for reassignment");
                     }
-                    const claimed = await Booking.updateOne({
-                        _id: booking._id,
-                        status: "ASSIGNED",
-                        "assignment.assignedCoordinatorId": previousCoordinatorId,
-                        "assignment.currentRound": currentRound,
-                        "assignment.reassignment.status": "REPLACEMENT_REQUESTED",
-                        "assignment.reassignment.assignmentRound": currentRound,
-                        "assignment.requests": {
-                            $elemMatch: {
-                                coordinatorId: new Types.ObjectId(coordinatorId),
-                                status: "PENDING",
-                                assignmentRound: currentRound,
-                            },
-                        },
-                        ...(reassignment.mode === "NOMINATED"
-                            ? {
-                                "assignment.reassignment.replacementCoordinatorId": new Types.ObjectId(coordinatorId),
-                            }
-                            : {}),
-                    }, {
-                        $set: {
-                            "assignment.assignedCoordinatorId": new Types.ObjectId(coordinatorId),
-                            "assignment.assignedAt": now,
-                            "assignment.coordinatorAcceptedAt": now,
-                            "assignment.status": "ACCEPTED",
-                            "assignment.reassignment.status": "COMPLETED",
-                            "assignment.reassignment.completedAt": now,
-                            "assignment.reassignment.replacementCoordinatorId": new Types.ObjectId(coordinatorId),
-                        },
-                    }, { session });
-                    if (claimed.modifiedCount === 0) {
-                        throw new Error("Reassignment could not be completed because the booking state changed");
-                    }
+                    if (String(booking.assignment.assignedCoordinatorId) !== String(previousCoordinatorId))
+                        throw new Error("Current assigned coordinator changed");
                     currentRequest.status = "ACCEPTED";
                     // First replacement acceptance wins. Other pending replacement requests become SUPERSEDED.
                     for (const request of booking.assignment.requests ?? []) {
@@ -3040,11 +3920,21 @@ export class BookingService {
                     booking.status = "ASSIGNED";
                     booking.assignment.status = "ACCEPTED";
                     booking.assignment.assignedCoordinatorId = new Types.ObjectId(coordinatorId);
+                    booking.set("lifecycleReview", undefined);
                     booking.assignment.assignedAt = now;
                     booking.assignment.coordinatorAcceptedAt = now;
                     reassignment.status = "COMPLETED";
                     reassignment.completedAt = now;
+                    reassignment.replacementCoordinatorId = new Types.ObjectId(coordinatorId);
+                    booking.set("assignment.responseDeadlineAt", undefined);
                     await booking.save({ session });
+                    if (booking.userId)
+                        await ChatConversationService.createForBooking({
+                            bookingId,
+                            userId: String(booking.userId),
+                            coordinatorId,
+                            session,
+                        });
                     await User.updateOne({ _id: coordinatorId }, { $inc: { "coordinatorProfile.totalAssignedBookings": 1 } }, { session });
                     if (booking.userId) {
                         await OutboxService.createEvent({
@@ -3057,14 +3947,12 @@ export class BookingService {
                                 bookingReference: booking.bookingReference,
                                 userId: booking.userId.toString(),
                                 coordinatorId,
+                                previousCoordinatorId: String(previousCoordinatorId),
                                 scheduledAt: booking.scheduledAt ?? null,
                             },
                             session,
                         });
                         // NEW: Prepare conversation creation. Do NOT actually create the conversation inside MongoDB transaction.
-                        shouldCreateConversation = true;
-                        conversationUserId = booking.userId.toString();
-                        conversationCoordinatorId = coordinatorId;
                     }
                     shouldInvalidateCache = true;
                     result = {
@@ -3081,26 +3969,9 @@ export class BookingService {
                     return;
                 }
                 // NORMAL / RESCHEDULE ACCEPTANCE Atomically make this coordinator the winner.
-                const claimed = await Booking.updateOne({
-                    _id: booking._id,
-                    status: "ASSIGNMENT_PENDING",
-                    $or: [
-                        { "assignment.assignedCoordinatorId": { $exists: false } },
-                        { "assignment.assignedCoordinatorId": null },
-                    ],
-                }, {
-                    $set: {
-                        status: "ASSIGNED",
-                        "assignment.status": "ACCEPTED",
-                        "assignment.assignedCoordinatorId": new Types.ObjectId(coordinatorId),
-                        "assignment.assignedAt": now,
-                        "assignment.coordinatorAcceptedAt": now,
-                    },
-                }, { session });
-                // Another coordinator already accepted.
-                if (claimed.modifiedCount === 0) {
+                if (booking.assignment.assignedCoordinatorId && !isRescheduleHandover)
                     throw new Error("This booking has already been accepted by another coordinator");
-                }
+                const previousCoordinatorId = booking.assignment.assignedCoordinatorId;
                 currentRequest.status = "ACCEPTED";
                 // First acceptance wins. Cancel all other pending coordinator requests.
                 for (const request of booking.assignment.requests) {
@@ -3112,8 +3983,16 @@ export class BookingService {
                         request.respondedAt = now;
                     }
                 }
+                if (previousCoordinatorId) {
+                    for (const request of booking.assignment.requests) {
+                        if (request.status === "ACCEPTED" &&
+                            String(request.coordinatorId) === String(previousCoordinatorId)) {
+                            request.status = "SUPERSEDED";
+                            request.closureReason = "RESCHEDULE_COORDINATOR_CHANGE";
+                        }
+                    }
+                }
                 // RESCHEDULE ACCEPTANCE
-                const pendingReschedule = booking.assignment.pendingReschedule;
                 const isPendingRescheduleForCurrentRound = Boolean(pendingReschedule && pendingReschedule.assignmentRound === currentRound);
                 if (pendingReschedule && isPendingRescheduleForCurrentRound) {
                     booking.rescheduleHistory ??= [];
@@ -3134,11 +4013,19 @@ export class BookingService {
                 booking.status = "ASSIGNED";
                 booking.assignment.status = "ACCEPTED";
                 booking.assignment.assignedCoordinatorId = new Types.ObjectId(coordinatorId);
+                booking.set("lifecycleReview", undefined);
                 booking.assignment.assignedAt = now;
                 booking.assignment.coordinatorAcceptedAt = now;
                 booking.set("assignment.responseDeadlineAt", undefined);
                 booking.set("assignment.assignmentExpiresAt", undefined);
                 await booking.save({ session });
+                if (booking.userId)
+                    await ChatConversationService.createForBooking({
+                        bookingId,
+                        userId: String(booking.userId),
+                        coordinatorId,
+                        session,
+                    });
                 await User.updateOne({ _id: coordinatorId }, { $inc: { "coordinatorProfile.totalAssignedBookings": 1 } }, { session });
                 if (booking.userId) {
                     await OutboxService.createEvent({
@@ -3151,6 +4038,9 @@ export class BookingService {
                             bookingReference: booking.bookingReference,
                             userId: booking.userId.toString(),
                             coordinatorId,
+                            ...(previousCoordinatorId
+                                ? { previousCoordinatorId: String(previousCoordinatorId) }
+                                : {}),
                             scheduledAt: booking.scheduledAt ?? null,
                         },
                         session,
@@ -3158,7 +4048,7 @@ export class BookingService {
                     // RESCHEDULE EVENT
                     if (pendingReschedule && isPendingRescheduleForCurrentRound) {
                         await OutboxService.createEvent({
-                            eventId: `BOOKING.RESCHEDULED:${booking._id.toString()}:${pendingReschedule.requestedScheduledAt.getTime()}`,
+                            eventId: `BOOKING.RESCHEDULED:${booking._id.toString()}:${currentRound}:${pendingReschedule.requestedScheduledAt.getTime()}`,
                             eventType: DOMAIN_EVENTS.BOOKING_RESCHEDULED,
                             aggregateType: "BOOKING",
                             aggregateId: booking._id.toString(),
@@ -3175,9 +4065,6 @@ export class BookingService {
                         });
                     }
                     // NEW: Conversation must start immediately after acceptance.
-                    shouldCreateConversation = true;
-                    conversationUserId = booking.userId.toString();
-                    conversationCoordinatorId = coordinatorId;
                 }
                 shouldInvalidateCache = true;
                 result = {
@@ -3200,14 +4087,6 @@ export class BookingService {
             // If transaction resulted in an error condition, don't create a conversation.
             if (postCommitError) {
                 throw postCommitError;
-            }
-            // NEW: Create chat only AFTER coordinator has successfully accepted and Mongo transaction has committed.
-            if (shouldCreateConversation && conversationUserId && conversationCoordinatorId) {
-                await ChatConversationService.createForBooking({
-                    bookingId,
-                    userId: conversationUserId,
-                    coordinatorId: conversationCoordinatorId,
-                });
             }
             return result;
         }
@@ -3234,6 +4113,10 @@ export class BookingService {
                 if (!booking) {
                     throw new Error("Booking not found");
                 }
+                if (!["USER", "COORDINATOR", "ADMIN", "SYSTEM"].includes(requestedByRole))
+                    throw new Error("Invalid reassignment role");
+                if (booking.payment.status !== "PAID" || booking.assignment?.pendingReschedule)
+                    throw new Error("Booking is not eligible for reassignment");
                 if (booking.status !== "ASSIGNED") {
                     throw new Error("Reassignment is available only for an assigned booking");
                 }
@@ -3264,6 +4147,8 @@ export class BookingService {
                     throw new Error("You are not authorized to request reassignment");
                 }
                 const now = new Date();
+                if (!booking.scheduledAt || booking.scheduledAt <= now)
+                    throw new Error("Reassignment cannot be requested after the scheduled time");
                 if (requestedByRole === "USER" && booking.scheduledAt) {
                     const timeUntilBooking = booking.scheduledAt.getTime() - now.getTime();
                     if (timeUntilBooking <= 0) {
@@ -3276,7 +4161,7 @@ export class BookingService {
                 const previousRound = booking.assignment.currentRound ?? 1;
                 // Close stale pending requests from the old round, but retain the currently accepted coordinator until a replacement accepts.
                 for (const request of booking.assignment.requests ?? []) {
-                    if (request.status === "PENDING" && (request.assignmentRound ?? 1) === previousRound) {
+                    if (request.status === "PENDING") {
                         request.status = "CANCELLED";
                         request.closureReason = "REASSIGNMENT_STARTED";
                         request.respondedAt = now;
@@ -3301,6 +4186,7 @@ export class BookingService {
                 booking.status = "ASSIGNED";
                 booking.assignment.status = "ACCEPTED";
                 await booking.save({ session });
+                await this.bookingNotice(booking, "REASSIGNMENT_REQUESTED", "Replacement coordinator requested. The current coordinator remains responsible until a replacement accepts.", session, String(currentCoordinatorId));
                 result = {
                     bookingId: booking._id,
                     bookingReference: booking.bookingReference,
@@ -3333,14 +4219,46 @@ export class BookingService {
         let selectFields = {};
         let sort = {};
         if (view === "REQUESTS") {
+            query["payment.status"] = "PAID";
+            query.$expr = {
+                $anyElementTrue: [
+                    {
+                        $map: {
+                            input: { $ifNull: ["$assignment.requests", []] },
+                            as: "r",
+                            in: {
+                                $and: [
+                                    { $eq: ["$$r.coordinatorId", coordinatorObjectId] },
+                                    { $eq: ["$$r.status", "PENDING"] },
+                                    {
+                                        $eq: [
+                                            { $ifNull: ["$$r.assignmentRound", 1] },
+                                            { $ifNull: ["$assignment.currentRound", 1] },
+                                        ],
+                                    },
+                                    { $gt: ["$$r.responseDeadlineAt", new Date()] },
+                                ],
+                            },
+                        },
+                    },
+                ],
+            };
             query.$or = [
                 { status: "ASSIGNMENT_PENDING", "assignment.status": "PENDING_RESPONSE" },
                 { status: "ASSIGNED", "assignment.reassignment.status": "REPLACEMENT_REQUESTED" },
+                {
+                    status: "ASSIGNED",
+                    "assignment.pendingReschedule.requestedScheduledAt": { $exists: true },
+                },
             ];
             const coordinator = await User.findById(coordinatorObjectId)
-                .select("coordinatorProfile.availabilityStatus coordinatorProfile.unavailableDates")
+                .select("role isActive isDocumentVerified coordinatorProfile.approvalStatus coordinatorProfile.availabilityStatus coordinatorProfile.unavailableDates")
                 .lean();
-            if (!coordinator || coordinator.coordinatorProfile?.availabilityStatus !== "AVAILABLE") {
+            if (!coordinator ||
+                !coordinator.isActive ||
+                !coordinator.isDocumentVerified ||
+                coordinator.coordinatorProfile?.approvalStatus !== "APPROVED" ||
+                coordinator.coordinatorProfile?.availabilityStatus !== "AVAILABLE") {
                 return { view, data: [], total: 0, page: safePage, limit: safeLimit, totalPages: 0 };
             }
             const leaveRanges = (coordinator.coordinatorProfile?.unavailableDates ?? []).map(bookingRangeForLeaveLabel);
@@ -3552,72 +4470,109 @@ export class BookingService {
         const now = new Date();
         const bookings = await Booking.find({
             isDeleted: false,
+            status: { $in: ["ASSIGNED", "ASSIGNMENT_PENDING"] },
             "assignment.requests": {
                 $elemMatch: { status: "PENDING", responseDeadlineAt: { $lte: now } },
             },
-            $or: [
-                { status: "ASSIGNMENT_PENDING", "assignment.status": "PENDING_RESPONSE" },
-                { status: "ASSIGNED", "assignment.reassignment.status": "REPLACEMENT_REQUESTED" },
-            ],
-        });
+        })
+            .sort({ "assignment.responseDeadlineAt": 1 })
+            .limit(100)
+            .select("_id");
         const result = {
             processed: 0,
             expiredRequests: 0,
             waitingForSelection: 0,
             reassignmentRetry: 0,
             reassignmentFailed: 0,
+            failed: 0,
         };
-        for (const booking of bookings) {
-            if (!booking.assignment) {
-                continue;
-            }
-            const currentRound = booking.assignment.currentRound ?? 1;
-            let changed = false;
-            for (const request of booking.assignment.requests ?? []) {
-                if (request.status === "PENDING" &&
-                    (request.assignmentRound ?? 1) === currentRound &&
-                    request.responseDeadlineAt <= now) {
-                    request.status = "EXPIRED";
-                    request.respondedAt = now;
-                    result.expiredRequests += 1;
+        for (const candidate of bookings) {
+            const session = await mongoose.startSession();
+            try {
+                let count = 0, changed = false;
+                await session.withTransaction(async () => {
+                    count = 0;
+                    changed = false;
+                    const booking = await Booking.findOne({
+                        _id: candidate._id,
+                        isDeleted: false,
+                        status: { $in: ["ASSIGNED", "ASSIGNMENT_PENDING"] },
+                    }).session(session);
+                    if (!booking?.assignment)
+                        return;
+                    const round = booking.assignment.currentRound ?? 1;
+                    for (const request of booking.assignment.requests) {
+                        if (request.status !== "PENDING")
+                            continue;
+                        if (request.assignmentRound !== round || request.responseDeadlineAt <= now) {
+                            request.status = request.assignmentRound === round ? "EXPIRED" : "CANCELLED";
+                            request.respondedAt = now;
+                            count++;
+                            if (request.status === "EXPIRED")
+                                await this.bookingNotice(booking, `REQUEST_EXPIRED:${request.coordinatorId}`, "A coordinator request expired. Further selection may be available.", session);
+                        }
+                    }
+                    if (!count)
+                        return;
+                    const hasPending = booking.assignment.requests.some((r) => r.status === "PENDING" && (r.assignmentRound ?? 1) === round);
+                    if (booking.status === "ASSIGNED" && activeHandover(booking.assignment.reassignment))
+                        this.handleFailedReassignmentAttempt(booking, "Replacement coordinator response deadline expired");
+                    else if (booking.status !== "ASSIGNED")
+                        booking.assignment.status = hasPending ? "PENDING_RESPONSE" : "PENDING_SELECTION";
+                    if (!hasPending)
+                        booking.set("assignment.responseDeadlineAt", undefined);
+                    await booking.save({ session });
                     changed = true;
+                });
+                if (changed) {
+                    result.processed++;
+                    result.expiredRequests += count;
+                    await this.invalidateBookingCache(String(candidate._id));
                 }
             }
-            if (!changed) {
-                continue;
+            catch {
+                result.failed++;
             }
-            result.processed += 1;
-            const reassignment = booking.assignment.reassignment;
-            const isActiveReassignment = booking.status === "ASSIGNED" &&
-                reassignment?.status === "REPLACEMENT_REQUESTED" &&
-                reassignment.assignmentRound === currentRound;
-            // SAFE REASSIGNMENT TIMEOUT
-            if (isActiveReassignment) {
-                this.handleFailedReassignmentAttempt(booking, "Replacement coordinator response deadline expired");
-                if (reassignment.status === "PENDING_REPLACEMENT") {
-                    result.reassignmentRetry += 1;
-                }
-                else if (reassignment.status === "FAILED") {
-                    result.reassignmentFailed += 1;
-                }
-                await booking.save();
-                await this.invalidateBookingCache(booking._id.toString());
-                continue;
+            finally {
+                await session.endSession();
             }
-            // Existing normal assignment timeout.
-            const hasPending = booking.assignment.requests.some((request) => request.status === "PENDING" && (request.assignmentRound ?? 1) === currentRound);
-            if (hasPending) {
-                booking.assignment.status = "PENDING_RESPONSE";
-                await booking.save();
-                continue;
-            }
-            booking.assignment.status = "PENDING_SELECTION";
-            booking.status = "ASSIGNMENT_PENDING";
-            result.waitingForSelection += 1;
-            await booking.save();
-            await this.invalidateBookingCache(booking._id.toString());
         }
         return result;
+    }
+    // A reschedule may be abandoned without changing the original accepted booking.
+    static async cancelPendingReschedule(bookingId, userId) {
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                const booking = await Booking.findOne({
+                    _id: bookingId,
+                    userId,
+                    isDeleted: false,
+                    status: { $in: ["ASSIGNED", "ASSIGNMENT_PENDING", "CONFIRMED"] },
+                }).session(session);
+                if (!booking?.assignment?.pendingReschedule)
+                    throw new HttpError(409, "No pending reschedule");
+                this.clearHandover(booking, "Reschedule cancelled");
+                if (booking.assignment.assignedCoordinatorId) {
+                    booking.status = "ASSIGNED";
+                    booking.assignment.status = "ACCEPTED";
+                }
+                else {
+                    booking.status = "CONFIRMED";
+                    booking.assignment.status = "PENDING_SELECTION";
+                    booking.assignment.currentRound++;
+                    if (booking.scheduledAt && booking.scheduledAt > new Date())
+                        booking.assignment.assignmentExpiresAt = cappedDeadline(new Date(), booking.scheduledAt, bookingPolicy.selectionMs);
+                }
+                await booking.save({ session });
+                await this.bookingNotice(booking, "RESCHEDULE_ABORTED", "Reschedule cancelled; the original schedule has been retained.", session);
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+        await this.invalidateBookingCache(bookingId);
+        return { bookingId, cancelled: true };
     }
     static async getBookingExecution(params) {
         const { bookingId, userId, role } = params;
@@ -3650,6 +4605,11 @@ export class BookingService {
             if (coordinatorId !== userId) {
                 throw new Error("You are not authorized to view this booking execution");
             }
+        }
+        if (booking.execution?.otpVerification) {
+            delete booking.execution.otpVerification.otpHash;
+            delete booking.execution.otpVerification.recipientHash;
+            delete booking.execution.otpVerification.requestId;
         }
         return {
             bookingId: booking._id,
@@ -3690,6 +4650,10 @@ export class BookingService {
                     throw new Error("Coordinator is not assigned to this booking");
                 }
                 const now = new Date();
+                if (initialBooking.payment.status !== "PAID" ||
+                    initialBooking.assignment?.status !== "ACCEPTED" ||
+                    !canArrive(initialBooking.scheduledAt, now))
+                    throw new HttpError(409, "Arrival is outside the permitted window or booking is not paid and accepted");
                 // Atomically claim execution start while this coordinator is stillthe active coordinator. This prevents the race where replacement Baccepts at the same moment current coordinator A arrives.
                 const arrivalClaim = await Booking.updateOne({
                     _id: initialBooking._id,
@@ -3706,22 +4670,7 @@ export class BookingService {
                     throw new Error("Booking not found after arrival claim");
                 }
                 // Once the responsible coordinator has atomically started execution, any unfinished reassignment is closed and its pending request can no longer be accepted.
-                const activeReassignment = booking.assignment?.reassignment;
-                if (activeReassignment &&
-                    ["PENDING_REPLACEMENT", "REPLACEMENT_REQUESTED"].includes(activeReassignment.status)) {
-                    const currentRound = booking.assignment?.currentRound ?? 1;
-                    for (const request of booking.assignment?.requests ?? []) {
-                        if (request.status === "PENDING" && (request.assignmentRound ?? 1) === currentRound) {
-                            request.status = "CANCELLED";
-                            request.closureReason = "SYSTEM_CANCELLED";
-                            request.respondedAt = now;
-                        }
-                    }
-                    activeReassignment.status = "FAILED";
-                    activeReassignment.failedAt = now;
-                    activeReassignment.failureReason =
-                        "Current coordinator arrived and booking execution started";
-                }
+                this.clearHandover(booking, "Current coordinator arrived and booking execution started", now);
                 booking.execution ??= {
                     stage: "NOT_STARTED",
                     serviceExecutions: [],
@@ -3738,6 +4687,7 @@ export class BookingService {
                 }
                 booking.status = "IN_PROGRESS";
                 booking.execution.stage = "CUSTOMER_VERIFICATION_PENDING";
+                booking.set("lifecycleReview", undefined);
                 booking.execution.startedAt ??= now;
                 this.addMilestoneIfMissing(booking, "COORDINATOR_ARRIVED", coordinatorId);
                 await booking.save({ session });
@@ -3781,57 +4731,77 @@ export class BookingService {
     }
     static async verifyBookingOtp(params) {
         const { bookingId, otp, verifiedBy } = params;
-        const booking = await Booking.findOne({ _id: bookingId, isDeleted: false }).select("+execution.otpVerification.otpHash");
-        if (!booking) {
-            throw new Error("Booking not found");
+        if (!/^\d{6}$/.test(otp?.trim() ?? ""))
+            throw new HttpError(400, "A six-digit OTP is required");
+        const session = await mongoose.startSession();
+        let result, failure;
+        try {
+            await session.withTransaction(async () => {
+                failure = undefined;
+                const booking = await Booking.findOne({ _id: bookingId, isDeleted: false })
+                    .select("+execution.otpVerification.otpHash")
+                    .session(session);
+                if (!booking)
+                    throw new HttpError(404, "Booking not found");
+                this.assertExecutionAccess(booking, verifiedBy, "CUSTOMER_VERIFICATION_PENDING", false);
+                const verification = booking.execution.otpVerification;
+                if (!verification?.requestId || !verification.otpHash || verification.status !== "PENDING")
+                    throw new HttpError(409, "Request a new booking OTP");
+                if (!verification.expiresAt || verification.expiresAt <= new Date()) {
+                    verification.status = "EXPIRED";
+                    booking.set("execution.otpVerification.otpHash", undefined);
+                    failure = "Booking OTP has expired";
+                }
+                else if ((verification.attempts ?? 0) >= MAX_OTP_VERIFICATION_ATTEMPTS) {
+                    verification.status = "FAILED";
+                    booking.set("execution.otpVerification.otpHash", undefined);
+                    failure = "Maximum OTP verification attempts exceeded";
+                }
+                else {
+                    verification.attempts = (verification.attempts ?? 0) + 1;
+                    if (!(await bcrypt.compare(otp.trim(), verification.otpHash))) {
+                        if (verification.attempts >= MAX_OTP_VERIFICATION_ATTEMPTS) {
+                            verification.status = "FAILED";
+                            booking.set("execution.otpVerification.otpHash", undefined);
+                        }
+                        failure = "Invalid OTP";
+                    }
+                    else {
+                        verification.status = "VERIFIED";
+                        verification.verifiedAt = new Date();
+                        verification.verifiedBy = new Types.ObjectId(verifiedBy);
+                        booking.set("execution.otpVerification.otpHash", undefined);
+                        booking.execution.stage = "SERVICE_EXECUTION";
+                        this.addMilestoneIfMissing(booking, "OTP_VERIFIED", verifiedBy);
+                        result = {
+                            bookingId: booking._id,
+                            otpStatus: verification.status,
+                            executionStage: booking.execution.stage,
+                            verifiedAt: verification.verifiedAt,
+                        };
+                    }
+                }
+                await booking.save({ session });
+            });
         }
-        if (booking.status !== "IN_PROGRESS") {
-            throw new Error("Booking must be in progress before OTP verification");
+        finally {
+            await session.endSession();
         }
-        if (booking.assignment?.assignedCoordinatorId?.toString() !== verifiedBy) {
-            throw new Error("Only the assigned coordinator can verify this OTP");
-        }
-        if (booking.execution?.stage !== "CUSTOMER_VERIFICATION_PENDING") {
-            throw new Error("Booking is not waiting for OTP verification");
-        }
-        if (!otp?.trim()) {
-            throw new Error("OTP is required");
-        }
-        booking.execution ??= {
-            stage: "CUSTOMER_VERIFICATION_PENDING",
-            serviceExecutions: [],
-            milestones: [],
-            progressPercentage: 0,
-        };
-        booking.execution.otpVerification ??= { status: "PENDING", attempts: 0 };
-        booking.execution.otpVerification.attempts =
-            (booking.execution.otpVerification.attempts ?? 0) + 1;
-        const isValid = await this.validateBookingOtp(booking, otp.trim());
-        if (!isValid) {
-            if ((booking.execution.otpVerification.attempts ?? 0) >= MAX_OTP_VERIFICATION_ATTEMPTS) {
-                booking.execution.otpVerification.status = "FAILED";
-            }
-            else {
-                booking.execution.otpVerification.status = "PENDING";
-            }
-            await booking.save();
-            throw new Error("Invalid OTP");
-        }
-        const now = new Date();
-        booking.execution.otpVerification.status = "VERIFIED";
-        booking.execution.otpVerification.verifiedAt = now;
-        booking.execution.otpVerification.verifiedBy = new Types.ObjectId(verifiedBy);
-        delete booking.execution.otpVerification.otpHash;
-        booking.execution.stage = "SERVICE_EXECUTION";
-        this.addMilestoneIfMissing(booking, "OTP_VERIFIED", verifiedBy);
-        await booking.save();
         await this.invalidateBookingCache(bookingId);
-        return {
-            bookingId: booking._id,
-            otpStatus: booking.execution.otpVerification.status,
-            executionStage: booking.execution.stage,
-            verifiedAt: booking.execution.otpVerification.verifiedAt,
-        };
+        if (failure)
+            throw new HttpError(400, failure);
+        return result;
+    }
+    static assertExecutionAccess(booking, coordinatorId, stage, requireOtp = true) {
+        if (booking.status !== "IN_PROGRESS" ||
+            booking.payment?.status !== "PAID" ||
+            booking.assignment?.status !== "ACCEPTED" ||
+            booking.execution?.stage !== stage)
+            throw new HttpError(409, "Booking is not at the required execution stage");
+        if (String(booking.assignment.assignedCoordinatorId) !== coordinatorId)
+            throw new HttpError(403, "Only the assigned coordinator may perform this action");
+        if (requireOtp && booking.execution.otpVerification?.status !== "VERIFIED")
+            throw new HttpError(409, "Customer OTP must be verified first");
     }
     static async startBookingService(params) {
         const { bookingId, executionId, startedBy } = params;
@@ -3848,6 +4818,7 @@ export class BookingService {
         if (booking.execution?.otpVerification?.status !== "VERIFIED") {
             throw new Error("Customer OTP must be verified before starting services");
         }
+        this.assertExecutionAccess(booking, startedBy, "SERVICE_EXECUTION");
         const serviceExecution = booking.execution.serviceExecutions.find((service) => service.executionId === executionId);
         if (!serviceExecution) {
             throw new Error("Service execution not found");
@@ -3881,6 +4852,7 @@ export class BookingService {
         if (booking.assignment?.assignedCoordinatorId?.toString() !== completedBy) {
             throw new Error("Only the assigned coordinator can complete this service");
         }
+        this.assertExecutionAccess(booking, completedBy, "SERVICE_EXECUTION");
         const serviceExecution = booking.execution.serviceExecutions.find((service) => service.executionId === executionId);
         if (!serviceExecution) {
             throw new Error("Service execution not found");
@@ -3927,6 +4899,7 @@ export class BookingService {
         if (booking.assignment?.assignedCoordinatorId?.toString() !== skippedBy) {
             throw new Error("Only the assigned coordinator can skip this service");
         }
+        this.assertExecutionAccess(booking, skippedBy, "SERVICE_EXECUTION");
         const serviceExecution = booking.execution.serviceExecutions.find((service) => service.executionId === executionId);
         if (!serviceExecution) {
             throw new Error("Service execution not found");
@@ -3961,15 +4934,10 @@ export class BookingService {
     static async addBookingMilestone(params) {
         const { bookingId, code, notes, completedBy } = params;
         const allowedMilestones = [
-            "COORDINATOR_ARRIVED",
-            "OTP_VERIFIED",
-            "SERVICE_STARTED",
             "CUSTOMER_DETAILS_VERIFIED",
             "DOCUMENTS_COLLECTED",
             "FAMILY_TREE_STARTED",
             "FAMILY_TREE_COMPLETED",
-            "ALL_SERVICES_COMPLETED",
-            "FINAL_REPORT_GENERATED",
         ];
         if (!allowedMilestones.includes(code)) {
             throw new Error("Invalid milestone code");
@@ -3981,28 +4949,14 @@ export class BookingService {
         if (booking.assignment?.assignedCoordinatorId?.toString() !== completedBy) {
             throw new Error("Only the assigned coordinator can update execution milestones");
         }
-        if (!["IN_PROGRESS", "ASSIGNED"].includes(booking.status)) {
-            throw new Error("Milestones cannot be added at the current booking stage");
-        }
-        booking.execution ??= {
-            stage: "NOT_STARTED",
-            serviceExecutions: [],
-            milestones: [],
-            progressPercentage: 0,
-        };
+        this.assertExecutionAccess(booking, completedBy, "SERVICE_EXECUTION");
+        if (!booking.execution)
+            throw new Error("Booking execution not found");
         const alreadyCompleted = booking.execution.milestones.some((milestone) => milestone.code === code);
         if (alreadyCompleted) {
             throw new Error("Milestone has already been completed");
         }
         this.addMilestoneIfMissing(booking, code, completedBy, notes?.trim());
-        switch (code) {
-            case "FINAL_REPORT_GENERATED":
-                booking.execution.stage = "FINALIZATION";
-                break;
-            case "ALL_SERVICES_COMPLETED":
-                booking.execution.stage = "FINALIZATION";
-                break;
-        }
         await booking.save();
         await this.invalidateBookingCache(bookingId);
         return {
@@ -4033,6 +4987,18 @@ export class BookingService {
                 if (booking.assignment?.status !== "ACCEPTED") {
                     throw new Error("Booking does not have an accepted coordinator");
                 }
+                if (booking.status === "COMPLETED" && booking.execution?.completion) {
+                    result = {
+                        bookingId: booking._id,
+                        bookingReference: booking.bookingReference,
+                        bookingStatus: booking.status,
+                        executionStage: booking.execution.stage,
+                        progressPercentage: booking.execution.progressPercentage,
+                        completion: booking.execution.completion,
+                        completedAt: booking.completedAt,
+                    };
+                    return;
+                }
                 if (booking.status !== "IN_PROGRESS") {
                     throw new Error("Only an in-progress booking can be completed");
                 }
@@ -4054,10 +5020,21 @@ export class BookingService {
                 if (!allServicesResolved) {
                     throw new Error("All services must be completed, skipped, or cancelled");
                 }
+                if (!serviceExecutions.some((service) => service.status === "COMPLETED"))
+                    throw new HttpError(409, "No completed service; manual resolution required");
                 const cleanProofUrls = proofUrls
                     .filter((url) => typeof url === "string")
                     .map((url) => url.trim())
                     .filter(Boolean);
+                if (cleanProofUrls.some((url) => {
+                    try {
+                        return new URL(url).protocol !== "https:";
+                    }
+                    catch {
+                        return true;
+                    }
+                }))
+                    throw new HttpError(400, "Completion proof must use valid HTTPS URLs");
                 if (!cleanProofUrls.length) {
                     throw new Error("At least one completion proof is required");
                 }
@@ -4076,10 +5053,11 @@ export class BookingService {
                 booking.execution.finishedAt = now;
                 booking.execution.progressPercentage = 100;
                 // Coordinator earns the payable amount only after successful completion
+                const partialExecution = serviceExecutions.some((service) => service.status !== "COMPLETED");
                 const payable = booking.pricing.coordinatorPayableAmount;
                 if (!Number.isFinite(payable) || payable < 0)
                     throw new Error("Invalid coordinator payable amount");
-                const walletTransaction = payable > 0
+                const walletTransaction = payable > 0 && !partialExecution
                     ? await WalletService.creditCoordinatorEarning({
                         coordinatorId: assignedCoordinatorId,
                         bookingId: booking._id,
@@ -4088,13 +5066,19 @@ export class BookingService {
                     })
                     : undefined;
                 booking.coordinatorSettlement = {
-                    status: "CREDITED",
+                    status: walletTransaction ? "CREDITED" : "NOT_CREDITED",
                     coordinatorId: assignedCoordinatorId,
-                    payableAmount: booking.pricing.coordinatorPayableAmount,
+                    payableAmount: payable,
                     ...(walletTransaction ? { walletTransactionId: walletTransaction._id } : {}),
-                    creditedAt: now,
+                    ...(walletTransaction ? { creditedAt: now } : {}),
+                    ...(!partialExecution ? { settledAt: now } : {}),
                 };
+                if (partialExecution) {
+                    booking.lifecycleReview = { reason: "PARTIAL_EXECUTION_SETTLEMENT", flaggedAt: now };
+                    await this.bookingNotice(booking, "PARTIAL_EXECUTION_SETTLEMENT", "Some services were not performed. GarunX support will review the final settlement.", session, completedBy);
+                }
                 await booking.save({ session });
+                await ChatConversationService.closeForBooking({ bookingId, session });
                 await User.updateOne({ _id: assignedCoordinatorId }, { $inc: { "coordinatorProfile.totalCompletedBookings": 1 } }, { session });
                 if (booking.userId) {
                     await OutboxService.createEvent({
@@ -4125,74 +5109,85 @@ export class BookingService {
         finally {
             await session.endSession();
         }
-        await ChatConversationService.closeForBooking({ bookingId });
         await this.invalidateBookingCache(bookingId);
         return result;
     }
     static async generateBookingOtp(params) {
         const { bookingId, coordinatorId } = params;
-        const booking = await Booking.findOne({ _id: bookingId, isDeleted: false }).select("+execution.otpVerification.otpHash");
-        if (!booking) {
-            throw new Error("Booking not found");
+        const session = await mongoose.startSession();
+        const requestId = crypto.randomUUID();
+        const testMode = isOtpTestMode();
+        let result;
+        try {
+            await session.withTransaction(async () => {
+                const booking = await Booking.findOne({ _id: bookingId, isDeleted: false })
+                    .select("+execution.otpVerification.otpHash +execution.otpVerification.recipientHash")
+                    .session(session);
+                if (!booking)
+                    throw new HttpError(404, "Booking not found");
+                this.assertExecutionAccess(booking, coordinatorId, "CUSTOMER_VERIFICATION_PENDING", false);
+                if (!booking.userId)
+                    throw new HttpError(409, "Booking purchaser missing");
+                const purchaser = await User.findOne({
+                    _id: booking.userId,
+                    role: Role.USER,
+                    isActive: true,
+                    isEmailVerified: true,
+                })
+                    .select("email")
+                    .session(session);
+                if (!purchaser?.email)
+                    throw new HttpError(409, "Purchaser must have a verified email before OTP can be sent");
+                const now = new Date();
+                const previous = booking.execution.otpVerification;
+                if (previous?.status === "VERIFIED")
+                    throw new HttpError(409, "OTP already verified");
+                const cooldown = previous?.lastSentAt && +now - +previous.lastSentAt < OTP_RESEND_COOLDOWN_MS;
+                if (cooldown)
+                    throw new HttpError(429, "Please wait 60 seconds before requesting another OTP");
+                const resendCount = previous?.requestId ? (previous.resendCount ?? 0) : 0;
+                if (resendCount >= MAX_OTP_RESENDS)
+                    throw new HttpError(429, "Maximum OTP request limit reached");
+                const otp = bookingOtpCode(bookingId, requestId);
+                const otpHash = await bcrypt.hash(otp, 10);
+                booking.execution.otpVerification = {
+                    requestId,
+                    recipientHash: otpRecipientHash(purchaser.email),
+                    status: "PENDING",
+                    otpHash,
+                    generatedAt: now,
+                    expiresAt: new Date(+now + BOOKING_OTP_EXPIRY_MS),
+                    attempts: 0,
+                    resendCount: resendCount + 1,
+                    lastSentAt: now,
+                };
+                await booking.save({ session });
+                if (!testMode)
+                    await OutboxService.createEvent({
+                        eventId: `BOOKING.OTP_REQUESTED:${bookingId}:${requestId}`,
+                        eventType: DOMAIN_EVENTS.BOOKING_OTP_REQUESTED,
+                        aggregateType: "BOOKING",
+                        aggregateId: bookingId,
+                        payload: { bookingId, requestId },
+                        session,
+                    });
+                result = {
+                    bookingId: booking._id,
+                    bookingReference: booking.bookingReference,
+                    expiresAt: booking.execution.otpVerification.expiresAt,
+                    resendAvailableAt: new Date(+now + OTP_RESEND_COOLDOWN_MS),
+                    resendCount: resendCount + 1,
+                    remainingResends: MAX_OTP_RESENDS - resendCount - 1,
+                    delivery: testMode ? "TEST_RESPONSE" : "QUEUED",
+                    ...(testMode ? { otp, otpTestMode: true } : {}),
+                };
+            });
         }
-        if (booking.status !== "IN_PROGRESS") {
-            throw new Error("OTP can be generated only after coordinator arrival");
+        finally {
+            await session.endSession();
         }
-        if (booking.assignment?.assignedCoordinatorId?.toString() !== coordinatorId) {
-            throw new Error("Only the assigned coordinator can request booking OTP");
-        }
-        booking.execution ??= {
-            stage: "CUSTOMER_VERIFICATION_PENDING",
-            serviceExecutions: [],
-            milestones: [],
-            progressPercentage: 0,
-        };
-        const now = new Date();
-        const previousOtp = booking.execution.otpVerification;
-        if (previousOtp?.status === "VERIFIED") {
-            throw new Error("Booking OTP has already been verified");
-        }
-        if (previousOtp?.lastSentAt &&
-            now.getTime() - previousOtp.lastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
-            const remainingSeconds = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now.getTime() - previousOtp.lastSentAt.getTime())) / 1000);
-            throw new Error(`Please wait ${remainingSeconds} seconds before requesting another OTP`);
-        }
-        const resendCount = previousOtp?.resendCount ?? 0;
-        if (resendCount >= MAX_OTP_RESENDS) {
-            throw new Error("Maximum OTP resend limit reached");
-        }
-        const otp = this.generateOtp();
-        const otpHash = await bcrypt.hash(otp, 10);
-        booking.execution.otpVerification = {
-            status: "PENDING",
-            otpHash,
-            generatedAt: now,
-            expiresAt: new Date(now.getTime() + BOOKING_OTP_EXPIRY_MS),
-            attempts: 0,
-            resendCount: resendCount + 1,
-            lastSentAt: now,
-        };
-        booking.execution.stage = "CUSTOMER_VERIFICATION_PENDING";
-        await booking.save();
-        // Send through SMS, WhatsApp, or email.
-        // await NotificationService.sendBookingOtp({
-        //   phone: booking.customerDetails.phone,
-        //   email: booking.customerDetails.email,
-        //   otp,
-        //   bookingReference: booking.bookingReference,
-        // });
-        return {
-            bookingId: booking._id,
-            bookingReference: booking.bookingReference,
-            expiresAt: booking.execution.otpVerification.expiresAt,
-            resendAvailableAt: new Date(now.getTime() + OTP_RESEND_COOLDOWN_MS),
-            resendCount: booking.execution.otpVerification.resendCount,
-            remainingResends: MAX_OTP_RESENDS - (booking.execution.otpVerification.resendCount ?? 0),
-            otp,
-            // ...(process.env.NODE_ENV !== "production" && {
-            //   otp,
-            // }),
-        };
+        await this.invalidateBookingCache(bookingId);
+        return result;
     }
     static async getBookingInvoice(params) {
         const { bookingId, requestedBy, requestedByRole } = params;
@@ -4283,7 +5278,9 @@ export class BookingService {
         if (!booking) {
             throw new Error("Booking not found");
         }
-        if (booking.bookingFor !== "OTHER") {
+        if (booking.bookingFor !== "OTHER" ||
+            booking.payment.status !== "PAID" ||
+            ["CANCELLED", "EXPIRED"].includes(booking.status)) {
             return null;
         }
         const email = booking.customerDetails?.email?.trim().toLowerCase();
@@ -4291,20 +5288,20 @@ export class BookingService {
         if (!email && !phone) {
             throw new Error("Email or phone is required for OTHER booking");
         }
-        // Try to link the booking with an existing USER account.
+        // Do not grant booking access based on an unverified or ambiguous identity.
         const identityConditions = [];
-        if (email) {
-            identityConditions.push({ email });
-        }
-        if (phone) {
-            identityConditions.push({ phoneNumber: phone });
-        }
-        const existingUser = await User.findOne({ role: Role.USER, $or: identityConditions })
+        if (email)
+            identityConditions.push({ email, isEmailVerified: true });
+        if (phone)
+            identityConditions.push({ phoneNumber: phone, verifiedPhoneNumber: phone });
+        const matches = await User.find({ role: Role.USER, isActive: true, $or: identityConditions })
             .select("_id")
+            .limit(2)
             .lean();
-        if (existingUser) {
-            booking.beneficiaryUserId = existingUser._id;
-        }
+        if (matches.length === 1 && !booking.beneficiaryUserId)
+            booking.beneficiaryUserId = matches[0]._id;
+        if (matches.length > 1)
+            throw new Error("Beneficiary identity conflict; review required");
         const now = new Date();
         // Don't generate another token while the existing browser-access link is still active.
         const hasActiveToken = !!booking.beneficiaryAccess?.tokenHash &&
@@ -4383,7 +5380,7 @@ export class BookingService {
         if (!user) {
             throw new Error("User not found");
         }
-        const email = user.isEmailVerified === false ? undefined : user.email?.trim().toLowerCase();
+        const email = user.isEmailVerified === true ? user.email?.trim().toLowerCase() : undefined;
         const phone = user.phoneNumber && user.verifiedPhoneNumber === user.phoneNumber
             ? user.phoneNumber.trim()
             : undefined;
@@ -4400,6 +5397,7 @@ export class BookingService {
         const result = await Booking.updateMany({
             bookingFor: "OTHER",
             isDeleted: false,
+            "payment.status": { $in: ["PAID", "PARTIAL_REFUND", "REFUNDED"] },
             $and: [
                 { $or: identityConditions },
                 {
@@ -4415,6 +5413,232 @@ export class BookingService {
             await this.invalidateBookingCache();
         }
         return { linkedCount: result.modifiedCount };
+    }
+    static async processPostPaymentFollowups() {
+        const now = new Date();
+        const candidates = await Booking.find({
+            isDeleted: false,
+            "payment.status": "PAID",
+            status: { $in: ["CONFIRMED", "ASSIGNMENT_PENDING", "ASSIGNED", "IN_PROGRESS", "COMPLETED"] },
+            "payment.postPaymentCompletedAt": { $exists: false },
+            $or: [
+                { "payment.postPaymentNextAt": { $exists: false } },
+                { "payment.postPaymentNextAt": { $lte: now } },
+            ],
+        })
+            .select("_id userId bookingFor")
+            .sort({ "payment.paidAt": 1, _id: 1 })
+            .limit(20)
+            .lean();
+        let processed = 0, failed = 0;
+        for (const candidate of candidates) {
+            const bookingId = String(candidate._id);
+            try {
+                if (candidate.bookingFor === "OTHER")
+                    await this.createBeneficiaryAccess(bookingId);
+                if (candidate.userId)
+                    await ReferralRewardService.processReferralReward(String(candidate.userId), bookingId);
+                await Booking.updateOne({ _id: candidate._id, "payment.status": "PAID" }, {
+                    $set: { "payment.postPaymentCompletedAt": new Date() },
+                    $unset: { "payment.postPaymentNextAt": "" },
+                });
+                processed++;
+            }
+            catch {
+                failed++;
+                await Booking.updateOne({ _id: candidate._id, "payment.postPaymentCompletedAt": { $exists: false } }, { $set: { "payment.postPaymentNextAt": new Date(Date.now() + 300_000) } });
+            }
+        }
+        return { processed, failed };
+    }
+    // A missed arrival, a stalled execution or an inactive coordinator needs a
+    // human decision. Never infer a refund or silently credit an unperformed ritual.
+    static async processBookingExceptions() {
+        const now = new Date();
+        const candidates = await Booking.find({
+            isDeleted: false,
+            "payment.status": "PAID",
+            "lifecycleReview.flaggedAt": { $exists: false },
+            status: { $in: ["ASSIGNED", "IN_PROGRESS"] },
+            $or: [
+                { status: "ASSIGNED", scheduledAt: { $lte: new Date(+now - bookingPolicy.noShowGraceMs) } },
+                {
+                    status: "IN_PROGRESS",
+                    "execution.startedAt": { $lte: new Date(+now - bookingPolicy.staleExecutionMs) },
+                    $or: [
+                        { lifecycleReviewResumeAt: { $exists: false } },
+                        { lifecycleReviewResumeAt: { $lte: new Date(+now - bookingPolicy.staleExecutionMs) } },
+                    ],
+                },
+            ],
+        })
+            .select("_id")
+            .sort({ scheduledAt: 1, _id: 1 })
+            .limit(100)
+            .lean();
+        let flagged = 0, failed = 0;
+        for (const candidate of candidates) {
+            const session = await mongoose.startSession();
+            try {
+                await session.withTransaction(async () => {
+                    const booking = await Booking.findOne({
+                        _id: candidate._id,
+                        isDeleted: false,
+                        "payment.status": "PAID",
+                        "lifecycleReview.flaggedAt": { $exists: false },
+                    }).session(session);
+                    if (!booking)
+                        return;
+                    const missedArrival = booking.status === "ASSIGNED" &&
+                        booking.scheduledAt &&
+                        +booking.scheduledAt <= +now - bookingPolicy.noShowGraceMs;
+                    const stalled = booking.status === "IN_PROGRESS" &&
+                        booking.execution?.startedAt &&
+                        +booking.execution.startedAt <= +now - bookingPolicy.staleExecutionMs &&
+                        (!booking.lifecycleReviewResumeAt ||
+                            +booking.lifecycleReviewResumeAt <= +now - bookingPolicy.staleExecutionMs);
+                    if (!missedArrival && !stalled)
+                        return;
+                    booking.lifecycleReview = {
+                        reason: missedArrival ? "MISSED_ARRIVAL" : "STALLED_EXECUTION",
+                        flaggedAt: now,
+                    };
+                    if (missedArrival)
+                        this.clearHandover(booking, "Original schedule and arrival grace period elapsed", now);
+                    await booking.save({ session });
+                    await this.bookingNotice(booking, "ACTION_REQUIRED", "Your booking requires follow-up. Please contact GarunX support.", session, booking.assignment?.assignedCoordinatorId?.toString());
+                });
+                flagged++;
+                await this.invalidateBookingCache(String(candidate._id));
+            }
+            catch {
+                failed++;
+            }
+            finally {
+                await session.endSession();
+            }
+        }
+        // Bounded, separate query for coordinators who have lost operational eligibility.
+        const inactive = await Booking.aggregate([
+            {
+                $match: {
+                    isDeleted: false,
+                    status: "ASSIGNED",
+                    "payment.status": "PAID",
+                    scheduledAt: { $gt: now },
+                    "lifecycleReview.flaggedAt": { $exists: false },
+                    "assignment.pendingReschedule": { $exists: false },
+                    "assignment.reassignment.status": {
+                        $nin: ["PENDING_REPLACEMENT", "REPLACEMENT_REQUESTED"],
+                    },
+                },
+            },
+            {
+                $lookup: {
+                    from: User.collection.name,
+                    localField: "assignment.assignedCoordinatorId",
+                    foreignField: "_id",
+                    as: "coordinator",
+                },
+            },
+            {
+                $match: {
+                    $nor: [
+                        {
+                            coordinator: {
+                                $elemMatch: {
+                                    role: Role.COORDINATOR,
+                                    isActive: true,
+                                    isDocumentVerified: true,
+                                    "coordinatorProfile.approvalStatus": "APPROVED",
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+            { $sort: { scheduledAt: 1, _id: 1 } },
+            { $limit: 50 },
+            { $project: { _id: 1, "assignment.assignedCoordinatorId": 1 } },
+        ]);
+        for (const candidate of inactive) {
+            try {
+                const session = await mongoose.startSession();
+                try {
+                    await session.withTransaction(async () => {
+                        const booking = await Booking.findOne({
+                            _id: candidate._id,
+                            status: "ASSIGNED",
+                            "assignment.assignedCoordinatorId": candidate.assignment?.assignedCoordinatorId,
+                            "payment.status": "PAID",
+                            "lifecycleReview.flaggedAt": { $exists: false },
+                        }).session(session);
+                        if (!booking ||
+                            activeHandover(booking.assignment?.reassignment) ||
+                            booking.assignment?.pendingReschedule)
+                            return;
+                        const eligible = booking.assignment?.assignedCoordinatorId &&
+                            (await User.exists({
+                                _id: booking.assignment.assignedCoordinatorId,
+                                role: Role.COORDINATOR,
+                                isActive: true,
+                                isDocumentVerified: true,
+                                "coordinatorProfile.approvalStatus": "APPROVED",
+                            }).session(session));
+                        if (eligible)
+                            return;
+                        booking.lifecycleReview = { reason: "COORDINATOR_INELIGIBLE", flaggedAt: now };
+                        await booking.save({ session });
+                        await this.bookingNotice(booking, "COORDINATOR_INELIGIBLE", "Your assigned coordinator requires review. GarunX support must confirm a replacement.", session);
+                    });
+                }
+                finally {
+                    await session.endSession();
+                }
+                await this.invalidateBookingCache(String(candidate._id));
+                flagged++;
+            }
+            catch {
+                failed++;
+            }
+        }
+        return { flagged, failed };
+    }
+    static async failHandover(bookingId, reason, expectedRound) {
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                const booking = await Booking.findOne({
+                    _id: bookingId,
+                    isDeleted: false,
+                    status: { $in: ["ASSIGNED", "ASSIGNMENT_PENDING"] },
+                }).session(session);
+                if (!booking?.assignment ||
+                    booking.assignment.currentRound !== expectedRound ||
+                    (!activeHandover(booking.assignment.reassignment) &&
+                        !booking.assignment.pendingReschedule))
+                    return;
+                const wasReschedule = !!booking.assignment.pendingReschedule;
+                this.clearHandover(booking, reason);
+                if (booking.assignment.assignedCoordinatorId) {
+                    booking.status = "ASSIGNED";
+                    booking.assignment.status = "ACCEPTED";
+                }
+                else {
+                    booking.status = "CONFIRMED";
+                    booking.assignment.status = "PENDING_SELECTION";
+                    booking.assignment.currentRound++;
+                    if (booking.scheduledAt && booking.scheduledAt > new Date())
+                        booking.assignment.assignmentExpiresAt = cappedDeadline(new Date(), booking.scheduledAt, bookingPolicy.selectionMs);
+                }
+                await booking.save({ session });
+                await this.bookingNotice(booking, wasReschedule ? "RESCHEDULE_FAILED" : "REASSIGNMENT_FAILED", reason + ". The original booking has been retained.", session);
+            });
+        }
+        finally {
+            await session.endSession();
+        }
+        await this.invalidateBookingCache(bookingId);
     }
     static async processAutoAssignments() {
         const now = new Date();
@@ -4437,6 +5661,10 @@ export class BookingService {
                         },
                     ],
                 },
+                {
+                    status: "ASSIGNED",
+                    "assignment.pendingReschedule.requestedScheduledAt": { $exists: true },
+                },
                 // SAFE USER/AUTO REASSIGNMENT FALLBACK Current coordinator remains assigned.
                 {
                     status: "ASSIGNED",
@@ -4445,7 +5673,9 @@ export class BookingService {
                     "assignment.reassignment.mode": "AUTO",
                 },
             ],
-        });
+        })
+            .sort({ scheduledAt: 1, _id: 1 })
+            .limit(100);
         const result = {
             processed: 0,
             assigned: 0,
@@ -4454,6 +5684,7 @@ export class BookingService {
             waitingForUserSelection: 0,
             noCoordinatorAvailable: 0,
             skipped: 0,
+            failed: 0,
         };
         for (const booking of bookings) {
             try {
@@ -4462,6 +5693,19 @@ export class BookingService {
                     continue;
                 }
                 const reassignment = booking.assignment.reassignment;
+                const round = booking.assignment.currentRound ?? 1;
+                const livePending = booking.assignment.requests.some((r) => r.status === "PENDING" && (r.assignmentRound ?? 1) === round);
+                if (livePending) {
+                    result.skipped++;
+                    continue;
+                }
+                if (booking.status === "ASSIGNED" &&
+                    activeHandover(reassignment) &&
+                    (!booking.scheduledAt || booking.scheduledAt <= now)) {
+                    await this.failHandover(String(booking._id), "Original scheduled time has passed", round);
+                    result.reassignmentFailed++;
+                    continue;
+                }
                 const isAutoReassignment = booking.status === "ASSIGNED" &&
                     reassignment?.status === "PENDING_REPLACEMENT" &&
                     reassignment?.mode === "AUTO";
@@ -4471,7 +5715,7 @@ export class BookingService {
                     const currentRoundRequests = (booking.assignment.requests ?? []).filter((request) => (request.assignmentRound ?? 1) === currentRound);
                     const manualRequests = currentRoundRequests.filter((request) => request.assignmentType === "MANUAL");
                     const autoRequests = currentRoundRequests.filter((request) => request.assignmentType === "AUTO");
-                    const selectionExpiresAt = new Date(new Date(reassignment.requestedAt).getTime() + ASSIGNMENT_WINDOW_MS);
+                    const selectionExpiresAt = new Date(Math.min(+new Date(reassignment.requestedAt) + bookingPolicy.selectionMs, +(booking.scheduledAt ?? now)));
                     const selectionExpired = selectionExpiresAt <= now;
                     const manualRequestLimit = this.getReassignmentManualRequestLimit(reassignment.requestedByRole);
                     // USER should still be allowed to send more manual requests. Do not start fallback early unless all 3 manual request slots have already been used.
@@ -4483,21 +5727,12 @@ export class BookingService {
                     }
                     // Automatic fallback is also capped. If every fallback coordinator rejected/expired, original coordinator remains responsible and reassignment fails safely.
                     if (autoRequests.length >= MAX_REASSIGNMENT_AUTO_ATTEMPTS) {
-                        reassignment.status = "FAILED";
-                        reassignment.failedAt = now;
-                        reassignment.failureReason = "Maximum automatic replacement attempts reached";
-                        booking.status = "ASSIGNED";
-                        booking.assignment.status = "ACCEPTED";
-                        await booking.save();
-                        await this.invalidateBookingCache(booking._id.toString());
+                        await this.failHandover(String(booking._id), "Maximum automatic replacement attempts reached", round);
                         result.reassignmentFailed += 1;
                         continue;
                     }
                     if (!booking.scheduledAt) {
-                        reassignment.status = "FAILED";
-                        reassignment.failedAt = now;
-                        reassignment.failureReason = "Booking schedule is missing";
-                        await booking.save();
+                        await this.failHandover(String(booking._id), "Booking schedule is missing", round);
                         result.reassignmentFailed += 1;
                         continue;
                     }
@@ -4519,12 +5754,7 @@ export class BookingService {
                     if (!coordinator) {
                         result.noCoordinatorAvailable += 1;
                         if (booking.scheduledAt <= now) {
-                            reassignment.status = "FAILED";
-                            reassignment.failedAt = now;
-                            reassignment.failureReason =
-                                "No replacement coordinator became available before the scheduled booking time";
-                            await booking.save();
-                            await this.invalidateBookingCache(booking._id.toString());
+                            await this.failHandover(String(booking._id), "No replacement coordinator available before the scheduled time", round);
                             result.reassignmentFailed += 1;
                         }
                         continue;
@@ -4547,7 +5777,10 @@ export class BookingService {
                     continue;
                 }
                 //  expirePastDueBookings() owns the expiration. Auto-assignment must never assign a past booking.
-                if (targetScheduledAt <= now) {
+                if (targetScheduledAt <= now ||
+                    (pendingReschedule && booking.scheduledAt && booking.scheduledAt <= now)) {
+                    if (pendingReschedule)
+                        await this.failHandover(String(booking._id), "Reschedule selection window ended", round);
                     result.skipped += 1;
                     continue;
                 }
@@ -4555,7 +5788,13 @@ export class BookingService {
                 // RESCHEDULE manual-selection phase. Let the user send up to 3 manual requests in parallel before automatic fallback starts. If they send fewer, fallback starts after the same selection window.
                 if (pendingReschedule && pendingReschedule.assignmentRound === currentRound) {
                     const manualRequests = currentRoundRequests.filter((request) => request.assignmentType === "MANUAL");
-                    const selectionExpiresAt = new Date(pendingReschedule.requestedAt.getTime() + ASSIGNMENT_WINDOW_MS);
+                    const selectionExpiresAt = new Date(Math.min(pendingReschedule.requestedAt.getTime() + bookingPolicy.selectionMs, +targetScheduledAt, +(booking.scheduledAt ?? targetScheduledAt)));
+                    const autoRequests = currentRoundRequests.filter((r) => r.assignmentType === "AUTO");
+                    if (autoRequests.length >= MAX_REASSIGNMENT_AUTO_ATTEMPTS) {
+                        await this.failHandover(String(booking._id), "Maximum reschedule replacement attempts reached", round);
+                        result.reassignmentFailed++;
+                        continue;
+                    }
                     const selectionExpired = selectionExpiresAt <= now;
                     if (manualRequests.length < MAX_RESCHEDULE_USER_REQUESTS && !selectionExpired) {
                         result.waitingForUserSelection += 1;
@@ -4563,6 +5802,8 @@ export class BookingService {
                     }
                 }
                 const excludedCoordinatorIds = currentRoundRequests.map((request) => new Types.ObjectId(request.coordinatorId.toString()));
+                if (booking.assignment.assignedCoordinatorId)
+                    excludedCoordinatorIds.push(booking.assignment.assignedCoordinatorId);
                 const coordinator = await this.findNextAvailableCoordinator(booking, excludedCoordinatorIds, targetScheduledAt);
                 result.processed += 1;
                 if (!coordinator) {
@@ -4578,6 +5819,7 @@ export class BookingService {
                 result.assigned += 1;
             }
             catch (error) {
+                result.failed++;
                 console.error(`[AUTO ASSIGN] Booking ${booking._id} failed:`, error);
             }
         }
@@ -4590,16 +5832,11 @@ export class BookingService {
             "payment.status": "PAID",
             // Only paid bookings that never obtained a successful coordinator
             status: { $in: ["CONFIRMED", "ASSIGNMENT_PENDING"] },
-            $or: [
-                {
-                    scheduledAt: { $lte: now },
-                    "assignment.pendingReschedule": { $exists: false },
-                },
-                {
-                    "assignment.pendingReschedule.requestedScheduledAt": { $lte: now },
-                },
-            ],
-        }).select("_id");
+            scheduledAt: { $lte: now },
+        })
+            .sort({ scheduledAt: 1 })
+            .limit(100)
+            .select("_id");
         const result = {
             processed: 0,
             expiredBookings: 0,
@@ -4615,6 +5852,9 @@ export class BookingService {
                 let refundedAmount = 0;
                 let didExpire = false;
                 await session.withTransaction(async () => {
+                    expiredRequests = 0;
+                    refundedAmount = 0;
+                    didExpire = false;
                     // Reload inside transaction. This is important because the booking may have changed between the initial query and this transaction.
                     const booking = await Booking.findOne({
                         _id: candidate._id,
@@ -4628,7 +5868,7 @@ export class BookingService {
                     const currentNow = new Date();
                     const currentRound = booking.assignment.currentRound ?? 1;
                     const pendingReschedule = booking.assignment.pendingReschedule;
-                    const targetScheduledAt = pendingReschedule?.requestedScheduledAt ?? booking.scheduledAt;
+                    const targetScheduledAt = booking.scheduledAt;
                     if (!targetScheduledAt) {
                         return;
                     }
@@ -4642,7 +5882,7 @@ export class BookingService {
                     }
                     // Expire outstanding coordinator requests.
                     for (const request of booking.assignment.requests ?? []) {
-                        if (request.status === "PENDING" && (request.assignmentRound ?? 1) === currentRound) {
+                        if (request.status === "PENDING") {
                             request.status = "EXPIRED";
                             request.respondedAt = currentNow;
                             expiredRequests += 1;
@@ -4652,7 +5892,7 @@ export class BookingService {
                         throw new Error("Booking user not found for automatic refund");
                     }
                     const alreadyRefunded = booking.payment.refundAmount ?? 0;
-                    const refundableAmount = Math.max(0, booking.pricing.grandTotal - alreadyRefunded);
+                    const refundableAmount = remainingRefundPaise(booking.payment.amountPaid, alreadyRefunded) / 100;
                     // The refund ID is also used by WalletService for refund idempotency.
                     const refundReference = `AUTO-EXP-${booking._id.toString()}`;
                     if (refundableAmount > 0) {
@@ -4681,7 +5921,14 @@ export class BookingService {
                     booking.payment.status = "REFUNDED";
                     // Booking itself is expired.
                     booking.status = "EXPIRED";
+                    this.clearHandover(booking, "Original booking schedule expired");
+                    booking.assignment.status = "REJECTED";
+                    await ChatConversationService.closeForBooking({
+                        bookingId: String(booking._id),
+                        session,
+                    });
                     await booking.save({ session });
+                    await this.bookingNotice(booking, "BOOKING_EXPIRED", "Booking expired because a coordinator was not assigned. Any remaining captured payment was credited to the payer wallet.", session);
                     // Emit the same refund domain event used by the normal refund flow.
                     await OutboxService.createEvent({
                         eventId: `PAYMENT.REFUNDED:${booking._id.toString()}:${refundReference}`,

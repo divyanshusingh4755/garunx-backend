@@ -208,8 +208,10 @@ export class FamilyTreeAccessRequestService {
         const email = user.email?.trim().toLowerCase();
         const phoneNumber = user.phoneNumber?.trim();
         return {
-            email: email || null,
-            phoneNumber: phoneNumber || null,
+            // Match the same verified-contact rules as notification delivery. A verified
+            // account alone does not prove ownership of a newly added contact.
+            email: email && user.isEmailVerified === true ? email : null,
+            phoneNumber: phoneNumber && user.verifiedPhoneNumber?.trim() === phoneNumber ? phoneNumber : null,
         };
     }
     static invitationContactConditions(contacts) {
@@ -556,7 +558,7 @@ export class FamilyTreeAccessRequestService {
                 : {
                     $or: [{ treeOwnerId: userId }, { requesterId: userId }],
                 };
-        const statusFilter = status === "ALL" ? {} : { status };
+        const statusFilter = status === "ALL" ? {} : { status: status };
         const filter = {
             type: "JOIN_REQUEST",
             ...directionFilter,
@@ -1126,7 +1128,7 @@ export class FamilyTreeAccessRequestService {
                 }
                 : status === "ALL"
                     ? {}
-                    : { status };
+                    : { status: status };
         const filter = {
             type: "INVITATION",
             ...directionFilter,

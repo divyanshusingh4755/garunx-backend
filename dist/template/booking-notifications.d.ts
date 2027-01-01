@@ -1,6 +1,6 @@
 import type { NotificationCategory, NotificationPreferenceMode } from "../models/notification-template.model.js";
 import type { NotificationType } from "../models/notification.model.js";
-interface BookingNotificationTemplateSeed {
+export interface BookingNotificationTemplateSeed {
     code: string;
     type: NotificationType;
     category: NotificationCategory;
@@ -14,5 +14,4 @@ interface BookingNotificationTemplateSeed {
     isActive: boolean;
 }
 export declare const BOOKING_NOTIFICATION_TEMPLATES: BookingNotificationTemplateSeed[];
-export {};
 //# sourceMappingURL=booking-notifications.d.ts.map

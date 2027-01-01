@@ -1,3 +1,4 @@
+import { OutboxEvent } from "../models/outbox-event.model.js";
 import { Types } from "mongoose";
 import { escapeRegex } from "../utils/escapeRegex.js";
 import { EmailDeliveryLog } from "../models/email-delivery-log.model.js";
@@ -256,8 +257,11 @@ const EXTERNAL_KINDS = {
 };
 export async function retryExternalEmail(req, res) {
     try {
+        const id = req.params.id;
+        if (typeof id !== "string" || !Types.ObjectId.isValid(id))
+            return res.status(400).json({ success: false, message: "Invalid log ID" });
         const log = await EmailDeliveryLog.findOne({
-            _id: req.params.id,
+            _id: new Types.ObjectId(id),
             source: "QUEUE",
             status: "FAILED",
             finalAttempt: true,
@@ -271,6 +275,20 @@ export async function retryExternalEmail(req, res) {
             return res
                 .status(409)
                 .json({ success: false, message: "Email attempt is not eligible for external retry" });
+        // Phase 6C external email requests are persisted as outbox events. Keep legacy BullMQ retry for old records.
+        const eventId = "EMAIL.EXTERNAL_REQUESTED:" + jobId;
+        const retry = await OutboxEvent.findOneAndUpdate({ eventId, eventType: "EMAIL.EXTERNAL_REQUESTED", status: "DEAD_LETTER" }, {
+            $set: { status: "PENDING", attempts: 0 },
+            $unset: { error: "", lockedBy: "", lockedAt: "", nextRetryAt: "" },
+        }, { new: true })
+            .select("_id")
+            .lean();
+        if (retry)
+            return res.json({ success: true, data: { queued: true, source: "OUTBOX" } });
+        if (await OutboxEvent.exists({ eventId }))
+            return res
+                .status(409)
+                .json({ success: false, message: "External email event is not dead-lettered" });
         const job = await notificationEmailQueue.getJob(jobId);
         if (!job ||
             job.data.kind !== EXTERNAL_KINDS[log.kind] ||

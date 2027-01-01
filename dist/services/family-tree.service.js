@@ -1,3 +1,4 @@
+import { Role } from "../types/rbac.js";
 import { User } from "../models/user.model.js";
 import { Booking } from "../models/booking.model.js";
 import { FamilyResearchRequest } from "../models/family-research-request.model.js";
@@ -622,7 +623,7 @@ class FamilyTreeService {
         }
         const actor = await User.exists({
             _id: new Types.ObjectId(context.actorId),
-            role: "COORDINATOR",
+            role: Role.COORDINATOR,
             isActive: true,
             isOtpVerified: true,
         });
@@ -982,8 +983,8 @@ class FamilyTreeService {
                 ...(nativeVillage !== undefined && { nativeVillage }),
                 ...(state !== undefined && { state }),
                 ...(district !== undefined && { district }),
-                ...(caste !== undefined && { caste }),
-                ...(gotra !== undefined && { gotra }),
+                ...(caste !== undefined && { caste: caste }),
+                ...(gotra !== undefined && { gotra: gotra }),
                 ...(designatedPandit !== undefined && { designatedPandit }),
                 ...(profileImage !== undefined && { profileImage }),
                 ...(notes !== undefined && { notes }),

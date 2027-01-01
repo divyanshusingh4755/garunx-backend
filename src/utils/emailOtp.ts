@@ -10,7 +10,7 @@ export function generateOtp(): string {
 }
 
 export function otpDigest(
-  purpose: "register" | "reset",
+  purpose: "register" | "reset" | "contact",
   email: string,
   role: string,
   otp: string,

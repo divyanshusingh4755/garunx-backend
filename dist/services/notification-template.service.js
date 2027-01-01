@@ -1,4 +1,4 @@
-import { isValidPreferenceModeForCategory } from "../constants/notification-policy.js";
+import { isValidPreferenceModeForCategory, isValidNotificationTypeCategory, } from "../constants/notification-policy.js";
 import { NotificationTemplate, } from "../models/notification-template.model.js";
 export class NotificationTemplateService {
     static renderText(text, variables) {
@@ -44,6 +44,9 @@ export class NotificationTemplateService {
         if (!template) {
             throw new Error("Notification template not found or inactive");
         }
+        if (!isValidNotificationTypeCategory(template.type, template.category) ||
+            !isValidPreferenceModeForCategory(template.category, template.preferenceMode))
+            throw new Error("Invalid notification template preference policy");
         const textsToValidate = [template.title, template.message];
         if (includeEmail) {
             textsToValidate.push(template.emailSubject, template.emailBody);
@@ -74,6 +77,8 @@ export class NotificationTemplateService {
     static async createTemplate(params) {
         const code = params.code.trim().toUpperCase();
         const preferenceMode = params.preferenceMode ?? (params.category === "SYSTEM" ? "REQUIRED" : "OPTIONAL");
+        if (!isValidNotificationTypeCategory(params.type, params.category))
+            throw new Error("Marketing notification type must match its category");
         if (!isValidPreferenceModeForCategory(params.category, preferenceMode)) {
             throw new Error(`Invalid preference mode ${preferenceMode} for notification category ${params.category}`);
         }
@@ -139,6 +144,8 @@ export class NotificationTemplateService {
         }
         const effectiveCategory = category ?? currentTemplate.category;
         const effectivePreferenceMode = preferenceMode ?? currentTemplate.preferenceMode;
+        if (!isValidNotificationTypeCategory(updates.type ?? currentTemplate.type, effectiveCategory))
+            throw new Error("Marketing notification type must match its category");
         if (!isValidPreferenceModeForCategory(effectiveCategory, effectivePreferenceMode)) {
             throw new Error(`Invalid preference mode ${effectivePreferenceMode} for notification category ${effectiveCategory}`);
         }

@@ -11,6 +11,10 @@ export interface IContent extends Document {
   content: string;
   isActive: boolean;
   publishedAt?: Date;
+  reviewedAt?: Date;
+  reviewedBy?: string;
+  publishedBy?: string;
+  archivedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -55,12 +59,15 @@ const contentSchema = new Schema<IContent>(
       index: true,
     },
 
-    publishedAt: {
-      type: Date,
-    },
+    publishedAt: { type: Date },
+    reviewedAt: { type: Date },
+    reviewedBy: { type: String },
+    publishedBy: { type: String },
+    archivedAt: { type: Date },
   },
   {
     timestamps: true,
+    optimisticConcurrency: true,
   },
 );
 

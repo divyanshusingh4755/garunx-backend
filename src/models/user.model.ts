@@ -33,6 +33,7 @@ export interface ICoordinatorProfile {
   approvalRejectionReason?: string | null;
   availabilityStatus: AvailabilityStatus;
   maxDailyBookings: number;
+  bookingScheduleVersion?: number;
   autoAssignmentEnabled: boolean;
   lastAvailabilityChangedAt?: Date;
   unavailableDates: Date[];
@@ -275,6 +276,8 @@ const coordinatorProfileSchema = new Schema<ICoordinatorProfile>(
       default: ApprovalStatus.PENDING,
       required: true,
     },
+
+    bookingScheduleVersion: { type: Number, default: 0, select: false },
 
     availabilityStatus: {
       type: String,

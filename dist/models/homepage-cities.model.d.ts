@@ -2,20 +2,20 @@ import { Schema } from "mongoose";
 export declare const HomepageCities: import("mongoose").Model<{
     _id: string;
     items: import("mongoose").Types.DocumentArray<{
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, import("mongoose").Types.Subdocument<import("bson").ObjectId, unknown, {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, {}, {}> & {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
@@ -26,20 +26,20 @@ export declare const HomepageCities: import("mongoose").Model<{
 }, import("mongoose").Document<unknown, {}, {
     _id: string;
     items: import("mongoose").Types.DocumentArray<{
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, import("mongoose").Types.Subdocument<import("bson").ObjectId, unknown, {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, {}, {}> & {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
@@ -52,20 +52,20 @@ export declare const HomepageCities: import("mongoose").Model<{
 }> & Omit<{
     _id: string;
     items: import("mongoose").Types.DocumentArray<{
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, import("mongoose").Types.Subdocument<import("bson").ObjectId, unknown, {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, {}, {}> & {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
@@ -82,20 +82,20 @@ export declare const HomepageCities: import("mongoose").Model<{
 }, {
     _id: string;
     items: import("mongoose").Types.DocumentArray<{
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, import("mongoose").Types.Subdocument<import("bson").ObjectId, unknown, {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, {}, {}> & {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
@@ -104,20 +104,20 @@ export declare const HomepageCities: import("mongoose").Model<{
 } & import("mongoose").DefaultTimestampProps, import("mongoose").Document<unknown, {}, {
     _id: string;
     items: import("mongoose").Types.DocumentArray<{
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, import("mongoose").Types.Subdocument<import("bson").ObjectId, unknown, {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, {}, {}> & {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
@@ -130,20 +130,20 @@ export declare const HomepageCities: import("mongoose").Model<{
 }> & Omit<{
     _id: string;
     items: import("mongoose").Types.DocumentArray<{
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, import("mongoose").Types.Subdocument<import("bson").ObjectId, unknown, {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
     }, {}, {}> & {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: unknown;
@@ -158,20 +158,20 @@ export declare const HomepageCities: import("mongoose").Model<{
 }, unknown, {
     _id: string;
     items: import("mongoose").Types.DocumentArray<{
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: {};
     }, import("mongoose").Types.Subdocument<{}, unknown, {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: {};
     }, {}, {}> & {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: {};
@@ -186,20 +186,20 @@ export declare const HomepageCities: import("mongoose").Model<{
 }>, {
     _id: string;
     items: import("mongoose").Types.DocumentArray<{
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: {};
     }, import("mongoose").Types.Subdocument<{}, unknown, {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: {};
     }, {}, {}> & {
-        tags: string[];
         cityId: import("mongoose").Types.ObjectId;
+        tags: string[];
         actionLabel: string;
         actionHref: string;
         _id?: {};

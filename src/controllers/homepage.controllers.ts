@@ -1,3 +1,6 @@
+import mongoose from "mongoose";
+import { OutboxService } from "../services/outbox.service.js";
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
 import type { Request, Response, NextFunction } from "express";
 import { defaultHomepage, type HomepageContent } from "../config/homepage-content.js";
 import { Homepage, HomepageEnquiry, type HomepageEnquiryStatus } from "../models/homepage.model.js";
@@ -213,18 +216,33 @@ export async function createHomepageEnquiry(req: Request, res: Response, next: N
   res.set("Cache-Control", "no-store");
   try {
     const { name, phone, email, details, firstName, lastName, message } = req.body;
-    const enquiry = await HomepageEnquiry.create(
-      typeof firstName === "string"
-        ? {
-            name: `${firstName} ${lastName}`,
-            firstName,
-            lastName,
-            phone: "",
-            email,
-            details: message,
-          }
-        : { name, phone, email: email || "", details },
-    );
+    const enquiry = await mongoose.connection.transaction(async (session) => {
+      const [record] = await HomepageEnquiry.create(
+        [
+          typeof firstName === "string"
+            ? {
+                name: `${firstName} ${lastName}`,
+                firstName,
+                lastName,
+                phone: "",
+                email,
+                details: message,
+              }
+            : { name, phone, email: email || "", details },
+        ],
+        { session },
+      );
+      if (!record) throw new Error("Enquiry could not be saved");
+      await OutboxService.createEvent({
+        eventId: `HOMEPAGE.ENQUIRY_CREATED:${record.id}`,
+        eventType: DOMAIN_EVENTS.HOMEPAGE_ENQUIRY_CREATED,
+        aggregateType: "HOMEPAGE_ENQUIRY",
+        aggregateId: record.id,
+        payload: { enquiryId: record.id },
+        session,
+      });
+      return record;
+    });
     res.status(201).json({ success: true, data: { id: enquiry.id } });
   } catch (error) {
     next(error);

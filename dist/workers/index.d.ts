@@ -1,4 +1,3 @@
 export declare const stopEmailWorker: () => Promise<void>;
-import "./notification-push.worker.js";
-import "./notification-chat-push.worker.js";
+export declare function stopBackgroundWorkers(): Promise<void>;
 //# sourceMappingURL=index.d.ts.map

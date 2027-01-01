@@ -153,7 +153,7 @@ export class FamilyTreeAccessRequestService {
       },
       {
         status: {
-          $in: ["APPROVED", "REJECTED"].filter((status) => enumRegex.test(status)),
+          $in: (["APPROVED", "REJECTED"] as const).filter((status) => enumRegex.test(status)),
         },
       },
     ];
@@ -324,8 +324,11 @@ export class FamilyTreeAccessRequestService {
     const phoneNumber = user.phoneNumber?.trim();
 
     return {
-      email: email || null,
-      phoneNumber: phoneNumber || null,
+      // Match the same verified-contact rules as notification delivery. A verified
+      // account alone does not prove ownership of a newly added contact.
+      email: email && user.isEmailVerified === true ? email : null,
+      phoneNumber:
+        phoneNumber && user.verifiedPhoneNumber?.trim() === phoneNumber ? phoneNumber : null,
     };
   }
 
@@ -787,7 +790,8 @@ export class FamilyTreeAccessRequestService {
               $or: [{ treeOwnerId: userId }, { requesterId: userId }],
             };
 
-    const statusFilter = status === "ALL" ? {} : { status };
+    const statusFilter: QueryFilter<IFamilyTreeAccessRequest> =
+      status === "ALL" ? {} : { status: status as IFamilyTreeAccessRequest["status"] };
     const filter: QueryFilter<IFamilyTreeAccessRequest> = {
       type: "JOIN_REQUEST",
       ...directionFilter,
@@ -1517,7 +1521,7 @@ export class FamilyTreeAccessRequestService {
               $or: [outgoingFilter, incomingFilter],
             };
 
-    const statusFilter =
+    const statusFilter: QueryFilter<IFamilyTreeAccessRequest> =
       status === "EXPIRED"
         ? {
             status: "PENDING",
@@ -1530,7 +1534,7 @@ export class FamilyTreeAccessRequestService {
             }
           : status === "ALL"
             ? {}
-            : { status };
+            : { status: status as IFamilyTreeAccessRequest["status"] };
 
     const filter: QueryFilter<IFamilyTreeAccessRequest> = {
       type: "INVITATION",

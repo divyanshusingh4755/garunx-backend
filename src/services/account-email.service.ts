@@ -1,21 +1,53 @@
 import { User } from "../models/user.model.js";
 import { Role } from "../types/rbac.js";
 import { RbacService } from "./rbac.service.js";
-import { NotificationService } from "./notification.service.js";
-import { notificationEmailQueue } from "../queues/notification-email.queue.js";
+import { OutboxEvent } from "../models/outbox-event.model.js";
+import { createHash } from "node:crypto";
+import { DOMAIN_EVENTS } from "../events/domain-events.js";
+import { persistExternalEmail } from "../services/external-notification-delivery.service.js";
+import type { ClientSession } from "mongoose";
 
 export class AccountEmailService {
+  static async queueAccountNotice(params: {
+    recipientId: string;
+    recipientRole: Role;
+    templateCode: string;
+    dedupeKey: string;
+    variables?: Record<string, string | number | boolean | Date | null | undefined>;
+    email?: boolean;
+    push?: boolean;
+  }) {
+    const eventId =
+      "ACCOUNT.NOTIFICATION:" + createHash("sha256").update(params.dedupeKey).digest("hex");
+    await OutboxEvent.updateOne(
+      { eventId },
+      {
+        $setOnInsert: {
+          eventId,
+          eventType: DOMAIN_EVENTS.ACCOUNT_NOTIFICATION,
+          aggregateType: "USER",
+          aggregateId: params.recipientId,
+          payload: params,
+          status: "PENDING",
+          attempts: 0,
+        },
+      },
+      { upsert: true, runValidators: true },
+    );
+  }
+
   static async notify(userId: string, role: Role, code: string, eventId: string, email: boolean) {
     try {
-      await NotificationService.createFromTemplate({
+      await this.queueAccountNotice({
         recipientId: userId,
         recipientRole: role,
         templateCode: code,
         dedupeKey: `${code}:${eventId}:${userId}`,
-        channels: { email, push: false },
+        email,
+        push: false,
       });
     } catch {
-      console.error(`[ACCOUNT EMAIL] ${code} notification failed`);
+      console.error("[ACCOUNT EMAIL] Could not persist account notification", code);
     }
   }
 
@@ -60,15 +92,13 @@ export class AccountEmailService {
   static async applicationEmail(
     applicationId: string,
     event: "submitted" | "approved" | "rejected",
+    session?: ClientSession,
   ) {
-    try {
-      await notificationEmailQueue.add(
-        "admin-application-email",
-        { kind: "admin-application", applicationId, event },
-        { jobId: `admin-application-${applicationId}-${event}` },
-      );
-    } catch {
-      console.error("[ACCOUNT EMAIL] Application email enqueue failed");
-    }
+    await persistExternalEmail(
+      `admin-application-${applicationId}-${event}`,
+      applicationId,
+      { kind: "admin-application", applicationId, event },
+      session,
+    );
   }
 }

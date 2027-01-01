@@ -1,3 +1,5 @@
+import { canUseLoginIdentifier, contactVerificationStatus, passwordRecoveryEmailFilter, } from "../utils/verifiedContacts.js";
+import { isOtpTestMode, canExposeResetOtp } from "../utils/otpTestMode.js";
 import { AuditLogService } from "./audit-log.service.js";
 import { Booking } from "../models/booking.model.js";
 import { bookingRangeForLeaveLabel } from "../utils/coordinatorBookingDate.js";
@@ -18,7 +20,6 @@ import { generateUniqueCode } from "../utils/generateUniqueCode.js";
 import { ApprovalStatus, AvailabilityStatus, VerificationStatus, } from "../types/enums.js";
 import { escapeRegex } from "../utils/escapeRegex.js";
 import { BookingService } from "./booking.service.js";
-import { NotificationService } from "./notification.service.js";
 import { RedisCacheService } from "./redis-cache.service.js";
 import { CacheKeys } from "../cache/cache-keys.js";
 import { CACHE_TTL_SECONDS } from "../cache/constants.js";
@@ -158,9 +159,6 @@ class AuthService {
                 : "Administrator deactivated successfully and all sessions revoked",
         };
     }
-    static registrationOtpTestMode() {
-        return process.env.NODE_ENV !== "production" && process.env.OTP_TEST_MODE === "true";
-    }
     static async invalidateUserCache(userId) {
         await Promise.all([
             RedisCacheService.delete(CacheKeys.userDetail(userId)),
@@ -173,17 +171,14 @@ class AuthService {
     // Auth/security notifications must never break the primary auth action. Example: - password was already changed successfully - admin already approved/rejected verification If Redis / BullMQ / Firebase / template configuration has a problem, we log it and keep the successful business action successful.
     static async sendAuthNotificationSafely(params) {
         try {
-            await NotificationService.createFromTemplate({
-                recipientId: params.recipientId,
-                recipientRole: params.recipientRole,
-                templateCode: params.templateCode,
-                ...(params.variables && { variables: params.variables }),
-                dedupeKey: params.dedupeKey,
-                channels: { email: params.email ?? false, push: params.push ?? true },
+            await AccountEmailService.queueAccountNotice({
+                ...params,
+                email: params.email ?? false,
+                push: params.push ?? true,
             });
         }
         catch (error) {
-            console.error(`[AUTH NOTIFICATION] Failed to send ${params.templateCode} to ${params.recipientId}:`, error);
+            console.error("[AUTH NOTIFICATION] Could not persist account notification", params.templateCode);
         }
     }
     static async generateUserSession(user, userAgent, ip, mongoSession) {
@@ -211,7 +206,7 @@ class AuthService {
         delete userObject.otpAttempts;
         delete userObject.resetOtpAttempts;
         return {
-            user: userObject,
+            user: { ...userObject, ...contactVerificationStatus(userObject) },
             accessToken,
             refreshToken,
         };
@@ -284,7 +279,7 @@ class AuthService {
                 },
             }, { session, upsert: true, new: true, runValidators: true }));
             await session.commitTransaction();
-            const testMode = this.registrationOtpTestMode();
+            const testMode = isOtpTestMode();
             if (!testMode)
                 await this.deliverOtp(user._id.toString(), identity, role, generatedOtp, digest, "register");
             await RedisCacheService.deleteByPattern(CacheKeys.userListPattern());
@@ -310,7 +305,7 @@ class AuthService {
             throw new SocialAuthError("Email does not match Google identity.", 401);
         try {
             let user = await User.findOne({ role, googleSubject: identity.subject });
-            if (user && user.email !== identity.email)
+            if (user && !user.isComplete && user.email !== identity.email)
                 throw new SocialAuthError("Google email changed. Contact support.", 409);
             if (!user) {
                 const existing = await User.findOne({ role, email: identity.email });
@@ -376,6 +371,20 @@ class AuthService {
                     registrationToken,
                     isNewUser: true,
                 };
+            }
+            // An existing linked subject can log in after an app contact change;
+            // only the exact provider-confirmed email is eligible for verification.
+            if (user.email === identity.email && user.isEmailVerified !== true) {
+                const verified = await User.findOneAndUpdate({
+                    _id: user._id,
+                    googleSubject: identity.subject,
+                    email: identity.email,
+                    isActive: true,
+                    isComplete: true,
+                }, { $set: { isEmailVerified: true, isOtpVerified: true } }, { new: true });
+                if (!verified)
+                    throw new SocialAuthError("Account changed. Please retry.", 409);
+                user = verified;
             }
             await this.invalidateUserCache(user._id.toString());
             const sessionData = await this.generateUserSession(user, userAgent, ip);
@@ -460,6 +469,7 @@ class AuthService {
             throw invalid();
         const accounts = await User.find({
             email: email.toLowerCase(),
+            ...passwordRecoveryEmailFilter(),
             isActive: true,
             isComplete: true,
             ...(role && { role }),
@@ -476,6 +486,7 @@ class AuthService {
         const filter = {
             _id: account._id,
             email: accountEmail,
+            ...passwordRecoveryEmailFilter(),
             role: account.role,
             isActive: true,
             isComplete: true,
@@ -541,7 +552,7 @@ class AuthService {
                 throw Object.assign(new Error("Please wait before requesting another code"), {
                     statusCode: 429,
                 });
-            const testMode = this.registrationOtpTestMode() && account.role !== Role.ADMIN;
+            const testMode = isOtpTestMode() && account.role !== Role.ADMIN;
             if (!testMode)
                 await this.deliverOtp(userId, identity, account.role, otp, digest, "register");
             return {
@@ -577,7 +588,7 @@ class AuthService {
             .select("+password")
             .limit(2);
         const user = users.length === 1 ? users[0] : null;
-        if (!user || !user.password) {
+        if (!user || !user.password || !canUseLoginIdentifier(user, normalizedIdentifier)) {
             await AuditLogService.record({
                 actorRole: "SYSTEM",
                 action: "security.login.invalid_credentials",
@@ -743,6 +754,7 @@ class AuthService {
         const user = await User.findOneAndUpdate({
             email: normalized,
             role,
+            ...passwordRecoveryEmailFilter(),
             isActive: true,
             isComplete: true,
             $and: [
@@ -775,6 +787,9 @@ class AuthService {
             success: true,
             message: "If an eligible account exists, a reset code will be sent to its email.",
         };
+        if (user && canExposeResetOtp(normalized, role)) {
+            return { ...result, message: "Test password reset code generated", testOtp: otp };
+        }
         if (user)
             await this.deliverOtp(user._id.toString(), normalized, role, otp, digest, "reset");
         return result;
@@ -788,6 +803,7 @@ class AuthService {
             session.startTransaction();
             const updated = await User.findOneAndUpdate({
                 _id: userId,
+                ...passwordRecoveryEmailFilter(),
                 isActive: true,
                 isComplete: true,
                 isResetVerified: true,
@@ -1051,15 +1067,6 @@ class AuthService {
             const addingSecondaryEmail = Boolean(secondaryEmail && !user.email && user.phoneNumber && manualGrant);
             if (secondaryEmail && secondaryEmail !== user.email?.toLowerCase() && !addingSecondaryEmail)
                 throw new Error("Email must be verified separately before it can be changed.");
-            if (addingSecondaryEmail && secondaryEmail) {
-                const existing = await User.exists({
-                    email: secondaryEmail,
-                    role: user.role,
-                    _id: { $ne: user._id },
-                }).session(session);
-                if (existing)
-                    throw new Error("This email is already registered.");
-            }
             const secondaryPhone = phoneNumber ? normalizeIndianPhone(phoneNumber) : undefined;
             const addingSecondaryPhone = Boolean(secondaryPhone &&
                 !user.phoneNumber &&
@@ -1070,13 +1077,13 @@ class AuthService {
                 !addingSecondaryPhone &&
                 (!user.phoneNumber || secondaryPhone !== normalizeIndianPhone(user.phoneNumber)))
                 throw new Error("Phone number must be verified separately before it can be changed.");
-            if (addingSecondaryPhone &&
-                (await User.exists({
-                    role: user.role,
-                    phoneNumber: { $in: phoneAliases(secondaryPhone) },
-                    _id: { $ne: user._id },
-                }).session(session)))
-                throw new Error("This phone number is already registered.");
+            // Enrollment accepts optional contact input only as a client-side follow-up hint.
+            // Do not reserve another person's address or phone before proving ownership.
+            const pendingContact = addingSecondaryEmail && secondaryEmail
+                ? { type: "EMAIL", email: secondaryEmail }
+                : addingSecondaryPhone && secondaryPhone
+                    ? { type: "PHONE", phoneNumber: secondaryPhone }
+                    : undefined;
             let referredById = null;
             if (referralCode && !user.referredBy) {
                 const referrer = await User.findOne({
@@ -1107,12 +1114,6 @@ class AuthService {
                     dob,
                     profileImage,
                     isComplete: true,
-                    ...(addingSecondaryEmail && {
-                        email: secondaryEmail,
-                        isEmailVerified: false,
-                        verifiedPhoneNumber: user.phoneNumber,
-                    }),
-                    ...(addingSecondaryPhone && { phoneNumber: secondaryPhone, verifiedPhoneNumber: null }),
                     otp: null,
                     otpExpiresAt: null,
                     otpAttempts: 0,
@@ -1160,10 +1161,17 @@ class AuthService {
                     ...(ip && { ipAddress: ip }),
                 },
             ], { session });
-            const { password: _, ...userWithoutPassword } = updatedUser;
+            const userWithoutPassword = { ...updatedUser };
+            delete userWithoutPassword.password;
+            delete userWithoutPassword.otp;
+            delete userWithoutPassword.otpExpiresAt;
+            delete userWithoutPassword.resetPasswordToken;
+            delete userWithoutPassword.resetPasswordExpires;
+            delete userWithoutPassword.otpAttempts;
+            delete userWithoutPassword.resetOtpAttempts;
             await session.commitTransaction();
             await this.invalidateUserCache(updatedUser._id.toString());
-            await AccountEmailService.notify(userId, updatedUser.role, updatedUser.role === Role.COORDINATOR ? "AUTH_COORDINATOR_WELCOME" : "AUTH_WELCOME", userId, Boolean(updatedUser.email && updatedUser.isEmailVerified !== false));
+            await AccountEmailService.notify(userId, updatedUser.role, updatedUser.role === Role.COORDINATOR ? "AUTH_COORDINATOR_WELCOME" : "AUTH_WELCOME", userId, Boolean(updatedUser.email && updatedUser.isEmailVerified === true));
             if (updatedUser.role === Role.COORDINATOR)
                 await AccountEmailService.notifyAdmins("coordinator.approve", "AUTH_COORDINATOR_PENDING_ADMIN", userId);
             // Non-blocking extra operation
@@ -1174,7 +1182,15 @@ class AuthService {
                 // Log the error for debugging, but don't stop the return flow
                 console.error("Failed to link beneficiary bookings during profile completion:", bookingError);
             }
-            return { user: userWithoutPassword, accessToken, refreshToken };
+            return {
+                user: {
+                    ...userWithoutPassword,
+                    ...contactVerificationStatus(userWithoutPassword),
+                },
+                accessToken,
+                refreshToken,
+                ...(pendingContact ? { pendingContact } : {}),
+            };
         }
         catch (error) {
             await session.abortTransaction();
@@ -1326,7 +1342,7 @@ class AuthService {
             .lean();
     }
     static async getCurrentUser(userId) {
-        return RedisCacheService.getOrSet({
+        const currentUser = await RedisCacheService.getOrSet({
             key: CacheKeys.currentUser(userId),
             ttlSeconds: CACHE_TTL_SECONDS.CURRENT_USER,
             loader: async () => {
@@ -1340,6 +1356,7 @@ class AuthService {
                 return user;
             },
         });
+        return { ...currentUser, ...contactVerificationStatus(currentUser) };
     }
     static async updateCoordinatorApproval(coordinatorId, status, rejectionReason) {
         const coordinator = await User.findOne({ _id: coordinatorId, role: Role.COORDINATOR });

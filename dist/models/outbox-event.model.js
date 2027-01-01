@@ -1,6 +1,12 @@
 import { model, Schema } from "mongoose";
 import { DOMAIN_EVENTS } from "../events/domain-events.js";
-export const OUTBOX_EVENT_STATUSES = ["PENDING", "PROCESSING", "PROCESSED", "FAILED"];
+export const OUTBOX_EVENT_STATUSES = [
+    "PENDING",
+    "PROCESSING",
+    "PROCESSED",
+    "FAILED",
+    "DEAD_LETTER",
+];
 const outboxEventSchema = new Schema({
     eventId: {
         type: String,

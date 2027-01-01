@@ -1,38 +1,27 @@
-import cron from "node-cron";
+import { FamilyResearchPaymentService } from "../services/family-research-payment.service.js";
 import { BookingService } from "../services/booking.service.js";
+import { BACKGROUND_JOBS as J } from "../background/job-definitions.js";
+import { startManagedSchedule } from "../background/scheduler.js";
 
 export const startBookingCronJobs = () => {
-  cron.schedule(
-    "* * * * *",
-    async () => {
-      try {
-        const result = await BookingService.expirePendingPayments();
-        console.log("[CRON] Payment expiry:", result);
-      } catch (error) {
-        console.error("[CRON] Payment expiry failed:", error);
-      }
-
-      try {
-        const result = await BookingService.expirePastDueBookings();
-        console.log("[CRON] Past due booking expiry:", result);
-      } catch (error) {
-        console.error("[CRON] Past due booking expiry failed");
-      }
-
-      try {
-        const result = await BookingService.processAssignmentTimeouts();
-        console.log("[CRON] Assignment timeout:", result);
-      } catch (error) {
-        console.error("[CRON] Assignment timeout failed:", error);
-      }
-
-      try {
-        const result = await BookingService.processAutoAssignments();
-        console.log("[CRON] Auto assignment:", result);
-      } catch (error) {
-        console.error("[CRON] Auto assignment failed:", error);
-      }
-    },
-    { name: "booking-processing", timezone: "UTC", noOverlap: true },
-  );
+  startManagedSchedule("booking-payment-expiry", "* * * * *", [
+    [J.paymentExpiry, () => BookingService.expirePendingPayments()],
+  ]);
+  startManagedSchedule("booking-processing", "* * * * *", [
+    [J.pastDueBooking, () => BookingService.expirePastDueBookings()],
+    [J.assignmentTimeout, () => BookingService.processAssignmentTimeouts()],
+    [J.autoAssignment, () => BookingService.processAutoAssignments()],
+    [J.bookingExceptions, () => BookingService.processBookingExceptions()],
+  ]);
+  startManagedSchedule("payment-reconciliation", "*/5 * * * *", [
+    [J.paymentReconciliation, () => BookingService.reconcilePendingPayments()],
+    [J.postPaymentFollowup, () => BookingService.processPostPaymentFollowups()],
+  ]);
+  // Slow research provider calls must not block the booking recovery schedule.
+  startManagedSchedule("research-payment-reconciliation", "*/5 * * * *", [
+    [
+      J.researchPaymentReconciliation,
+      () => FamilyResearchPaymentService.reconcilePendingPayments(),
+    ],
+  ]);
 };

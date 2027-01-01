@@ -5,6 +5,13 @@ export interface BookingAnalyticsBucket {
 }
 export declare class DashboardBookingService {
     static getAnalytics(buckets: BookingAnalyticsBucket[]): Promise<{
+        financials: {
+            status: "success";
+            data: import("./dashboard-booking-finance.service.js").BookingFinancials;
+        } | {
+            status: "error";
+            message: string;
+        };
         period: {
             fromDate: string;
             toDate: string;

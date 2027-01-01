@@ -34,3 +34,12 @@ export const isValidPreferenceModeForCategory = (
    */
   return true;
 };
+
+/** Explicit marketing transport types must not be classified as required system notices.
+ * Legacy SYSTEM transport for coupon templates remains supported.
+ */
+export const isValidNotificationTypeCategory = (
+  type: string,
+  category: NotificationCategory,
+): boolean =>
+  !OPTIONAL_ONLY_NOTIFICATION_CATEGORIES.some((value) => value === type) || type === category;

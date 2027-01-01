@@ -226,6 +226,7 @@ declare class CartService {
         updatedAt: Date;
         checkedOutAt?: Date;
         checkoutExpiresAt?: Date;
+        checkoutRecoveryNextAt?: Date;
         convertedToBookingAt?: Date;
         $locals: Record<string, unknown>;
         $op: "save" | "validate" | "remove" | null;
@@ -331,6 +332,7 @@ declare class CartService {
         updatedAt: Date;
         checkedOutAt?: Date;
         checkoutExpiresAt?: Date;
+        checkoutRecoveryNextAt?: Date;
         convertedToBookingAt?: Date;
         $locals: Record<string, unknown>;
         $op: "save" | "validate" | "remove" | null;
@@ -408,24 +410,28 @@ declare class CartService {
     private static rebuildPackageServiceComponents;
     static validateCart(owner: CartOwner, cartId: string, persist: boolean, session?: mongoose.ClientSession): Promise<CartValidationResult>;
     static checkoutCart(userId: string, cartId: string): Promise<{
-        bookingId: Types.ObjectId;
-        bookingReference: string;
-        totalAmount: number;
         paymentCompleted: boolean;
-        providerOrderId?: never;
-        paymentSessionId?: never;
-        reusedPaymentSession?: never;
-    } | {
+        providerOrderId: undefined;
+        paymentSessionId: undefined;
         bookingId: Types.ObjectId;
         bookingReference: string;
         totalAmount: number;
-        providerOrderId: any;
-        paymentSessionId: any;
+    } | {
+        providerOrderId: string;
+        paymentSessionId: string;
         reusedPaymentSession: boolean;
-        paymentCompleted?: never;
+        bookingId: Types.ObjectId;
+        bookingReference: string;
+        totalAmount: number;
     }>;
     static deleteCart(owner: CartOwner, cartId: string): Promise<boolean>;
-    static expireCheckoutPendingCarts(): Promise<void>;
+    static expireCheckoutPendingCarts(): Promise<{
+        matched: number;
+        modified: number;
+        repaired: number;
+        deferred: number;
+        failed: number;
+    }>;
     static mergeGuestCartToUser(guestId: string, userId: string): Promise<void>;
     static applyCoupon(owner: CartOwner, cartId: string, couponCode: string): Promise<mongoose.Document<unknown, {}, ICart, {}, mongoose.DefaultSchemaOptions> & ICart & Required<{
         _id: Types.ObjectId;
@@ -441,6 +447,7 @@ declare class CartService {
     } & {
         id: string;
     }>;
+    private static releaseExpiredCheckout;
     static reopenCart(owner: CartOwner, cartId: string): Promise<mongoose.Document<unknown, {}, ICart, {}, mongoose.DefaultSchemaOptions> & ICart & Required<{
         _id: Types.ObjectId;
     }> & {
@@ -451,6 +458,9 @@ declare class CartService {
     static expirePendingCheckouts(): Promise<{
         matched: number;
         modified: number;
+        repaired: number;
+        deferred: number;
+        failed: number;
     }>;
     static exportCartsToCsv(cartIds: string[]): Promise<{
         csv: string;
